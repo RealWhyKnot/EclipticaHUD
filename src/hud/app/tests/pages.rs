@@ -437,3 +437,43 @@ fn usage_question_waits_its_turn_and_saves_the_answer() {
     assert!(!crate::usage::ON.load(std::sync::atomic::Ordering::Relaxed));
     assert!(app.hit_enabled(Hit::Settings));
 }
+
+#[test]
+fn boss_music_follows_the_fight_and_respects_the_switch() {
+    let mut app = headless();
+    app.watch.path = Some(std::path::PathBuf::from("output_log.txt"));
+    assert!(app.flags.has(Flag::Music));
+    assert_eq!(app.music_volume, crate::music::DEFAULT_VOLUME);
+    app.gs.feed(&format!(
+        "{P}ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade"
+    ));
+    app.gs.feed(&format!(
+        "{P}ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"
+    ));
+    app.drive_music();
+    assert_eq!(app.music_track(), Some("lhuJa0xypYc"));
+    app.gs
+        .feed(&format!("{P}Local controller dead, switching off."));
+    app.drive_music();
+    assert_eq!(app.music_track(), Some("lhuJa0xypYc"));
+    app.gs
+        .feed(&format!("{P}Boss Corus dead, personal damage dealt: "));
+    app.gs.feed(&format!(
+        "{P}ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4"
+    ));
+    app.drive_music();
+    assert_eq!(app.music_track(), Some("y-aXXWtoQYc"));
+    app.set_music(false);
+    assert_eq!(app.music_track(), None);
+    app.set_music(true);
+    assert_eq!(app.music_track(), Some("y-aXXWtoQYc"));
+    assert!(app.set_music_volume(140));
+    assert_eq!(app.music_volume, 100);
+    assert!(!app.step_music_volume(true));
+    assert!(app.step_music_volume(false));
+    assert_eq!(app.music_volume, 95);
+    app.flags.set(Flag::VrcRunning, false);
+    app.drive_music();
+    assert_eq!(app.music_track(), None);
+    assert!(!app.flags.has(Flag::MusicFailing));
+}

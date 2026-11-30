@@ -1,4 +1,4 @@
-mod client;
+pub(crate) mod client;
 pub(crate) mod party;
 pub(crate) mod proto;
 pub(crate) mod sha256;

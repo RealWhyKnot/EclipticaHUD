@@ -1,9 +1,21 @@
 use super::App;
+use crate::hud::flags::Flag;
 use crate::hud::render::{MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE};
 
 const SCALE_STEP: f32 = 0.1;
 pub(super) const ALPHA_STEP: u8 = 10;
 pub(crate) const WINDOW_STEPS: [u64; 12] = [3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30];
+
+const MUSIC_STEP: u8 = 5;
+
+pub(crate) fn volume_at(track: (i32, i32), x: i32) -> u8 {
+    let (left, width) = track;
+    if width <= 0 {
+        return 0;
+    }
+    let along = (x - left).clamp(0, width);
+    crate::num::to_u8((along * 100 + width / 2) / width)
+}
 
 pub(crate) fn fit_scale(dpi: u32, size: (i32, i32), work: (i32, i32)) -> f32 {
     let mut s = MAX_SCALE;
@@ -39,6 +51,50 @@ impl App {
         if changed {
             self.rescale();
         }
+        changed
+    }
+
+    pub(crate) fn set_music(&mut self, on: bool) {
+        self.flags.set(Flag::Music, on);
+        self.music.set_enabled(on);
+        self.drive_music();
+    }
+
+    pub(crate) fn set_music_volume(&mut self, volume: u8) -> bool {
+        let volume = volume.min(100);
+        let changed = volume != self.music_volume;
+        self.music_volume = volume;
+        self.music.set_volume(volume);
+        changed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn music_track(&self) -> Option<&'static str> {
+        self.music.track()
+    }
+
+    pub(crate) fn music_volume_at(&mut self, x: i32) -> bool {
+        self.set_music_volume(volume_at(self.renderer.music_slider(), x))
+    }
+
+    pub(crate) fn step_music_volume(&mut self, up: bool) -> bool {
+        let next = if up {
+            self.music_volume.saturating_add(MUSIC_STEP)
+        } else {
+            self.music_volume.saturating_sub(MUSIC_STEP)
+        };
+        self.set_music_volume(next)
+    }
+
+    pub(super) fn drive_music(&mut self) -> bool {
+        let is_wanted = self.flags.has(Flag::Music)
+            && self.flags.has(Flag::VrcRunning)
+            && self.watch.path.is_some();
+        let scene = crate::music::Scene::of(&self.gs, is_wanted);
+        self.music.drive(&scene, self.music_volume);
+        let is_failing = self.flags.has(Flag::Music) && self.music.is_failing();
+        let changed = is_failing != self.flags.has(Flag::MusicFailing);
+        self.flags.set(Flag::MusicFailing, is_failing);
         changed
     }
 

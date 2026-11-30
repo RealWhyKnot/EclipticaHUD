@@ -189,6 +189,7 @@ fn env_and_clock() {
     app.gs.feed(&format!("{P}{STAGE_A}"));
     app.tick();
     let ts = app.last_ts;
+    app.last_ts_at = Instant::now();
     assert_eq!(app.now(), ts);
     app.last_ts_at = Instant::now()
         .checked_sub(std::time::Duration::from_secs(600))

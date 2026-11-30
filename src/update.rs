@@ -190,7 +190,7 @@ fn install(info: &UpdateInfo) -> bool {
     true
 }
 
-fn sys_cmd(exe: &str) -> Command {
+pub(crate) fn sys_cmd(exe: &str) -> Command {
     let path = match std::env::var_os("SystemRoot") {
         Some(root) => PathBuf::from(root).join("System32").join(exe),
         None => PathBuf::from(exe),
@@ -239,7 +239,27 @@ pub(crate) fn json_str(body: &str, key: &str) -> Option<String> {
     let pat = format!("\"{key}\":");
     let i = body.find(&pat)? + pat.len();
     let rest = body[i..].trim_start().strip_prefix('"')?;
-    Some(rest[..rest.find('"')?].to_string())
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => out.push('\r'),
+                'b' => out.push('\u{8}'),
+                'f' => out.push('\u{c}'),
+                'u' => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                other => out.push(other),
+            },
+            c => out.push(c),
+        }
+    }
+    None
 }
 
 fn pick_exe_asset(body: &str) -> Option<(String, String)> {
@@ -273,6 +293,19 @@ fn pick_exe_asset(body: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_strings_decode_their_escapes() {
+        let body = r#"{"action":"resolved","url":"https:\/\/a.example\/x?b=1&c=\"2\"","n":"a\\b"}"#;
+        assert_eq!(
+            json_str(body, "url").as_deref(),
+            Some("https://a.example/x?b=1&c=\"2\"")
+        );
+        assert_eq!(json_str(body, "n").as_deref(), Some("a\\b"));
+        assert_eq!(json_str(body, "action").as_deref(), Some("resolved"));
+        assert_eq!(json_str(r#"{"url":"cut"#, "url"), None);
+        assert_eq!(json_str(body, "missing"), None);
+    }
 
     #[test]
     fn version_parsing() {

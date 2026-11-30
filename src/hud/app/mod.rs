@@ -112,6 +112,8 @@ pub(crate) struct App {
     last_log_tip: Option<LogHit>,
     timer_ms: u32,
     badge: Badge,
+    music: crate::music::Player,
+    pub music_volume: u8,
 }
 
 static BLIP: &[u8] = include_bytes!("../../../assets/target.wav");
@@ -130,6 +132,27 @@ fn play(wav: &'static [u8]) {
             SND_ASYNC | SND_MEMORY | SND_NODEFAULT,
         );
     }
+}
+
+fn start_flags() -> Flags {
+    Flags::default()
+        .with(Flag::Tracking, false)
+        .with(Flag::Sound, true)
+        .with(Flag::Music, true)
+        .with(Flag::Topmost, true)
+        .with(Flag::Discord, false)
+        .with(Flag::Usage, false)
+        .with(Flag::UsageFailing, false)
+        .with(Flag::Board, false)
+        .with(Flag::BoardDeleting, false)
+        .with(Flag::UsageAsk, false)
+        .with(Flag::Party, false)
+        .with(Flag::VrcRunning, true)
+        .with(Flag::SettingsOpen, false)
+        .with(Flag::Stages, false)
+        .with(Flag::Primed, false)
+        .with(Flag::WasDead, false)
+        .with(Flag::PromptOpen, false)
 }
 
 impl App {
@@ -182,23 +205,7 @@ impl App {
             hover: None,
             hover_at: None,
             pressed: None,
-            flags: Flags::default()
-                .with(Flag::Tracking, false)
-                .with(Flag::Sound, true)
-                .with(Flag::Topmost, true)
-                .with(Flag::Discord, false)
-                .with(Flag::Usage, false)
-                .with(Flag::UsageFailing, false)
-                .with(Flag::Board, false)
-                .with(Flag::BoardDeleting, false)
-                .with(Flag::UsageAsk, false)
-                .with(Flag::Party, false)
-                .with(Flag::VrcRunning, true)
-                .with(Flag::SettingsOpen, false)
-                .with(Flag::Stages, false)
-                .with(Flag::Primed, false)
-                .with(Flag::WasDead, false)
-                .with(Flag::PromptOpen, false),
+            flags: start_flags(),
 
             board_armed: None,
 
@@ -240,6 +247,8 @@ impl App {
             last_log_tip: None,
             timer_ms: 1000,
             badge: Badge::None,
+            music: crate::music::Player::default(),
+            music_volume: crate::music::DEFAULT_VOLUME,
         }
     }
 
@@ -315,7 +324,7 @@ impl App {
             );
         }
         match hit {
-            Hit::Discord | Hit::Sound | Hit::Usage | Hit::Board => {
+            Hit::Discord | Hit::Sound | Hit::Music | Hit::MusicVolume | Hit::Usage | Hit::Board => {
                 self.flags.has(Flag::SettingsOpen)
             }
             Hit::BoardDelete => {
@@ -408,6 +417,10 @@ impl App {
                 self.set_discord(!self.flags.has(Flag::Discord));
                 true
             }
+            Hit::Music => {
+                self.set_music(!self.flags.has(Flag::Music));
+                true
+            }
             Hit::Usage => {
                 self.set_usage(!self.flags.has(Flag::Usage));
                 true
@@ -462,7 +475,12 @@ impl App {
                 self.set_usage(hit == Hit::UsageYes);
                 true
             }
-            Hit::Close | Hit::UpdateNow | Hit::UpdateSkip | Hit::Splits | Hit::Info(_) => false,
+            Hit::Close
+            | Hit::UpdateNow
+            | Hit::UpdateSkip
+            | Hit::Splits
+            | Hit::MusicVolume
+            | Hit::Info(_) => false,
         }
     }
 

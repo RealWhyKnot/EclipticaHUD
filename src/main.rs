@@ -6,6 +6,7 @@ mod discord;
 mod game;
 mod history;
 mod hud;
+mod music;
 mod num;
 mod process;
 mod relay;
@@ -26,6 +27,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("--scan") => scan::scan(args.next()),
+        Some("--music-check") => music::check(args),
         Some("--discord-join") => {
             discord::log_init();
             discord::join_listener();

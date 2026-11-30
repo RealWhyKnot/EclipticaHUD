@@ -23,6 +23,8 @@ pub(crate) enum Flag {
     RunSelected,
     GroupSelected,
     Live,
+    Music,
+    MusicFailing,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,6 +56,8 @@ impl Flags {
             Flag::RunSelected => 1 << 20,
             Flag::GroupSelected => 1 << 21,
             Flag::Live => 1 << 22,
+            Flag::Music => 1 << 23,
+            Flag::MusicFailing => 1 << 24,
         }
     }
 

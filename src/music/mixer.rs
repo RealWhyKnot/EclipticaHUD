@@ -1,0 +1,299 @@
+use super::pcm::{CHANNELS, Clip, Fill, to_sample};
+use super::tracks::VideoId;
+use std::sync::Arc;
+
+const MAX_VOICES: usize = 3;
+const GAIN_STEP: f32 = 1.0 / 2400.0;
+
+struct Voice {
+    id: VideoId,
+    clip: Arc<Clip>,
+    pos: usize,
+    level: f32,
+    step: f32,
+    is_failed: bool,
+}
+
+impl Voice {
+    fn ramp(&mut self, rising: bool, fade_ms: u32) {
+        let frames =
+            crate::num::to_f32(u64::from(fade_ms) * u64::from(super::pcm::RATE_HZ) / 1000).max(1.0);
+        self.step = if rising { 1.0 / frames } else { -1.0 / frames };
+    }
+
+    fn is_done(&self) -> bool {
+        self.is_failed || (self.step < 0.0 && self.level <= 0.0)
+    }
+
+    fn render(&mut self, mix: &mut [f32]) -> bool {
+        let body = self.clip.read();
+        if body.fill() == Fill::Failed {
+            self.is_failed = true;
+            return false;
+        }
+        let mut has_played = false;
+        for slot in mix.as_chunks_mut::<CHANNELS>().0 {
+            let Some((samples, next)) = body.frame(self.pos) else {
+                break;
+            };
+            self.level = (self.level + self.step).clamp(0.0, 1.0);
+            let amp = (self.level * std::f32::consts::FRAC_PI_2).sin();
+            for (value, sample) in slot.iter_mut().zip(samples) {
+                *value += f32::from(sample) * amp;
+            }
+            self.pos = next;
+            has_played = true;
+        }
+        drop(body);
+        has_played
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Mixer {
+    voices: Vec<Voice>,
+    gain: f32,
+    gain_now: f32,
+    mix: Vec<f32>,
+    has_played: bool,
+}
+
+impl Mixer {
+    pub(crate) fn set_gain(&mut self, gain: f32) {
+        self.gain = gain.clamp(0.0, 1.0);
+    }
+
+    pub(crate) fn resume(&mut self, id: VideoId, fade_ms: u32) -> bool {
+        if !self.has(id) {
+            return false;
+        }
+        for voice in &mut self.voices {
+            voice.ramp(voice.id == id, fade_ms);
+        }
+        true
+    }
+
+    pub(crate) fn has(&self, id: VideoId) -> bool {
+        self.voices.iter().any(|v| v.id == id)
+    }
+
+    pub(crate) fn play(&mut self, id: VideoId, clip: Arc<Clip>, fade_ms: u32) {
+        if self.resume(id, fade_ms) {
+            return;
+        }
+        self.fade_all(fade_ms);
+        if self.voices.len() >= MAX_VOICES
+            && let Some(quietest) = self
+                .voices
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.level.total_cmp(&b.1.level))
+                .map(|(i, _)| i)
+        {
+            self.voices.swap_remove(quietest);
+        }
+        let mut voice = Voice {
+            id,
+            clip,
+            pos: 0,
+            level: 0.0,
+            step: 0.0,
+            is_failed: false,
+        };
+        voice.ramp(true, fade_ms);
+        self.voices.push(voice);
+    }
+
+    pub(crate) fn fade_all(&mut self, fade_ms: u32) {
+        for voice in &mut self.voices {
+            voice.ramp(false, fade_ms);
+        }
+    }
+
+    pub(crate) fn drop_fading(&mut self) {
+        self.voices.retain(|v| v.step > 0.0 && !v.is_failed);
+    }
+
+    pub(crate) fn is_silent(&self) -> bool {
+        self.voices.is_empty()
+    }
+
+    pub(crate) fn take_played(&mut self) -> bool {
+        std::mem::take(&mut self.has_played)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn playing(&self) -> Option<VideoId> {
+        self.voices.iter().find(|v| v.step > 0.0).map(|v| v.id)
+    }
+
+    pub(crate) fn render(&mut self, out: &mut [i16]) {
+        self.mix.clear();
+        self.mix.resize(out.len(), 0.0);
+        for voice in &mut self.voices {
+            self.has_played |= voice.render(&mut self.mix);
+        }
+        let mixed = self.mix.as_chunks::<CHANNELS>().0;
+        for (frame, values) in out.as_chunks_mut::<CHANNELS>().0.iter_mut().zip(mixed) {
+            self.gain_now += (self.gain - self.gain_now).clamp(-GAIN_STEP, GAIN_STEP);
+            for (slot, value) in frame.iter_mut().zip(values) {
+                *slot = to_sample(value * self.gain_now);
+            }
+        }
+        self.voices.retain(|v| !v.is_done());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ramp(frames: usize) -> Vec<i16> {
+        (0..frames)
+            .flat_map(|i| {
+                let value = crate::num::to_i16(1000 + (i % 7000));
+                [value, value]
+            })
+            .collect()
+    }
+
+    fn ramp_clip(frames: usize) -> Arc<Clip> {
+        Arc::new(Clip::new(&ramp(frames)).expect("a loud ramp should make a clip"))
+    }
+
+    fn rendered(mixer: &mut Mixer, frames: usize) -> Vec<i16> {
+        let mut out = vec![0i16; frames * CHANNELS];
+        mixer.render(&mut out);
+        out
+    }
+
+    fn full_volume() -> Mixer {
+        let mut mixer = Mixer::default();
+        mixer.set_gain(1.0);
+        mixer.gain_now = 1.0;
+        mixer
+    }
+
+    #[test]
+    fn full_volume_plays_the_clip_and_loops_sample_accurate() {
+        let clip = ramp_clip(5000);
+        let mut mixer = full_volume();
+        mixer.play("a", Arc::clone(&clip), 0);
+        let body = clip.read();
+        let out = rendered(&mut mixer, body.frames() * 2 + 10);
+        let mut pos = 0;
+        for frame in out.as_chunks::<CHANNELS>().0 {
+            let (samples, next) = body.frame(pos).expect("a finished clip always has a frame");
+            assert_eq!(*frame, samples);
+            pos = next;
+        }
+        drop(body);
+        assert!(mixer.take_played());
+        assert!(!mixer.take_played());
+    }
+
+    #[test]
+    fn a_voice_waits_for_a_growing_clip_and_loops_only_after_it_finishes() {
+        let source = ramp(6000);
+        let clip = Arc::new(Clip::default());
+        clip.append(&source[..2000 * CHANNELS]);
+        let mut mixer = full_volume();
+        mixer.play("a", Arc::clone(&clip), 0);
+        let first = rendered(&mut mixer, 3000);
+        assert_eq!(first[..2000 * CHANNELS], source[..2000 * CHANNELS]);
+        assert!(first[2000 * CHANNELS..].iter().all(|s| *s == 0));
+        assert!(mixer.take_played());
+        assert!(rendered(&mut mixer, 100).iter().all(|s| *s == 0));
+        assert!(!mixer.take_played());
+        clip.append(&source[2000 * CHANNELS..]);
+        let rest = rendered(&mut mixer, 4000);
+        assert_eq!(rest[..], source[2000 * CHANNELS..]);
+        assert!(rendered(&mut mixer, 10).iter().all(|s| *s == 0));
+        assert!(clip.finish());
+        let start = clip.read().loop_start() * CHANNELS;
+        let wrapped = rendered(&mut mixer, 10);
+        assert_eq!(wrapped[..], source[start..start + 10 * CHANNELS]);
+    }
+
+    #[test]
+    fn a_clip_that_fails_while_playing_drops_its_voice() {
+        let clip = Arc::new(Clip::default());
+        clip.append(&ramp(3000));
+        let mut mixer = full_volume();
+        mixer.play("a", Arc::clone(&clip), 0);
+        rendered(&mut mixer, 100);
+        clip.fail();
+        rendered(&mut mixer, 100);
+        assert!(mixer.is_silent());
+    }
+
+    #[test]
+    fn without_a_device_fading_voices_are_dropped_and_rising_ones_kept() {
+        let mut mixer = Mixer::default();
+        mixer.play("a", ramp_clip(48_000), 1000);
+        mixer.play("b", ramp_clip(48_000), 1000);
+        mixer.drop_fading();
+        assert_eq!(mixer.playing(), Some("b"));
+        assert_eq!(mixer.voices.len(), 1);
+        mixer.fade_all(1000);
+        mixer.drop_fading();
+        assert!(mixer.is_silent());
+    }
+
+    #[test]
+    fn fade_in_rises_to_full_level_and_fade_out_removes_the_voice() {
+        let clip = ramp_clip(48_000);
+        let mut mixer = full_volume();
+        mixer.play("a", clip, 10);
+        let out = rendered(&mut mixer, 480);
+        assert!(out[0].unsigned_abs() < out[out.len() - 1].unsigned_abs());
+        assert!((mixer.voices[0].level - 1.0).abs() < f32::EPSILON);
+        mixer.fade_all(10);
+        rendered(&mut mixer, 481);
+        assert!(mixer.is_silent());
+    }
+
+    #[test]
+    fn a_new_track_while_fading_crossfades_and_coming_back_resumes() {
+        let mut mixer = Mixer::default();
+        mixer.set_gain(1.0);
+        mixer.play("a", ramp_clip(48_000), 0);
+        rendered(&mut mixer, 10);
+        mixer.fade_all(1000);
+        rendered(&mut mixer, 4800);
+        mixer.play("b", ramp_clip(48_000), 1000);
+        assert_eq!(mixer.voices.len(), 2);
+        assert_eq!(mixer.playing(), Some("b"));
+        assert!(mixer.resume("a", 1000));
+        assert_eq!(mixer.playing(), Some("a"));
+        let before = mixer.voices[0].level;
+        rendered(&mut mixer, 480);
+        assert!(mixer.voices[0].level > before);
+        assert!(!mixer.resume("c", 1000));
+    }
+
+    #[test]
+    fn voices_are_capped_and_the_quietest_is_dropped() {
+        let mut mixer = Mixer::default();
+        for (id, frames) in [("a", 48_000), ("b", 24_000), ("c", 100), ("d", 10)] {
+            mixer.play(id, ramp_clip(48_000), 1000);
+            rendered(&mut mixer, frames);
+        }
+        let ids: Vec<VideoId> = mixer.voices.iter().map(|v| v.id).collect();
+        assert_eq!(mixer.voices.len(), MAX_VOICES);
+        assert!(!ids.contains(&"c"), "{ids:?}");
+        assert_eq!(mixer.playing(), Some("d"));
+    }
+
+    #[test]
+    fn volume_changes_glide_instead_of_jumping() {
+        let mut mixer = Mixer::default();
+        mixer.set_gain(1.0);
+        mixer.gain_now = 0.0;
+        mixer.play("a", ramp_clip(48_000), 0);
+        rendered(&mut mixer, 100);
+        assert!(mixer.gain_now < 0.05);
+        rendered(&mut mixer, 2400);
+        assert!((mixer.gain_now - 1.0).abs() < f32::EPSILON);
+    }
+}

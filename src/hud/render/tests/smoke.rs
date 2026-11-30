@@ -378,7 +378,7 @@ fn info_regions_stay_apart() {
     assert_eq!(r.hit_test(150, 36), Some(Hit::Info(Info::Status)));
     assert_eq!(r.hit_test(200, 30), Some(Hit::Party));
     assert_eq!(r.hit_test(200, 40), Some(Hit::Info(Info::Status)));
-    assert_eq!(r.hit_test(200, 295), Some(Hit::Info(Info::LastKill)));
+    assert_eq!(r.hit_test(150, 295), Some(Hit::Info(Info::LastKill)));
     assert_eq!(r.hit_test(200, 250), Some(Hit::Info(Info::DealtGraph)));
     assert_eq!(r.hit_test(30, 200), Some(Hit::Info(Info::Dealt(0))));
     assert_eq!(r.hit_test(300, 470), Some(Hit::Info(Info::TakenMore(2))));

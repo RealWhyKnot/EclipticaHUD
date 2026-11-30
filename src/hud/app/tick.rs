@@ -57,6 +57,8 @@ impl App {
                 .with(Flag::Usage, self.flags.has(Flag::Usage))
                 .with(Flag::UsageFailing, self.flags.has(Flag::UsageFailing))
                 .with(Flag::Board, self.flags.has(Flag::Board))
+                .with(Flag::Music, self.flags.has(Flag::Music))
+                .with(Flag::MusicFailing, self.flags.has(Flag::MusicFailing))
                 .with(Flag::UsageAsk, self.usage_prompt_shown())
                 .with(Flag::PartyOpen, self.party_win.visible)
                 .with(Flag::RunSelected, self.sel_run.is_some())
@@ -66,6 +68,7 @@ impl App {
             scale: self.shown_scale(),
             scale_max: self.scale_max(),
             alpha: self.alpha,
+            music_volume: self.music_volume,
             window: self.gs.win(),
             flash_t: timed(self.flash_at, FLASH_MS),
             taken_flash_t: timed(self.taken_flash_at, TAKEN_FLASH_MS),
@@ -119,6 +122,7 @@ impl App {
         let now = self.now();
         self.gs.poll_token_alert(now);
         self.cue_effects();
+        let music_changed = self.drive_music();
         let services_changed = self.poll_services(now);
         let party_changed = self.poll_party();
         let (party_anim, redraw_party) = self.tick_party(party_changed);
@@ -136,6 +140,7 @@ impl App {
             || anim
             || (env == Env::InWorld && self.gs.live_run().is_some())
             || services_changed
+            || music_changed
             || env_changed
             || dead != self.flags.has(Flag::WasDead);
         self.flags.set(Flag::WasDead, dead);

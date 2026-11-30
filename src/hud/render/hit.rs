@@ -3,11 +3,12 @@ use super::layout::{
     ALPHA_DOWN_HIT, ALPHA_UP_HIT, BOARD_DELETE_HIT, BOARD_HIT, BODY_DY, CLOSE_BTN, CLOSE_HIT,
     DISCORD_DOT, DISCORD_HIT, FIGHT_NEXT_HIT, FIGHT_PREV_HIT, GRAPH_DY, LOG_BTN, LOG_CLOSE_BTN,
     LOG_CLOSE_HIT, LOG_COUNT, LOG_HIT, LOG_TAB_H, LOG_TAB_Y, LOG_TABS, LOG_TITLE, LOG_TRACK,
-    LOGICAL_H, LOGICAL_W, MUTE_HIT, PARTY_BTN, PARTY_CARD2, PARTY_CLOSE_BTN, PARTY_CLOSE_HIT,
-    PARTY_HIT, PARTY_NEWER, PARTY_OLDER, PARTY_TOGGLE, PIN_BTN, PIN_HIT, RUN_NEXT_HIT,
-    RUN_PREV_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT, SETTINGS_BTN, SETTINGS_CARD, SETTINGS_HIT,
-    SOUND_HIT, SPLITS_CARD, STAGES_BTN, TAKEN_CARD_Y, UPDATE_HIT, UPDATE_LATER_HIT, UPDATE_NOW_HIT,
-    UPDATE_SKIP_HIT, USAGE_HIT, USAGE_NO_HIT, USAGE_YES_HIT, WINDOW_DOWN_HIT, WINDOW_UP_HIT,
+    LOGICAL_H, LOGICAL_W, MUSIC_HIT, MUSIC_TRACK, MUSIC_VOLUME_HIT, MUTE_HIT, PARTY_BTN,
+    PARTY_CARD2, PARTY_CLOSE_BTN, PARTY_CLOSE_HIT, PARTY_HIT, PARTY_NEWER, PARTY_OLDER,
+    PARTY_TOGGLE, PIN_BTN, PIN_HIT, RUN_NEXT_HIT, RUN_PREV_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT,
+    SETTINGS_BTN, SETTINGS_CARD, SETTINGS_HIT, SOUND_HIT, SPLITS_CARD, STAGES_BTN, TAKEN_CARD_Y,
+    UPDATE_HIT, UPDATE_LATER_HIT, UPDATE_NOW_HIT, UPDATE_SKIP_HIT, USAGE_HIT, USAGE_NO_HIT,
+    USAGE_YES_HIT, WINDOW_DOWN_HIT, WINDOW_UP_HIT,
 };
 use crate::hud::flags::{Flag, Flags};
 use crate::hud::timeline::Filter;
@@ -28,6 +29,8 @@ pub(crate) enum Hit {
     WindowUp,
     Party,
     Discord,
+    Music,
+    MusicVolume,
     Usage,
     Board,
     BoardDelete,
@@ -231,7 +234,15 @@ impl Hit {
                 "Kept above other windows; click to let them cover it"
             }
             Hit::Pin => "Other windows can cover the HUD; click to keep it on top",
-            Hit::Settings => "Size, opacity, stat window, aggro sound, Discord and data sharing",
+            Hit::Settings => "Size, opacity, stat window, sound, boss music, Discord and sharing",
+            Hit::Music if c.flags.has(Flag::MusicFailing) => {
+                "Can't play boss music right now; the HUD keeps trying"
+            }
+            Hit::Music if c.flags.has(Flag::Music) => {
+                "Playing the old boss music during fights; click to stop"
+            }
+            Hit::Music => "Play the old Ecliptica boss music during fights",
+            Hit::MusicVolume => "Boss music volume; drag, click or scroll to change it",
             Hit::ScaleDown => "Make the HUD smaller",
             Hit::ScaleUp => "Make the HUD bigger",
             Hit::AlphaDown => "Make the HUD more see-through",
@@ -304,6 +315,8 @@ impl Hit {
             Hit::WindowUp => body(WINDOW_UP_HIT),
             Hit::Party => PARTY_BTN,
             Hit::Discord => body(DISCORD_HIT),
+            Hit::Music => body(MUSIC_HIT),
+            Hit::MusicVolume => body(MUSIC_VOLUME_HIT),
             Hit::Usage => body(USAGE_HIT),
             Hit::Board => body(BOARD_HIT),
             Hit::BoardDelete => body(BOARD_DELETE_HIT),
@@ -444,6 +457,11 @@ impl Renderer {
         x >= self.px(r.0) && x < self.px(r.0 + r.2) && y >= self.px(r.1) && y < self.px(r.1 + r.3)
     }
 
+    pub(crate) fn music_slider(&self) -> (i32, i32) {
+        let (x, width) = MUSIC_TRACK;
+        (self.px(x), self.px(x + width) - self.px(x))
+    }
+
     #[cfg(test)]
     pub(crate) fn hit_test(&self, x: i32, y: i32) -> Option<Hit> {
         self.hit_test_where(x, y, |_| true)
@@ -478,6 +496,8 @@ impl Renderer {
             Hit::WindowDown,
             Hit::WindowUp,
             Hit::Sound,
+            Hit::Music,
+            Hit::MusicVolume,
             Hit::Discord,
             Hit::Usage,
             Hit::Board,

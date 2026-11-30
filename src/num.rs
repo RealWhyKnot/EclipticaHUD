@@ -21,6 +21,10 @@ pub(crate) fn to_f64<Source: ToPrimitive + PartialOrd + Zero + Copy>(value: Sour
     clamped(value)
 }
 
+pub(crate) fn to_i16<Source: ToPrimitive + PartialOrd + Zero + Copy>(value: Source) -> i16 {
+    clamped(value)
+}
+
 pub(crate) fn to_i32<Source: ToPrimitive + PartialOrd + Zero + Copy>(value: Source) -> i32 {
     clamped(value)
 }

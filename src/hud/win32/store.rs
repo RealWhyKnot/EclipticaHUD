@@ -154,6 +154,34 @@ pub(super) fn save_window(window: u64) {
     write_data("window.txt", window.to_string());
 }
 
+pub(super) fn load_music() -> bool {
+    load_text("music.txt").is_none_or(|t| sound_on_from(&t))
+}
+
+pub(super) fn save_music(on: bool) {
+    save_flag("music.txt", on);
+}
+
+pub(super) fn volume_from(text: &str) -> u8 {
+    text.trim()
+        .parse::<u32>()
+        .map_or(crate::music::DEFAULT_VOLUME, |v| {
+            crate::num::to_u8(v.min(100))
+        })
+}
+
+fn volume_text(volume: u8) -> String {
+    volume.min(100).to_string()
+}
+
+pub(super) fn load_music_volume() -> u8 {
+    load_text("music-volume.txt").map_or(crate::music::DEFAULT_VOLUME, |t| volume_from(&t))
+}
+
+pub(super) fn save_music_volume(volume: u8) {
+    write_data("music-volume.txt", volume_text(volume));
+}
+
 pub(super) fn skipped_from(text: &str) -> Option<String> {
     Some(text.trim())
         .filter(|t| !t.is_empty())
@@ -240,6 +268,22 @@ mod tests {
         ] {
             assert_eq!(board_from(text), want, "{text:?}");
         }
+    }
+
+    #[test]
+    fn music_defaults_on_at_a_low_volume_and_round_trips() {
+        assert!(sound_on_from(""));
+        assert!(!sound_on_from("0"));
+        assert_eq!(volume_from(""), 25);
+        assert_eq!(volume_from("garbage"), 25);
+        assert_eq!(volume_from("-3"), 25);
+        assert_eq!(volume_from("250"), 100);
+        assert_eq!(volume_from(" 40\r\n"), 40);
+        for volume in [0, 1, 25, 99, 100] {
+            assert_eq!(volume_from(&volume_text(volume)), volume);
+        }
+        assert_eq!(volume_text(200), "100");
+        assert!(data_file("music-volume.txt").is_some_and(|p| p.ends_with("music-volume.txt")));
     }
 
     #[test]

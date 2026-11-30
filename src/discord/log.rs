@@ -8,10 +8,12 @@ use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::layer::{Context, SubscriberExt};
+use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{Layer, Registry};
 
 const MAX_BYTES: u64 = 64 * 1024;
 const TARGET: &str = concat!(env!("CARGO_CRATE_NAME"), "::discord");
+const MUSIC_TARGET: &str = concat!(env!("CARGO_CRATE_NAME"), "::music");
 
 struct TextLayer<F>(F);
 
@@ -34,21 +36,33 @@ impl<S: Subscriber, F: Fn(&str) + Send + Sync + 'static> Layer<S> for TextLayer<
     }
 }
 
+fn layer<S: Subscriber + for<'span> LookupSpan<'span>>(
+    target: &'static str,
+    sink: impl Fn(&str) + Send + Sync + 'static,
+) -> impl Layer<S> {
+    TextLayer(sink).with_filter(filter_fn(move |metadata| {
+        metadata.target().starts_with(target)
+    }))
+}
+
+#[cfg(test)]
 fn subscriber(sink: impl Fn(&str) + Send + Sync + 'static) -> impl Subscriber {
-    Registry::default().with(
-        TextLayer(sink).with_filter(filter_fn(|metadata| metadata.target().starts_with(TARGET))),
-    )
+    Registry::default().with(layer(TARGET, sink))
 }
 
 pub(crate) fn init() {
-    let _ = tracing::subscriber::set_global_default(subscriber(append));
+    let _ = tracing::subscriber::set_global_default(
+        Registry::default()
+            .with(layer(TARGET, |line| append("discord.log", line)))
+            .with(layer(MUSIC_TARGET, |line| append("music.log", line))),
+    );
 }
 
-fn append(line: &str) {
+fn append(name: &str, line: &str) {
     let Some(base) = std::env::var_os("APPDATA") else {
         return;
     };
-    let path = PathBuf::from(base).join("EclipticaHUD").join("discord.log");
+    let path = PathBuf::from(base).join("EclipticaHUD").join(name);
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
         let _ = std::fs::remove_file(&path);
     }

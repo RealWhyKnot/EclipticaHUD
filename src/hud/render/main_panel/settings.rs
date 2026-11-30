@@ -3,15 +3,16 @@ use super::super::frame::Frame;
 use super::super::hit::{DELETE_ARMED, DELETE_BUSY, Hit};
 use super::super::layout::{
     ALPHA_DOWN_HIT, ALPHA_UP_HIT, BOARD_DELETE_HIT, BOARD_HIT, DISCORD_HIT, M, MAX_ALPHA,
-    MAX_WINDOW, MIN_ALPHA, MIN_SCALE, MIN_WINDOW, SCALE_DOWN_HIT, SCALE_UP_HIT, SETTING_VALUE,
-    SETTINGS_CARD, SOUND_HIT, USAGE_HIT, WINDOW_DOWN_HIT, WINDOW_UP_HIT,
+    MAX_WINDOW, MIN_ALPHA, MIN_SCALE, MIN_WINDOW, MUSIC_HIT, MUSIC_TRACK, MUSIC_VALUE,
+    MUSIC_VOLUME_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT, SETTING_VALUE, SETTINGS_CARD, SOUND_HIT,
+    USAGE_HIT, WINDOW_DOWN_HIT, WINDOW_UP_HIT,
 };
 use super::super::theme::{
-    AMBER, BG, CARD, CARD_HI, DANGER, DIM, EDGE, F_BOSS, F_LABEL, GLYPH_MINUS, GLYPH_PLUS, INK_OFF,
-    TEXT, mix,
+    ACCENT, AMBER, BG, CARD, CARD_HI, DANGER, DIM, EDGE, F_BOSS, F_LABEL, GLYPH_MINUS, GLYPH_PLUS,
+    INK_OFF, TEXT, mix,
 };
 use crate::hud::flags::Flag;
-use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_VCENTER};
+use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT, DT_VCENTER};
 
 impl Renderer {
     pub(super) fn draw_settings(&self, f: &Frame) {
@@ -69,6 +70,12 @@ impl Renderer {
                 f.flags.has(Flag::Sound),
             ),
             (
+                "BOSS MUSIC",
+                Hit::Music,
+                MUSIC_HIT,
+                f.flags.has(Flag::Music),
+            ),
+            (
                 "DISCORD STATUS",
                 Hit::Discord,
                 DISCORD_HIT,
@@ -95,8 +102,18 @@ impl Renderer {
                 word,
             );
         }
+        self.status_dots(f);
+        self.volume_slider(f);
+        self.setting_label(BOARD_DELETE_HIT.1, "BOARD KILLS");
+        self.delete_button(f);
+    }
+
+    fn status_dots(&self, f: &Frame) {
         if f.flags.has(Flag::UsageFailing) {
             self.dot(USAGE_HIT.0 - 16, USAGE_HIT.1 + 8, 8, AMBER);
+        }
+        if f.flags.has(Flag::MusicFailing) {
+            self.dot(MUSIC_HIT.0 - 16, MUSIC_HIT.1 + 8, 8, AMBER);
         }
         if f.flags.has(Flag::Board) && f.board_status != crate::board::OK {
             let color = if f.board_status == crate::board::TAKEN {
@@ -106,8 +123,6 @@ impl Renderer {
             };
             self.dot(BOARD_HIT.0 - 16, BOARD_HIT.1 + 8, 8, color);
         }
-        self.setting_label(BOARD_DELETE_HIT.1, "BOARD KILLS");
-        self.delete_button(f);
     }
 
     fn delete_button(&self, frame: &Frame) {
@@ -139,6 +154,34 @@ impl Renderer {
             ink,
             DT_CENTER | DT_VCENTER,
             word,
+        );
+    }
+
+    fn volume_slider(&self, f: &Frame) {
+        let y = MUSIC_VOLUME_HIT.1;
+        self.setting_label(y, "MUSIC VOLUME");
+        let (x, width) = MUSIC_TRACK;
+        let is_usable = !f.flags.has(Flag::PromptOpen);
+        let is_active =
+            is_usable && (f.hover == Some(Hit::MusicVolume) || f.pressed == Some(Hit::MusicVolume));
+        let frac = f32::from(f.music_volume.min(100)) / 100.0;
+        let (fill, knob) = match (is_usable, is_active) {
+            (false, _) => (INK_OFF, INK_OFF),
+            (true, false) => (ACCENT, TEXT),
+            (true, true) => (mix(ACCENT, TEXT, 0.2), TEXT),
+        };
+        self.bar_on((x, y + 9, width, 6), frac, fill, CARD);
+        let knob_d = if is_active { 16 } else { 14 };
+        let center = x + crate::num::to_i32((crate::num::to_f32(width) * frac).round());
+        self.dot(center - knob_d / 2, y + 12 - knob_d / 2, knob_d, knob);
+        let (vx, vw) = MUSIC_VALUE;
+        let ink = if is_usable { TEXT } else { INK_OFF };
+        self.text_rect(
+            (vx, y, vw, 24),
+            F_BOSS,
+            ink,
+            DT_RIGHT | DT_VCENTER,
+            &format!("{}%", f.music_volume.min(100)),
         );
     }
 

@@ -9,18 +9,19 @@ use windows_sys::Win32::Networking::WinHttp::{
     WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, WINHTTP_OPTION_WEB_SOCKET_CLOSE_TIMEOUT,
     WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
     WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE, WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE,
-    WINHTTP_WEB_SOCKET_BUFFER_TYPE, WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE, WinHttpCloseHandle,
-    WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, WinHttpWebSocketClose,
-    WinHttpWebSocketCompleteUpgrade, WinHttpWebSocketQueryCloseStatus, WinHttpWebSocketReceive,
-    WinHttpWebSocketSend, WinHttpWebSocketShutdown,
+    WINHTTP_WEB_SOCKET_BUFFER_TYPE, WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE,
+    WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
+    WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts, WinHttpWebSocketClose, WinHttpWebSocketCompleteUpgrade,
+    WinHttpWebSocketQueryCloseStatus, WinHttpWebSocketReceive, WinHttpWebSocketSend,
+    WinHttpWebSocketShutdown,
 };
 
 const TIMEOUT_MS: i32 = 10_000;
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 const CLOSE_TIMEOUT_S: u32 = 1;
-const NORMAL: u16 = 1000;
-const GOING_AWAY: u16 = 1001;
+pub(crate) const NORMAL: u16 = 1000;
+pub(crate) const GOING_AWAY: u16 = 1001;
 const POLICY: u16 = 1008;
 pub(super) const ROOM_FULL: u16 = 4000;
 pub(super) const MEMBER_TAKEN: u16 = 4001;
@@ -40,24 +41,35 @@ impl Drop for Handle {
     }
 }
 
-pub(super) struct Ws(AtomicPtr<c_void>);
+pub(crate) struct Ws(AtomicPtr<c_void>);
 
 impl Ws {
     fn send(&self, b: &[u8]) -> bool {
+        self.send_as(WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE, b)
+    }
+
+    pub(crate) fn send_text(&self, text: &str) -> bool {
+        self.send_as(WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, text.as_bytes())
+    }
+
+    fn send_as(&self, kind: WINHTTP_WEB_SOCKET_BUFFER_TYPE, b: &[u8]) -> bool {
         let h = self.0.load(Ordering::Acquire);
         !h.is_null()
             // SAFETY: the handle was checked for null, and the pointer and length describe `b`.
             && unsafe {
                 WinHttpWebSocketSend(
                     h,
-                    WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE,
+                    kind,
                     b.as_ptr().cast::<c_void>(),
                     crate::num::to_u32(b.len()),
                 )
             } == 0
     }
 
-    fn receive(&self, buf: &mut [u8]) -> Option<(usize, WINHTTP_WEB_SOCKET_BUFFER_TYPE)> {
+    pub(crate) fn receive(
+        &self,
+        buf: &mut [u8],
+    ) -> Option<(usize, WINHTTP_WEB_SOCKET_BUFFER_TYPE)> {
         let h = self.0.load(Ordering::Acquire);
         if h.is_null() {
             return None;
@@ -77,7 +89,7 @@ impl Ws {
         (err == 0).then_some((crate::num::to_usize(read), kind))
     }
 
-    fn shutdown(&self, code: u16) {
+    pub(crate) fn shutdown(&self, code: u16) {
         let h = self.0.load(Ordering::Acquire);
         if !h.is_null() {
             // SAFETY: the handle was checked for null, and a null reason with length 0 is allowed.
@@ -85,7 +97,7 @@ impl Ws {
         }
     }
 
-    fn abort(&self, code: u16) {
+    pub(crate) fn abort(&self, code: u16) {
         let h = self.0.load(Ordering::Acquire);
         if !h.is_null() {
             // SAFETY: the handle was checked for null, and a null reason with length 0 is allowed.
@@ -123,7 +135,7 @@ impl Drop for Ws {
     }
 }
 
-struct Conn {
+pub(crate) struct Conn {
     ws: Arc<Ws>,
     _connect: Handle,
     _session: Handle,
@@ -219,6 +231,22 @@ pub(super) fn post(url: &Url, body: &[u8]) -> Option<u32> {
 
 impl Conn {
     fn open(url: &Url) -> Option<Conn> {
+        Conn::open_with(url, None)
+    }
+
+    pub(crate) fn open_protocol(url: &Url, protocol: &str) -> Option<Conn> {
+        Conn::open_with(url, Some(protocol))
+    }
+
+    pub(crate) fn ws(&self) -> &Arc<Ws> {
+        &self.ws
+    }
+
+    fn open_with(url: &Url, protocol: Option<&str>) -> Option<Conn> {
+        let headers = protocol.map(|p| wide(&format!("Sec-WebSocket-Protocol: {p}\r\n")));
+        let (header_ptr, header_len) = headers
+            .as_ref()
+            .map_or((std::ptr::null(), 0), |h| (h.as_ptr(), u32::MAX));
         let session = open_session()?;
         // SAFETY: each handle is checked before use and closed by its Handle, and every buffer outlives its call.
         unsafe {
@@ -246,7 +274,7 @@ impl Conn {
                     std::ptr::null(),
                     0,
                 ) == 0
-                || WinHttpSendRequest(req.0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0) == 0
+                || WinHttpSendRequest(req.0, header_ptr, header_len, std::ptr::null(), 0, 0, 0) == 0
                 || WinHttpReceiveResponse(req.0, std::ptr::null_mut()) == 0
             {
                 return None;

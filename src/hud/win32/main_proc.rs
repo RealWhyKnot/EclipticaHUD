@@ -8,9 +8,9 @@ use super::{
     WM_LBUTTONUP, WM_MOUSELEAVE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCHITTEST,
     WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WPARAM, app_mut, apply_alpha, apply_size,
     dpi_changed, drag_window, fit_windows, keep_all_on_screen, point, repaint, save_alpha,
-    save_board, save_discord, save_log_pos, save_party_pos, save_pos, save_scale, save_skipped,
-    save_sound, save_topmost, save_usage, save_window, sync_log, sync_party, sync_topmost,
-    track_leave, update,
+    save_board, save_discord, save_log_pos, save_music, save_music_volume, save_party_pos,
+    save_pos, save_scale, save_skipped, save_sound, save_topmost, save_usage, save_window,
+    sync_log, sync_party, sync_topmost, track_leave, update,
 };
 use crate::hud::flags::Flag;
 
@@ -110,6 +110,9 @@ unsafe fn main_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_MOUSEMOVE => {
                 let (x, y) = point(lp);
                 if let Some(app) = app_mut(hwnd) {
+                    if app.pressed == Some(Hit::MusicVolume) && app.music_volume_at(x) {
+                        repaint(app, hwnd);
+                    }
                     let over = app.enabled_hit(x, y);
                     if app.set_hover(over) {
                         repaint(app, hwnd);
@@ -147,6 +150,9 @@ unsafe fn main_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     match app.enabled_hit(x, y).filter(|h| h.clickable()) {
                         Some(hit) => {
                             app.pressed = Some(hit);
+                            if hit == Hit::MusicVolume {
+                                app.music_volume_at(x);
+                            }
                             SetCapture(hwnd);
                             repaint(app, hwnd);
                         }
@@ -171,6 +177,9 @@ unsafe fn main_click(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if let Some(app) = app_mut(hwnd)
                     && let Some(hit) = pressed
                 {
+                    if hit == Hit::MusicVolume {
+                        save_music_volume(app.music_volume);
+                    }
                     let inside = app.enabled_hit(x, y) == Some(hit);
                     if inside {
                         match hit {
@@ -198,6 +207,10 @@ unsafe fn main_click(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                             Hit::Discord => {
                                 app.activate(hit);
                                 save_discord(app.flags.has(Flag::Discord));
+                            }
+                            Hit::Music => {
+                                app.activate(hit);
+                                save_music(app.flags.has(Flag::Music));
                             }
                             Hit::Usage | Hit::UsageYes | Hit::UsageNo => {
                                 app.activate(hit);
@@ -253,18 +266,26 @@ unsafe fn main_frame(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let mut pt = POINT { x, y };
                 ScreenToClient(hwnd, &raw mut pt);
                 let delta = i32::from(crate::num::to_u16((wp >> 16) & 0xffff).cast_signed());
-                if let Some(app) = app_mut(hwnd)
-                    && app.enabled_hit(pt.x, pt.y) == Some(Hit::Splits)
-                    && app.split_wheel(delta)
-                {
-                    repaint(app, hwnd);
+                if let Some(app) = app_mut(hwnd) {
+                    let over = app.enabled_hit(pt.x, pt.y);
+                    if over == Some(Hit::MusicVolume) && delta != 0 {
+                        if app.step_music_volume(delta > 0) {
+                            save_music_volume(app.music_volume);
+                            repaint(app, hwnd);
+                        }
+                    } else if over == Some(Hit::Splits) && app.split_wheel(delta) {
+                        repaint(app, hwnd);
+                    }
                 }
                 0
             }
             WM_CAPTURECHANGED => {
                 if let Some(app) = app_mut(hwnd)
-                    && app.pressed.take().is_some()
+                    && let Some(hit) = app.pressed.take()
                 {
+                    if hit == Hit::MusicVolume {
+                        save_music_volume(app.music_volume);
+                    }
                     repaint(app, hwnd);
                 }
                 0

@@ -36,6 +36,7 @@ pub(super) fn frame() -> Frame {
         scale: 1.0,
         scale_max: MAX_SCALE,
         alpha: 100,
+        music_volume: 25,
         window: 10,
         flash_t: 1.0,
         taken_flash_t: 1.0,
@@ -311,6 +312,7 @@ use crate::relay::proto::{MAX_DMG, MAX_MEMBERS};
 
 mod details;
 mod pages;
+mod settings_shots;
 mod smoke;
 
 fn tip_fits(r: &Renderer, tip: &str, win_w: i32) -> (i32, usize) {
