@@ -399,7 +399,7 @@ fn tooltips_name_what_a_click_does() {
     assert!(Hit::Discord.tip(ctx).starts_with("Show your run"));
     assert!(
         Hit::Discord
-            .tip(TipCtx {
+            .tip(TooltipContext {
                 flags: ctx.flags.with(Flag::Discord, true),
                 ..ctx
             })
@@ -409,7 +409,7 @@ fn tooltips_name_what_a_click_does() {
     assert!(Hit::Settings.tip(ctx).chars().count() <= 70);
     for c in [
         ctx,
-        TipCtx {
+        TooltipContext {
             flags: ctx.flags.with(Flag::Stages, true),
             ..ctx
         },
@@ -420,14 +420,14 @@ fn tooltips_name_what_a_click_does() {
     }
     assert!(
         Hit::Stages
-            .tip(TipCtx {
+            .tip(TooltipContext {
                 flags: ctx.flags.with(Flag::Stages, true),
                 ..ctx
             })
             .starts_with("Back")
     );
     assert!(Hit::Usage.tip(ctx).starts_with("Send boss"));
-    let on = TipCtx {
+    let on = TooltipContext {
         flags: ctx
             .flags
             .with(Flag::Usage, true)
@@ -445,7 +445,7 @@ fn tooltips_name_what_a_click_does() {
 fn board_tooltips_follow_its_state() {
     let ctx = tip_ctx();
     let r = Renderer::new(96, LOGICAL_W, LOGICAL_H);
-    let board = |board_on, board_status| TipCtx {
+    let board = |board_on, board_status| TooltipContext {
         flags: ctx.flags.with(Flag::Board, board_on),
         board_status,
         ..ctx
@@ -478,7 +478,7 @@ fn board_tooltips_follow_its_state() {
     assert!(Hit::Party.tip(ctx).starts_with("Open"));
     assert!(
         Hit::Party
-            .tip(TipCtx {
+            .tip(TooltipContext {
                 flags: ctx.flags.with(Flag::PartyOpen, true),
                 ..ctx
             })

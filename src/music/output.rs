@@ -86,8 +86,8 @@ struct SessionVt {
     set_display_name: unsafe extern "system" fn(*mut c_void, *const u16, *const GUID) -> HRESULT,
 }
 
-pub(super) enum Cmd {
-    Want(Option<Track>, u32),
+pub(super) enum Command {
+    Want(Option<Track>, u32, Option<Track>),
     Gain(f32),
     Loaded(Track, Arc<Clip>),
     Failed(Track),
@@ -144,7 +144,7 @@ struct Device {
 }
 
 impl Device {
-    fn open(mixer: &mut Mixer) -> Result<Device, Hr> {
+    fn open(mixer: &mut Mixer) -> Result<(Device, Option<Track>), Hr> {
         let list = enumerator()?;
         let (device, id) = default_device(&list)?;
         let mut raw = std::ptr::null_mut();
@@ -203,19 +203,19 @@ impl Device {
             frames,
             scratch: Vec::new(),
         };
-        opened.write(mixer, frames)?;
+        let finished = opened.write(mixer, frames)?;
         // SAFETY: `client` is a live, initialised IAudioClient.
         check(unsafe { (opened.client.vt().start)(opened.client.raw()) })?;
-        Ok(opened)
+        Ok((opened, finished))
     }
 
-    fn write(&mut self, mixer: &mut Mixer, frames: u32) -> Result<(), Hr> {
+    fn write(&mut self, mixer: &mut Mixer, frames: u32) -> Result<Option<Track>, Hr> {
         if frames == 0 {
-            return Ok(());
+            return Ok(None);
         }
         let count = crate::num::to_usize(frames) * CHANNELS;
         self.scratch.resize(count, 0);
-        mixer.render(&mut self.scratch);
+        let finished = mixer.render(&mut self.scratch);
         let mut data = std::ptr::null_mut();
         // SAFETY: `render` is live, GetBuffer hands back room for `frames` frames, and ReleaseBuffer returns it.
         unsafe {
@@ -229,11 +229,12 @@ impl Device {
                 self.render.raw(),
                 frames,
                 0,
-            ))
+            ))?;
         }
+        Ok(finished)
     }
 
-    fn fill(&mut self, mixer: &mut Mixer) -> Result<(), Hr> {
+    fn fill(&mut self, mixer: &mut Mixer) -> Result<Option<Track>, Hr> {
         let mut padding = 0u32;
         // SAFETY: `client` is live and the out pointer is a valid local.
         check(unsafe { (self.client.vt().padding)(self.client.raw(), &raw mut padding) })?;
@@ -262,6 +263,7 @@ fn service<V>(client: &Ptr<ClientVt>, iid: &GUID) -> Result<Ptr<V>, Hr> {
 struct Output {
     mixer: Mixer,
     pending: Option<(Track, u32)>,
+    pending_follow_up: Option<(Track, Track)>,
     device: Option<Device>,
     retry_at: Option<Instant>,
     idle_since: Option<Instant>,
@@ -274,6 +276,7 @@ impl Output {
         Output {
             mixer: Mixer::default(),
             pending: None,
+            pending_follow_up: None,
             device: None,
             retry_at: None,
             idle_since: None,
@@ -282,23 +285,47 @@ impl Output {
         }
     }
 
-    fn handle(&mut self, command: Cmd, library: &Sender<Job>, status: &Status) {
+    fn start_track(
+        &mut self,
+        id: Track,
+        fade_ms: u32,
+        follow_up: Option<Track>,
+        library: &Sender<Job>,
+    ) {
+        self.pending_follow_up = follow_up.map(|next_track| (id, next_track));
+        if let Some(next_track) = follow_up {
+            let _ = library.send(Job::Warm(next_track));
+        }
+        if self.mixer.resume(id, fade_ms) {
+            self.pending = None;
+        } else {
+            self.mixer.fade_all(fade_ms);
+            self.pending = Some((id, fade_ms));
+            let _ = library.send(Job::Need(id));
+        }
+    }
+
+    fn on_track_finished(&mut self, finished_track: Track, library: &Sender<Job>) {
+        if let Some((expected, next_track)) = self.pending_follow_up
+            && expected == finished_track
+        {
+            self.pending_follow_up = None;
+            self.start_track(next_track, super::director::FADE_IN_MS, None, library);
+        }
+    }
+
+    fn handle(&mut self, command: Command, library: &Sender<Job>, status: &Status) {
         match command {
-            Cmd::Gain(gain) => self.mixer.set_gain(gain),
-            Cmd::Want(None, fade_ms) => {
+            Command::Gain(gain) => self.mixer.set_gain(gain),
+            Command::Want(None, fade_ms, _) => {
                 self.pending = None;
+                self.pending_follow_up = None;
                 self.mixer.fade_all(fade_ms);
             }
-            Cmd::Want(Some(id), fade_ms) => {
-                if self.mixer.resume(id, fade_ms) {
-                    self.pending = None;
-                } else {
-                    self.mixer.fade_all(fade_ms);
-                    self.pending = Some((id, fade_ms));
-                    let _ = library.send(Job::Need(id));
-                }
+            Command::Want(Some(id), fade_ms, follow_up) => {
+                self.start_track(id, fade_ms, follow_up, library);
             }
-            Cmd::Loaded(id, clip) => {
+            Command::Loaded(id, clip) => {
                 if let Some((want, fade_ms)) = self.pending.filter(|pending| pending.0 == id) {
                     self.pending = None;
                     self.mixer
@@ -306,12 +333,18 @@ impl Output {
                     status.set_track_failing(false);
                 }
             }
-            Cmd::Failed(id) => {
-                if self.pending.is_some_and(|pending| pending.0 == id) {
+            Command::Failed(track) => {
+                if self.pending.is_some_and(|pending| pending.0 == track) {
                     self.pending = None;
                     status.set_track_failing(true);
-                } else if self.mixer.has(id) {
+                } else if self.mixer.has(track) {
                     status.set_track_failing(true);
+                }
+                if self
+                    .pending_follow_up
+                    .is_some_and(|(expected, _)| expected == track)
+                {
+                    self.on_track_finished(track, library);
                 }
             }
         }
@@ -329,8 +362,8 @@ impl Output {
         }))
     }
 
-    fn pump(&mut self, status: &Status) {
-        self.keep_device(status);
+    fn pump(&mut self, status: &Status, library: &Sender<Job>) {
+        self.keep_device(status, library);
         if self.device.is_none() {
             self.mixer.drop_fading();
         }
@@ -339,7 +372,7 @@ impl Output {
         }
     }
 
-    fn keep_device(&mut self, status: &Status) {
+    fn keep_device(&mut self, status: &Status, library: &Sender<Job>) {
         let now = Instant::now();
         if self.mixer.is_silent() {
             let idle = *self.idle_since.get_or_insert(now);
@@ -349,7 +382,7 @@ impl Output {
         } else {
             self.idle_since = None;
             if self.device.is_none() && self.retry_at.is_none_or(|retry_at| now >= retry_at) {
-                self.open(status);
+                self.open(status, library);
             }
         }
         if self.device.is_some() && now.duration_since(self.checked_at) >= DEVICE_CHECK {
@@ -357,30 +390,37 @@ impl Output {
             if self.device.as_ref().is_some_and(Device::moved) {
                 tracing::info!("default audio output changed; reopening music output");
                 self.device = None;
-                self.open(status);
+                self.open(status, library);
             }
         }
-        if let Some(device) = self.device.as_mut()
-            && let Err(hr) = device.fill(&mut self.mixer)
-        {
-            tracing::info!("music output lost ({hr}); reopening");
-            self.device = None;
-            self.retry_at = Some(now + DEVICE_CHECK);
+        if let Some(device) = self.device.as_mut() {
+            match device.fill(&mut self.mixer) {
+                Ok(Some(finished_track)) => self.on_track_finished(finished_track, library),
+                Ok(None) => {}
+                Err(hr) => {
+                    tracing::info!("music output lost ({hr}); reopening");
+                    self.device = None;
+                    self.retry_at = Some(now + DEVICE_CHECK);
+                }
+            }
         }
     }
 
-    fn open(&mut self, status: &Status) {
+    fn open(&mut self, status: &Status, library: &Sender<Job>) {
         match Device::open(&mut self.mixer) {
-            Ok(device) => {
+            Ok((device, finished_track)) => {
                 self.device = Some(device);
                 self.retry_at = None;
                 self.has_warned = false;
                 status.set_device_failing(false);
+                if let Some(track) = finished_track {
+                    self.on_track_finished(track, library);
+                }
             }
             Err(hr) => {
                 if !self.has_warned {
                     self.has_warned = true;
-                    tracing::warn!("no audio output for boss music ({hr}); retrying");
+                    tracing::warn!("no audio output for old music ({hr}); retrying");
                 }
                 status.set_device_failing(true);
                 self.retry_at = Some(Instant::now() + DEVICE_CHECK);
@@ -389,7 +429,7 @@ impl Output {
     }
 }
 
-pub(super) fn run(receiver: &Receiver<Cmd>, library: &Sender<Job>, status: &Status) {
+pub(super) fn run(receiver: &Receiver<Command>, library: &Sender<Job>, status: &Status) {
     let _apartment = Apartment::enter();
     let mut output = Output::new();
     loop {
@@ -407,13 +447,13 @@ pub(super) fn run(receiver: &Receiver<Cmd>, library: &Sender<Job>, status: &Stat
         while let Ok(command) = receiver.try_recv() {
             output.handle(command, library, status);
         }
-        output.pump(status);
+        output.pump(status, library);
     }
 }
 
 pub(crate) fn probe_device() -> Result<u32, String> {
     let _apartment = Apartment::enter();
-    let device = Device::open(&mut Mixer::default())
+    let (device, _) = Device::open(&mut Mixer::default())
         .map_err(|hr| format!("opening the device failed: {hr}"))?;
     Ok(device.frames)
 }
@@ -439,16 +479,16 @@ mod tests {
         let status = Status::default();
         let mut output = offline();
         let track = Track::from("a");
-        output.handle(Cmd::Want(Some(track), 1000), &library, &status);
-        output.handle(Cmd::Loaded(track, clip()), &library, &status);
-        output.pump(&status);
+        output.handle(Command::Want(Some(track), 1000, None), &library, &status);
+        output.handle(Command::Loaded(track, clip()), &library, &status);
+        output.pump(&status, &library);
         assert!(output.device.is_none());
         let wait = output
             .wait()
             .expect("a playing voice waits for the device retry");
         assert!(wait > Duration::from_mins(59));
-        output.handle(Cmd::Want(None, 1000), &library, &status);
-        output.pump(&status);
+        output.handle(Command::Want(None, 1000, None), &library, &status);
+        output.pump(&status, &library);
         assert!(output.mixer.is_silent());
         assert_eq!(output.wait(), None);
         assert!(!status.has_played());
@@ -460,10 +500,121 @@ mod tests {
         let status = Status::default();
         let mut output = offline();
         let track = Track::from("a");
-        output.handle(Cmd::Want(Some(track), 0), &library, &status);
-        output.handle(Cmd::Loaded(track, clip()), &library, &status);
+        output.handle(Command::Want(Some(track), 0, None), &library, &status);
+        output.handle(Command::Loaded(track, clip()), &library, &status);
         assert!(!status.is_failing());
-        output.handle(Cmd::Failed(track), &library, &status);
+        output.handle(Command::Failed(track), &library, &status);
         assert!(status.is_failing());
+    }
+
+    #[test]
+    fn one_shot_warms_and_chains_into_follow_up_unless_cancelled() {
+        let (library, jobs) = channel();
+        let status = Status::default();
+        let mut output = offline();
+        let intro = Track::one_shot("6lCwwTUl2d0", 0, 1_000);
+        let tail = Track::from("1Yl9jtK8fc4");
+
+        output.handle(
+            Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
+            &library,
+            &status,
+        );
+        assert!(matches!(jobs.try_recv(), Ok(Job::Warm(warm)) if warm == tail));
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == intro));
+
+        let one_shot_clip = Arc::new(Clip::default());
+        one_shot_clip.set_trim_start(false);
+        one_shot_clip.append(&vec![2000; 4_000 * CHANNELS]);
+        assert!(one_shot_clip.finish_at(0, false, super::super::pcm::Playback::OneShot));
+
+        output.handle(Command::Loaded(intro, one_shot_clip), &library, &status);
+        let mut buffer = vec![0i16; 5_000 * CHANNELS];
+        let finished = output.mixer.render(&mut buffer);
+        assert_eq!(finished, Some(intro));
+        if let Some(track) = finished {
+            output.on_track_finished(track, &library);
+        }
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == tail));
+        assert!(output.pending_follow_up.is_none());
+        output.handle(Command::Loaded(tail, clip()), &library, &status);
+        assert_eq!(output.mixer.playing(), Some(tail));
+
+        output.handle(
+            Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
+            &library,
+            &status,
+        );
+        let _ = jobs.try_iter().count();
+        output.handle(
+            Command::Want(None, super::super::director::LEAVE_FADE_MS, None),
+            &library,
+            &status,
+        );
+        assert!(output.pending_follow_up.is_none());
+        output.on_track_finished(intro, &library);
+        assert!(jobs.try_recv().is_err());
+
+        output.handle(
+            Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
+            &library,
+            &status,
+        );
+        let _ = jobs.try_iter().count();
+        output.handle(
+            Command::Want(Some(Track::from("C6Ir95oKIzg")), 1500, None),
+            &library,
+            &status,
+        );
+        assert!(output.pending_follow_up.is_none());
+        let _ = jobs.try_iter().count();
+        output.on_track_finished(intro, &library);
+        assert!(jobs.try_recv().is_err());
+    }
+
+    #[test]
+    fn failure_on_intro_before_or_during_playback_starts_follow_up() {
+        let (library, jobs) = channel();
+        let status = Status::default();
+        let mut output = offline();
+        let intro = Track::one_shot("6lCwwTUl2d0", 0, 1_000);
+        let tail = Track::from("1Yl9jtK8fc4");
+
+        output.handle(
+            Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
+            &library,
+            &status,
+        );
+        let _ = jobs.try_iter().count();
+        output.handle(Command::Failed(intro), &library, &status);
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == tail));
+        assert!(output.pending_follow_up.is_none());
+        output.handle(Command::Loaded(tail, clip()), &library, &status);
+        assert_eq!(output.mixer.playing(), Some(tail));
+        assert!(!status.is_failing());
+
+        output.handle(
+            Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
+            &library,
+            &status,
+        );
+        let _ = jobs.try_iter().count();
+        let partial_clip = Arc::new(Clip::default());
+        partial_clip.append(&vec![2000; 2_000 * CHANNELS]);
+        output.handle(
+            Command::Loaded(intro, Arc::clone(&partial_clip)),
+            &library,
+            &status,
+        );
+        let mut buffer = vec![0i16; 1_000 * CHANNELS];
+        assert_eq!(output.mixer.render(&mut buffer), None);
+        partial_clip.fail();
+        let finished = output.mixer.render(&mut buffer);
+        assert_eq!(finished, Some(intro));
+        if let Some(track) = finished {
+            output.on_track_finished(track, &library);
+        }
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == tail));
+        assert!(output.pending_follow_up.is_none());
     }
 }

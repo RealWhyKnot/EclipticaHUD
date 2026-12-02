@@ -2,7 +2,7 @@ mod plan;
 mod reader;
 
 use super::com::Hr;
-use super::pcm::{Clip, ClipSplicer, MIN_FRAMES, SpliceOutcome};
+use super::pcm::{Clip, ClipSplicer, MIN_FRAMES, Playback, SpliceOutcome};
 use super::tracks::Track;
 use plan::{FinishMode, finish_splicer, loop_frame_offset, ms_to_frames, post_skip_start_frame};
 use reader::{Source, open_reader, read_range};
@@ -57,20 +57,20 @@ enum RangeStatus {
 
 fn read_segment<F: FnMut()>(
     source: &Source,
-    need_seek: bool,
+    should_seek: bool,
     segment_start_ms: u32,
     segment_end_ms: Option<u32>,
     track: Track,
     splicer: &mut ClipSplicer<'_, F>,
     is_wanted: &mut impl FnMut() -> bool,
 ) -> Result<(RangeStatus, usize), DecodeError> {
-    let overlaps_skip = track.has_skip()
+    let has_skip_overlap = track.has_skip()
         && track.skip_end_ms > segment_start_ms
         && segment_end_ms.is_none_or(|end| track.skip_start_ms < end);
-    if !overlaps_skip {
+    if !has_skip_overlap {
         return read_range(
             source,
-            need_seek,
+            should_seek,
             ms_to_frames(segment_start_ms),
             segment_end_ms.map(ms_to_frames),
             |samples| {
@@ -83,12 +83,12 @@ fn read_segment<F: FnMut()>(
         );
     }
     let mut total = 0usize;
-    let mut seek_next = need_seek;
+    let mut should_seek_next = should_seek;
     let mut pre_frames = 0usize;
     if track.skip_start_ms > segment_start_ms {
         let (status, frames) = read_range(
             source,
-            seek_next,
+            should_seek_next,
             ms_to_frames(segment_start_ms),
             Some(ms_to_frames(track.skip_start_ms)),
             |samples| {
@@ -107,13 +107,13 @@ fn read_segment<F: FnMut()>(
         if frames > 0 {
             splicer.begin_splice();
         }
-        seek_next = true;
+        should_seek_next = true;
     }
     if segment_end_ms.is_none_or(|end| track.skip_end_ms < end) {
         let post_start = post_skip_start_frame(track.skip_end_ms, pre_frames);
         let (status, frames) = read_range(
             source,
-            seek_next,
+            should_seek_next,
             post_start,
             segment_end_ms.map(ms_to_frames),
             |samples| {
@@ -135,6 +135,7 @@ fn read_segment<F: FnMut()>(
 fn decode_full(
     path: &Path,
     clip: &Clip,
+    playback: Playback,
     is_wanted: &mut impl FnMut() -> bool,
     on_audio: &mut impl FnMut(),
 ) -> Result<DecodeOutcome, DecodeError> {
@@ -150,7 +151,7 @@ fn decode_full(
     if status == RangeStatus::Cancelled {
         return Ok(DecodeOutcome::Cancelled);
     }
-    Ok(match splicer.finish(0, true) {
+    Ok(match splicer.finish(0, true, playback) {
         SpliceOutcome::Done => DecodeOutcome::Done,
         SpliceOutcome::TooShort | SpliceOutcome::Silent => DecodeOutcome::Silent,
     })
@@ -163,20 +164,21 @@ pub(crate) fn decode_track(
     mut is_wanted: impl FnMut() -> bool,
     mut on_audio: impl FnMut(),
 ) -> Result<DecodeOutcome, DecodeError> {
-    let invalid_range = track.loop_end_ms > 0 && track.loop_end_ms <= track.start_ms;
+    let playback = Playback::from_looping(track.is_looping);
+    let is_invalid_range = track.loop_end_ms > 0 && track.loop_end_ms <= track.start_ms;
     let is_plain = track.start_ms == 0
         && track.loop_start_ms == 0
         && track.loop_end_ms == 0
         && !track.has_skip();
-    if is_plain || invalid_range {
-        return decode_full(path, clip, &mut is_wanted, &mut on_audio);
+    if is_plain || is_invalid_range {
+        return decode_full(path, clip, playback, &mut is_wanted, &mut on_audio);
     }
     let source = open_reader(path)?;
     let end_ms = (track.loop_end_ms > 0).then_some(track.loop_end_ms);
-    let trim_start = track.start_ms == 0 && track.loop_start_ms == 0;
-    let trim_end = track.loop_end_ms == 0;
+    let should_trim_start = track.start_ms == 0 && track.loop_start_ms == 0;
+    let should_trim_end = track.loop_end_ms == 0;
     let min_commit = if track.start_ms > 0 { MIN_FRAMES } else { 0 };
-    let mut splicer = ClipSplicer::new(clip, trim_start, min_commit, &mut on_audio);
+    let mut splicer = ClipSplicer::new(clip, should_trim_start, min_commit, &mut on_audio);
     if track.loop_start_ms >= track.start_ms {
         let (status, _) = read_segment(
             &source,
@@ -195,12 +197,18 @@ pub(crate) fn decode_track(
         } else {
             FinishMode::Commit
         };
-        if let Some(done) = finish_splicer(clip, splicer, loop_frame_offset(track), trim_end, mode)
-        {
+        if let Some(done) = finish_splicer(
+            clip,
+            splicer,
+            loop_frame_offset(track),
+            should_trim_end,
+            playback,
+            mode,
+        ) {
             return Ok(done);
         }
         drop(source);
-        return decode_full(path, clip, &mut is_wanted, &mut on_audio);
+        return decode_full(path, clip, playback, &mut is_wanted, &mut on_audio);
     }
     let (first_status, body_frames) = read_segment(
         &source,
@@ -215,11 +223,18 @@ pub(crate) fn decode_track(
         return Ok(DecodeOutcome::Cancelled);
     }
     if first_status == RangeStatus::SeekFailed || body_frames < MIN_FRAMES {
-        if let Some(done) = finish_splicer(clip, splicer, 0, trim_end, FinishMode::AbortIfEmpty) {
+        if let Some(done) = finish_splicer(
+            clip,
+            splicer,
+            0,
+            should_trim_end,
+            playback,
+            FinishMode::AbortIfEmpty,
+        ) {
             return Ok(done);
         }
         drop(source);
-        return decode_full(path, clip, &mut is_wanted, &mut on_audio);
+        return decode_full(path, clip, playback, &mut is_wanted, &mut on_audio);
     }
     splicer.begin_splice();
     let (second_status, _) = read_segment(
@@ -234,9 +249,16 @@ pub(crate) fn decode_track(
     if second_status == RangeStatus::Cancelled {
         return Ok(DecodeOutcome::Cancelled);
     }
-    if let Some(done) = finish_splicer(clip, splicer, 0, trim_end, FinishMode::Commit) {
+    if let Some(done) = finish_splicer(
+        clip,
+        splicer,
+        0,
+        should_trim_end,
+        playback,
+        FinishMode::Commit,
+    ) {
         return Ok(done);
     }
     drop(source);
-    decode_full(path, clip, &mut is_wanted, &mut on_audio)
+    decode_full(path, clip, playback, &mut is_wanted, &mut on_audio)
 }

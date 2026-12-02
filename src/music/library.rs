@@ -3,7 +3,7 @@ use super::decode::{DecodeError, DecodeOutcome, MediaFoundation, decode_track};
 use super::fetch::{
     Cancel, FetchError, cache_dir, cached, fetch, is_media, prune_unused, sweep_parts,
 };
-use super::output::Cmd;
+use super::output::Command;
 use super::pcm::{Clip, Fill};
 use super::resolve::ResolveError;
 use super::tracks::{self, Track, VideoId};
@@ -25,6 +25,7 @@ pub(crate) struct LoadId(u64);
 
 pub(crate) enum Job {
     Need(Track),
+    Warm(Track),
     Resume,
     Pause,
     Quit,
@@ -154,6 +155,13 @@ fn spawn(start: Start, dir: Option<PathBuf>, jobs: &Sender<Job>) {
     }
 }
 
+struct ActiveLoad {
+    id: LoadId,
+    track: Track,
+    cancel: Cancel,
+    is_demanded: bool,
+}
+
 struct Library {
     dir: Option<PathBuf>,
     queue: VecDeque<VideoId>,
@@ -163,7 +171,7 @@ struct Library {
     failed_at: HashMap<VideoId, Instant>,
     warned: HashSet<VideoId>,
     ready: VecDeque<(Track, Arc<Clip>)>,
-    loads: Vec<(LoadId, Track, Cancel)>,
+    loads: Vec<ActiveLoad>,
     next_load: u64,
     prefetching: Option<(VideoId, Cancel)>,
 }
@@ -185,9 +193,10 @@ impl Library {
         }
     }
 
-    fn handle(&mut self, job: Job, audio: &Sender<Cmd>) -> Option<Start> {
+    fn handle(&mut self, job: Job, audio: &Sender<Command>) -> Option<Start> {
         match job {
             Job::Need(track) => return self.need(track, audio),
+            Job::Warm(track) => return self.warm(track),
             Job::Resume => self.resume(),
             Job::Pause => self.pause(),
             Job::Quit => self.stop(),
@@ -223,28 +232,49 @@ impl Library {
     fn is_load_cancelled(&self, track: Track) -> bool {
         self.loads
             .iter()
-            .any(|(_, have, cancel)| *have == track && cancel.is_cancelled())
+            .any(|load| load.track == track && load.cancel.is_cancelled())
     }
 
-    fn need(&mut self, track: Track, audio: &Sender<Cmd>) -> Option<Start> {
+    fn warm(&mut self, track: Track) -> Option<Start> {
+        if self.is_load_cancelled(track) {
+            self.ready
+                .retain(|(have, clip)| *have != track || clip.read().has_audio());
+        }
+        if self.ready.iter().any(|(have, _)| *have == track)
+            || self.has_failed_within(track.id, NEED_RETRY)
+        {
+            return None;
+        }
+        Some(self.load(track, false))
+    }
+
+    fn need(&mut self, track: Track, audio: &Sender<Command>) -> Option<Start> {
         if self.is_load_cancelled(track) {
             self.ready
                 .retain(|(have, clip)| *have != track || clip.read().has_audio());
         }
         if let Some(clip) = self.ready_clip(track) {
             if clip.read().has_audio() {
-                let _ = audio.send(Cmd::Loaded(track, clip));
+                let _ = audio.send(Command::Loaded(track, clip));
             }
-            return None;
+            if let Some(active) = self
+                .loads
+                .iter_mut()
+                .find(|load| load.track == track && !load.cancel.is_cancelled())
+            {
+                active.is_demanded = true;
+                return None;
+            }
+            return self.warm_next_phase(track);
         }
         if self.has_failed_within(track.id, NEED_RETRY) {
-            let _ = audio.send(Cmd::Failed(track));
+            let _ = audio.send(Command::Failed(track));
             return None;
         }
-        Some(self.load(track))
+        Some(self.load(track, true))
     }
 
-    fn load(&mut self, track: Track) -> Start {
+    fn load(&mut self, track: Track, is_demanded: bool) -> Start {
         if !self.is_cached(track.id)
             && let Some((busy, cancel)) = &self.prefetching
         {
@@ -258,19 +288,34 @@ impl Library {
         if self.ready.len() > READY_CLIPS
             && let Some((old, _)) = self.ready.pop_front()
         {
-            for (_, _, cancel) in self.loads.iter().filter(|load| load.1 == old) {
-                cancel.cancel();
+            for load in self.loads.iter().filter(|load| load.track == old) {
+                load.cancel.cancel();
             }
         }
         let serial = LoadId(self.next_load);
         self.next_load += 1;
-        self.loads.push((serial, track, cancel.clone()));
+        self.loads.push(ActiveLoad {
+            id: serial,
+            track,
+            cancel: cancel.clone(),
+            is_demanded,
+        });
         Start::Load(serial, track, clip, cancel)
     }
 
-    fn started(&self, track: Track, audio: &Sender<Cmd>) {
+    fn warm_next_phase(&mut self, track: Track) -> Option<Start> {
+        tracks::next_phase(track)
+            .filter(|next| {
+                !self.is_paused
+                    && !self.ready.iter().any(|(have, _)| have == next)
+                    && !self.has_failed_within(next.id, NEED_RETRY)
+            })
+            .map(|next| self.load(next, false))
+    }
+
+    fn started(&self, track: Track, audio: &Sender<Command>) {
         if let Some((_, clip)) = self.ready.iter().find(|(have, _)| *have == track) {
-            let _ = audio.send(Cmd::Loaded(track, Arc::clone(clip)));
+            let _ = audio.send(Command::Loaded(track, Arc::clone(clip)));
         }
     }
 
@@ -279,25 +324,27 @@ impl Library {
         serial: LoadId,
         track: Track,
         result: Result<(), LoadError>,
-        audio: &Sender<Cmd>,
+        audio: &Sender<Command>,
     ) -> Option<Start> {
-        self.loads.retain(|load| load.0 != serial);
+        let is_demanded = self
+            .loads
+            .iter()
+            .find(|load| load.id == serial)
+            .is_some_and(|load| load.is_demanded);
+        self.loads.retain(|load| load.id != serial);
         self.ready
             .retain(|(_, clip)| clip.read().fill() != Fill::Failed);
         match result {
             Ok(()) => {
                 self.failed_at.remove(track.id);
-                let next = tracks::next_phase(track).filter(|next| {
-                    !self.is_paused
-                        && !self.ready.iter().any(|(have, _)| have == next)
-                        && !self.has_failed_within(next.id, NEED_RETRY)
-                });
-                return next.map(|next| self.load(next));
+                if is_demanded {
+                    return self.warm_next_phase(track);
+                }
             }
             Err(error) if error.is_cancel() => {}
             Err(error) => {
                 self.report(track.id, &error);
-                let _ = audio.send(Cmd::Failed(track));
+                let _ = audio.send(Command::Failed(track));
             }
         }
         None
@@ -316,7 +363,7 @@ impl Library {
             Err(error) => self.report(id, &LoadError::Fetch(error)),
         }
         if self.queue.is_empty() && !self.is_paused {
-            info!("boss track cache pass finished");
+            info!("music track cache pass finished");
         }
     }
 
@@ -329,7 +376,7 @@ impl Library {
             self.next_at = Instant::now() + RATE_LIMIT_PAUSE;
         }
         if self.warned.insert(id) {
-            warn!("boss track {id} unavailable: {error}");
+            warn!("music track {id} unavailable: {error}");
         }
     }
 
@@ -349,7 +396,10 @@ impl Library {
             .filter(|id| Some(*id) != busy && !is_media(&cached(dir, id)))
             .collect();
         if !self.queue.is_empty() {
-            info!("caching {} boss tracks in the background", self.queue.len());
+            info!(
+                "caching {} music tracks in the background",
+                self.queue.len()
+            );
         }
     }
 
@@ -359,8 +409,8 @@ impl Library {
         if let Some((_, cancel)) = &self.prefetching {
             cancel.cancel();
         }
-        for (_, _, cancel) in &self.loads {
-            cancel.cancel();
+        for load in &self.loads {
+            load.cancel.cancel();
         }
     }
 
@@ -397,11 +447,11 @@ impl Library {
     }
 }
 
-pub(super) fn run(receiver: &Receiver<Job>, jobs: &Sender<Job>, audio: &Sender<Cmd>) {
+pub(super) fn run(receiver: &Receiver<Job>, jobs: &Sender<Job>, audio: &Sender<Command>) {
     let _apartment = Apartment::enter();
     let media = MediaFoundation::start();
     if let Err(error) = &media {
-        warn!("boss music can't decode audio: {error}");
+        warn!("old music can't decode audio: {error}");
     }
     let mut library = Library::new(cache_dir());
     loop {
@@ -534,9 +584,9 @@ mod tests {
         assert!(matches!(commands.try_recv(), Err(TryRecvError::Empty)));
         loaded(&clip);
         library.started(FIRST, &audio);
-        assert!(matches!(commands.try_recv(), Ok(Cmd::Loaded(FIRST, _))));
+        assert!(matches!(commands.try_recv(), Ok(Command::Loaded(FIRST, _))));
         assert!(library.need(FIRST, &audio).is_none());
-        assert!(matches!(commands.try_recv(), Ok(Cmd::Loaded(FIRST, _))));
+        assert!(matches!(commands.try_recv(), Ok(Command::Loaded(FIRST, _))));
     }
 
     #[test]
@@ -553,6 +603,56 @@ mod tests {
     }
 
     #[test]
+    fn a_warm_load_does_not_recursively_warm_the_next_phase() {
+        let dir = Dir::new("no_recursive_warm");
+        let mut warm_library = library(&dir);
+        let (audio, commands) = channel();
+        let jim_phase_one = tracks::track_for("JimBringer", 1).expect("Jim P1");
+        let jim_phase_two = tracks::track_for("JimBringer", 2).expect("Jim P2");
+        let jim_phase_three = tracks::track_for("JimBringer", 3).expect("Jim P3");
+
+        let (warm_serial, warm_track, warm_clip, _) =
+            start_load(warm_library.handle(Job::Warm(jim_phase_one), &audio));
+        assert_eq!(warm_track, jim_phase_one);
+        loaded(&warm_clip);
+        assert!(warm_clip.finish());
+        assert!(
+            warm_library
+                .handle(Job::Finished(warm_serial, warm_track, Ok(())), &audio)
+                .is_none()
+        );
+        assert_eq!(warm_library.ready.len(), 1);
+
+        let dir_chain = Dir::new("jim_chain");
+        let mut chain_library = library(&dir_chain);
+        let (p1_serial, p1_track, p1_clip, _) =
+            start_load(chain_library.handle(Job::Need(jim_phase_one), &audio));
+        loaded(&p1_clip);
+        assert!(p1_clip.finish());
+        let (p2_serial, p2_track, p2_clip, _) =
+            start_load(chain_library.handle(Job::Finished(p1_serial, p1_track, Ok(())), &audio));
+        assert_eq!(p2_track, jim_phase_two);
+        loaded(&p2_clip);
+        assert!(p2_clip.finish());
+        assert!(
+            chain_library
+                .handle(Job::Finished(p2_serial, p2_track, Ok(())), &audio)
+                .is_none()
+        );
+        assert_eq!(chain_library.ready.len(), 2);
+        assert_eq!(chain_library.ready[0].0, jim_phase_one);
+        assert_eq!(chain_library.ready[1].0, jim_phase_two);
+
+        let (_, p3_track, _, _) =
+            start_load(chain_library.handle(Job::Need(jim_phase_two), &audio));
+        assert_eq!(p3_track, jim_phase_three);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(Command::Loaded(track, _)) if track == jim_phase_two
+        ));
+    }
+
+    #[test]
     fn a_failed_load_is_reported_and_not_retried_at_once() {
         let dir = Dir::new("failed");
         let mut library = library(&dir);
@@ -564,10 +664,10 @@ mod tests {
                 .finished(serial, track, Err(LoadError::Silent), &audio)
                 .is_none()
         );
-        assert!(matches!(commands.try_recv(), Ok(Cmd::Failed(OTHER))));
+        assert!(matches!(commands.try_recv(), Ok(Command::Failed(OTHER))));
         assert!(library.ready.is_empty());
         assert!(library.need(OTHER, &audio).is_none());
-        assert!(matches!(commands.try_recv(), Ok(Cmd::Failed(OTHER))));
+        assert!(matches!(commands.try_recv(), Ok(Command::Failed(OTHER))));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::super::pcm::{Clip, ClipSplicer, RATE_HZ, SEAM_FRAMES, SpliceOutcome};
+use super::super::pcm::{Clip, ClipSplicer, Playback, RATE_HZ, SEAM_FRAMES, SpliceOutcome};
 use super::super::tracks::Track;
 use super::DecodeOutcome;
 
@@ -102,13 +102,14 @@ pub(super) fn finish_splicer<F: FnMut()>(
     splicer: ClipSplicer<'_, F>,
     base_loop_start: usize,
     trim_end: bool,
+    playback: Playback,
     mode: FinishMode,
 ) -> Option<DecodeOutcome> {
     if mode == FinishMode::AbortIfEmpty && !clip.read().has_audio() {
         drop(splicer);
         return None;
     }
-    match splicer.finish(base_loop_start, trim_end) {
+    match splicer.finish(base_loop_start, trim_end, playback) {
         SpliceOutcome::Done => Some(DecodeOutcome::Done),
         SpliceOutcome::TooShort if !clip.read().has_audio() => None,
         SpliceOutcome::TooShort | SpliceOutcome::Silent => Some(DecodeOutcome::Silent),
@@ -194,7 +195,10 @@ mod tests {
         splicer.push(&post);
         let loop_base = loop_frame_offset(synth);
         assert_eq!(loop_base, pre_len);
-        assert_eq!(splicer.finish(loop_base, false), SpliceOutcome::Done);
+        assert_eq!(
+            splicer.finish(loop_base, false, Playback::Loop),
+            SpliceOutcome::Done
+        );
 
         let body = clip.read();
         assert_eq!(body.frames(), pre_len + (end - skip_end));
@@ -318,7 +322,14 @@ mod tests {
         assert!(committed_clip.read().has_audio());
         splicer.begin_splice();
         assert_eq!(
-            finish_splicer(&committed_clip, splicer, 0, false, FinishMode::AbortIfEmpty),
+            finish_splicer(
+                &committed_clip,
+                splicer,
+                0,
+                false,
+                Playback::Loop,
+                FinishMode::AbortIfEmpty
+            ),
             Some(DecodeOutcome::Done)
         );
         assert_eq!(committed_clip.read().frames(), MIN_FRAMES + SEAM_FRAMES);
@@ -333,6 +344,7 @@ mod tests {
                 empty_splicer,
                 0,
                 false,
+                Playback::Loop,
                 FinishMode::AbortIfEmpty
             ),
             None

@@ -9,6 +9,22 @@ const SEAM_JUMP: i32 = 600;
 pub(crate) const MIN_FRAMES: usize = 4 * SEAM_FRAMES;
 const CHUNK_FRAMES: usize = 48_000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Playback {
+    Loop,
+    OneShot,
+}
+
+impl Playback {
+    pub(crate) const fn from_looping(is_looping: bool) -> Playback {
+        if is_looping {
+            Playback::Loop
+        } else {
+            Playback::OneShot
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Fill {
     #[default]
@@ -22,7 +38,8 @@ pub(crate) struct Body {
     frames: usize,
     loop_start: usize,
     fill: Fill,
-    trim_start: bool,
+    should_trim_start: bool,
+    is_looping: bool,
 }
 
 impl Default for Body {
@@ -32,7 +49,8 @@ impl Default for Body {
             frames: 0,
             loop_start: 0,
             fill: Fill::Growing,
-            trim_start: true,
+            should_trim_start: true,
+            is_looping: true,
         }
     }
 }
@@ -45,9 +63,12 @@ impl Body {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn frames(&self) -> usize {
         self.frames
+    }
+
+    pub(crate) fn is_looping(&self) -> bool {
+        self.is_looping
     }
 
     pub(crate) fn secs(&self) -> f32 {
@@ -73,12 +94,12 @@ impl Body {
     pub(crate) fn frame(&self, index: usize) -> Option<([i16; CHANNELS], usize)> {
         let at = if index < self.frames {
             index
-        } else if self.fill == Fill::Done {
+        } else if self.fill == Fill::Done && self.is_looping {
             self.loop_start
         } else {
             return None;
         };
-        let next = if self.fill == Fill::Done && at + 1 >= self.frames {
+        let next = if self.fill == Fill::Done && self.is_looping && at + 1 >= self.frames {
             self.loop_start
         } else {
             at + 1
@@ -128,10 +149,10 @@ impl Clip {
         self.body.write().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn set_trim_start(&self, trim_start: bool) {
+    pub(crate) fn set_trim_start(&self, should_trim_start: bool) {
         let mut body = self.write();
         if body.frames == 0 && body.fill == Fill::Growing {
-            body.trim_start = trim_start;
+            body.should_trim_start = should_trim_start;
         }
     }
 
@@ -141,7 +162,7 @@ impl Clip {
         if body.fill != Fill::Growing {
             return;
         }
-        let start = if body.frames == 0 && body.trim_start {
+        let start = if body.frames == 0 && body.should_trim_start {
             frames
                 .iter()
                 .position(|frame| loud(frame))
@@ -156,15 +177,20 @@ impl Clip {
 
     #[cfg(test)]
     pub(crate) fn finish(&self) -> bool {
-        self.finish_at(0, true)
+        self.finish_at(0, true, Playback::Loop)
     }
 
-    pub(crate) fn finish_at(&self, base_loop_start: usize, trim_end: bool) -> bool {
+    pub(crate) fn finish_at(
+        &self,
+        base_loop_start: usize,
+        should_trim_end: bool,
+        playback: Playback,
+    ) -> bool {
         let mut body = self.write();
         if body.fill != Fill::Growing {
             return body.fill == Fill::Done;
         }
-        let end = if trim_end {
+        let end = if should_trim_end {
             (0..body.frames)
                 .rev()
                 .find(|&index| loud(&body.at(index)))
@@ -183,7 +209,13 @@ impl Clip {
         } else {
             0
         };
-        body.loop_start = seam(&mut body, base);
+        let is_looping = playback == Playback::Loop;
+        body.is_looping = is_looping;
+        body.loop_start = if is_looping {
+            seam(&mut body, base)
+        } else {
+            base
+        };
         body.fill = Fill::Done;
         true
     }
@@ -209,12 +241,12 @@ enum Stage {
 
 pub(crate) struct ClipSplicer<'a, F> {
     clip: &'a Clip,
-    trim_start: bool,
+    should_trim_start: bool,
     min_commit_frames: usize,
     stage: Stage,
     pending: Vec<i16>,
     tail: Vec<i16>,
-    splicing: bool,
+    is_splicing: bool,
     head: Vec<i16>,
     on_audio: F,
 }
@@ -222,18 +254,18 @@ pub(crate) struct ClipSplicer<'a, F> {
 impl<'a, F: FnMut()> ClipSplicer<'a, F> {
     pub(crate) fn new(
         clip: &'a Clip,
-        trim_start: bool,
+        should_trim_start: bool,
         min_commit_frames: usize,
         on_audio: F,
     ) -> ClipSplicer<'a, F> {
         ClipSplicer {
             clip,
-            trim_start,
+            should_trim_start,
             min_commit_frames,
             stage: Stage::Buffering,
             pending: Vec::new(),
             tail: Vec::new(),
-            splicing: false,
+            is_splicing: false,
             head: Vec::new(),
             on_audio,
         }
@@ -245,7 +277,7 @@ impl<'a, F: FnMut()> ClipSplicer<'a, F> {
         if samples.is_empty() {
             return;
         }
-        if self.splicing {
+        if self.is_splicing {
             self.head.extend_from_slice(samples);
             if self.head.len() < self.tail.len() {
                 return;
@@ -254,7 +286,7 @@ impl<'a, F: FnMut()> ClipSplicer<'a, F> {
             let mut blended = std::mem::take(&mut self.tail);
             crossfade_slices(&mut blended, &self.head[..overlap_frames * CHANNELS]);
             self.emit(&blended);
-            self.splicing = false;
+            self.is_splicing = false;
             let mut rest = std::mem::take(&mut self.head);
             rest.drain(..overlap_frames * CHANNELS);
             self.push_plain(&rest);
@@ -264,17 +296,22 @@ impl<'a, F: FnMut()> ClipSplicer<'a, F> {
     }
 
     pub(crate) fn begin_splice(&mut self) {
-        if self.splicing {
+        if self.is_splicing {
             self.flush_pending_splice();
         }
         if !self.tail.is_empty() {
-            self.splicing = true;
+            self.is_splicing = true;
             self.head.clear();
         }
     }
 
-    pub(crate) fn finish(mut self, base_loop_start: usize, trim_end: bool) -> SpliceOutcome {
-        if self.splicing {
+    pub(crate) fn finish(
+        mut self,
+        base_loop_start: usize,
+        should_trim_end: bool,
+        playback: Playback,
+    ) -> SpliceOutcome {
+        if self.is_splicing {
             self.flush_pending_splice();
         }
         let tail = std::mem::take(&mut self.tail);
@@ -289,7 +326,10 @@ impl<'a, F: FnMut()> ClipSplicer<'a, F> {
             let pending = std::mem::take(&mut self.pending);
             self.commit(&pending);
         }
-        if self.clip.finish_at(base_loop_start, trim_end) {
+        if self
+            .clip
+            .finish_at(base_loop_start, should_trim_end, playback)
+        {
             SpliceOutcome::Done
         } else {
             SpliceOutcome::Silent
@@ -330,7 +370,7 @@ impl<'a, F: FnMut()> ClipSplicer<'a, F> {
             self.emit(&tail);
         }
         self.head.clear();
-        self.splicing = false;
+        self.is_splicing = false;
     }
 
     fn emit(&mut self, samples: &[i16]) {
@@ -349,7 +389,7 @@ impl<'a, F: FnMut()> ClipSplicer<'a, F> {
     }
 
     fn commit(&mut self, samples: &[i16]) {
-        self.clip.set_trim_start(self.trim_start);
+        self.clip.set_trim_start(self.should_trim_start);
         self.stage = Stage::Committed;
         self.append_and_notify(samples);
     }
@@ -513,7 +553,7 @@ mod tests {
         let clip = Clip::default();
         clip.set_trim_start(false);
         clip.append(&raw);
-        assert!(clip.finish_at(1_000, false));
+        assert!(clip.finish_at(1_000, false, Playback::Loop));
         let body = clip.read();
         assert_eq!(body.frames(), 6_800);
         assert_eq!(body.loop_start(), 1_000);
@@ -550,7 +590,7 @@ mod tests {
         clip.set_trim_start(false);
         clip.append(&tone(48_000 + 137, 480, 12_000.0));
         let base = 12_000;
-        assert!(clip.finish_at(base, false));
+        assert!(clip.finish_at(base, false, Playback::Loop));
         let body = clip.read();
         assert_eq!(body.loop_start(), base + SEAM_FRAMES);
         let last = body.frames() - 1;
@@ -572,7 +612,10 @@ mod tests {
         splicer.push(tail_part);
         splicer.begin_splice();
         splicer.push(head_part);
-        assert_eq!(splicer.finish(0, false), SpliceOutcome::Done);
+        assert_eq!(
+            splicer.finish(0, false, Playback::Loop),
+            SpliceOutcome::Done
+        );
         assert_eq!(notified, 1);
         let body = clip.read();
         assert_eq!(body.frames(), 48_000 - SEAM_FRAMES);
@@ -594,7 +637,10 @@ mod tests {
         for chunk in post.chunks(512 * CHANNELS) {
             splicer.push(chunk);
         }
-        assert_eq!(splicer.finish(4_000, false), SpliceOutcome::Done);
+        assert_eq!(
+            splicer.finish(4_000, false, Playback::Loop),
+            SpliceOutcome::Done
+        );
         let body = clip.read();
         assert_eq!(body.frames(), 8_000 - SEAM_FRAMES);
         assert_eq!(body.at(0), [100, 100]);
@@ -616,7 +662,10 @@ mod tests {
         let mut notified = 0usize;
         let mut splicer = ClipSplicer::new(&clip, false, MIN_FRAMES, || notified += 1);
         splicer.push(&tone(100, 50, 8000.0));
-        assert_eq!(splicer.finish(0, false), SpliceOutcome::TooShort);
+        assert_eq!(
+            splicer.finish(0, false, Playback::Loop),
+            SpliceOutcome::TooShort
+        );
         assert_eq!(notified, 0);
         assert_eq!(clip.read().frames(), 0);
         assert_eq!(clip.read().fill(), Fill::Growing);
@@ -709,5 +758,29 @@ mod tests {
         assert_eq!(body.frames(), total);
         assert_eq!(body.frame(total - 1).map(|frame| frame.1), Some(0));
         assert_eq!(position % total, 0);
+    }
+
+    #[test]
+    fn one_shot_clip_skips_seam_and_stops_at_end_without_wrapping() {
+        let source = tone(48_000 + 137, 480, 12_000.0);
+        let total = source.len() / CHANNELS;
+        let clip = Clip::default();
+        clip.set_trim_start(false);
+        clip.append(&source);
+        assert!(clip.finish_at(0, false, Playback::OneShot));
+        let body = clip.read();
+        assert!(!body.is_looping());
+        assert_eq!(body.frames(), total);
+        assert_eq!(body.loop_start(), 0);
+        assert_eq!(
+            body.at(total - 1),
+            [
+                source[(total - 1) * CHANNELS],
+                source[(total - 1) * CHANNELS + 1]
+            ]
+        );
+        assert_eq!(body.frame(total - 1).map(|frame| frame.1), Some(total));
+        assert_eq!(body.frame(total), None);
+        assert_eq!(body.frame(total + 100), None);
     }
 }

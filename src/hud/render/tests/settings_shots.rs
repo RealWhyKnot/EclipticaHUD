@@ -31,87 +31,101 @@ fn texted(
     }
 }
 
-fn luminance(c: u32) -> f32 {
+fn luminance(color: u32) -> f32 {
     let channel = |shift: u32| {
-        let v = crate::num::to_f32((c >> shift) & 0xff) / 255.0;
-        if v <= 0.039_28 {
-            v / 12.92
+        let channel_value = crate::num::to_f32((color >> shift) & 0xff) / 255.0;
+        if channel_value <= 0.039_28 {
+            channel_value / 12.92
         } else {
-            ((v + 0.055) / 1.055).powf(2.4)
+            ((channel_value + 0.055) / 1.055).powf(2.4)
         }
     };
     0.2126 * channel(0) + 0.7152 * channel(8) + 0.0722 * channel(16)
 }
 
-fn contrast(a: u32, b: u32) -> f32 {
-    let (la, lb) = (luminance(a), luminance(b));
-    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+fn contrast(foreground: u32, background: u32) -> f32 {
+    let (foreground_luminance, background_luminance) =
+        (luminance(foreground), luminance(background));
+    (foreground_luminance.max(background_luminance) + 0.05)
+        / (foreground_luminance.min(background_luminance) + 0.05)
 }
 
-const FONT_PX: [i32; 6] = [11, 13, 11, 16, 26, 10];
+const FONT_PIXELS: [i32; 6] = [11, 13, 11, 16, 26, 10];
 
-fn settings_nodes(f: &Frame) -> Vec<Node> {
-    let usable = !f.flags.has(Flag::PromptOpen);
-    let label = |y: i32, text: &str| {
+fn settings_nodes(frame: &Frame) -> Vec<Node> {
+    let is_usable = !frame.flags.has(Flag::PromptOpen);
+    let label = |row_y: i32, text: &str| {
         texted(
             "label",
-            (M + 12, y, SCALE_DOWN_HIT.0 - M - 20, 24),
+            (M + 12, row_y, SCALE_DOWN_HIT.0 - M - 20, 24),
             (text, F_LABEL, DIM),
             false,
         )
     };
     let mut nodes = vec![node("surface", SETTINGS_CARD, false)];
-    let (vx, vw) = SETTING_VALUE;
+    let (value_x, value_width) = SETTING_VALUE;
     for (name, value, down, up) in [
         (
             "SIZE",
-            format!("{}%", crate::num::to_i32((f.scale * 100.0).round())),
+            format!("{}%", crate::num::to_i32((frame.scale * 100.0).round())),
             SCALE_DOWN_HIT,
             SCALE_UP_HIT,
         ),
         (
             "OPACITY",
-            format!("{}%", f.alpha),
+            format!("{}%", frame.alpha),
             ALPHA_DOWN_HIT,
             ALPHA_UP_HIT,
         ),
         (
             "STAT WINDOW",
-            format!("{} s", f.window),
+            format!("{} s", frame.window),
             WINDOW_DOWN_HIT,
             WINDOW_UP_HIT,
         ),
     ] {
         nodes.push(label(down.1, name));
-        nodes.push(node("button", down, usable));
+        nodes.push(node("button", down, is_usable));
         nodes.push(texted(
             "text",
-            (vx, down.1, vw, 24),
+            (value_x, down.1, value_width, 24),
             (&value, F_BOSS, TEXT),
             false,
         ));
-        nodes.push(node("button", up, usable));
+        nodes.push(node("button", up, is_usable));
     }
-    for (name, rect, on) in [
-        ("AGGRO SOUND", SOUND_HIT, f.flags.has(Flag::Sound)),
-        ("BOSS MUSIC", MUSIC_HIT, f.flags.has(Flag::Music)),
-        ("DISCORD STATUS", DISCORD_HIT, f.flags.has(Flag::Discord)),
-        ("SHARE FIGHT DATA", USAGE_HIT, f.flags.has(Flag::Usage)),
-        ("LEADERBOARD", BOARD_HIT, f.flags.has(Flag::Board)),
+    for (name, rect, is_enabled) in [
+        ("AGGRO SOUND", SOUND_HIT, frame.flags.has(Flag::Sound)),
+        ("OLD MUSIC", MUSIC_HIT, frame.flags.has(Flag::Music)),
+        (
+            "DISCORD STATUS",
+            DISCORD_HIT,
+            frame.flags.has(Flag::Discord),
+        ),
+        ("SHARE FIGHT DATA", USAGE_HIT, frame.flags.has(Flag::Usage)),
+        ("LEADERBOARD", BOARD_HIT, frame.flags.has(Flag::Board)),
     ] {
         nodes.push(label(rect.1, name));
-        let (word, ink) = if on { ("On", BG) } else { ("Off", TEXT) };
-        nodes.push(texted("toggle", rect, (word, F_LABEL, ink), usable));
+        let (word, ink) = if is_enabled {
+            ("On", BG)
+        } else {
+            ("Off", TEXT)
+        };
+        nodes.push(texted("toggle", rect, (word, F_LABEL, ink), is_usable));
     }
-    let y = MUSIC_VOLUME_HIT.1;
-    nodes.push(label(y, "MUSIC VOLUME"));
-    let (tx, tw) = MUSIC_TRACK;
-    nodes.push(node("slider", (tx, y, tw, 24), usable));
-    let (mx, mw) = MUSIC_VALUE;
-    let value = format!("{}%", f.music_volume);
+    let volume_y = MUSIC_VOLUME_HIT.1;
+    nodes.push(label(volume_y, "MUSIC VOLUME"));
+    let (track_x, track_width) = MUSIC_TRACK;
+    nodes.push(node(
+        "slider",
+        (track_x, volume_y, track_width, 24),
+        is_usable,
+    ));
+    let (music_x, music_width) = MUSIC_VALUE;
+    let value = format!("{}%", frame.music_volume);
     nodes.push(texted(
         "text",
-        (mx, y, mw, 24),
+        (music_x, volume_y, music_width, 24),
         (&value, F_BOSS, TEXT),
         false,
     ));
@@ -120,59 +134,68 @@ fn settings_nodes(f: &Frame) -> Vec<Node> {
         "button",
         BOARD_DELETE_HIT,
         ("Delete", F_LABEL, DANGER),
-        usable,
+        is_usable,
     ));
     nodes
 }
 
-fn dump(r: &Renderer, f: &Frame, source: &str) -> String {
-    let (cx, cy, cw, ch) = SETTINGS_CARD;
-    let at = |x: i32, y: i32| (r.px(x - cx), r.px(y - cy));
+fn dump(renderer: &Renderer, frame: &Frame, source: &str) -> String {
+    let (card_x, card_y, card_width, card_height) = SETTINGS_CARD;
+    let at = |logical_x: i32, logical_y: i32| {
+        (
+            renderer.px(logical_x - card_x),
+            renderer.px(logical_y - card_y),
+        )
+    };
     let mut out = format!(
         "{{\"source\":\"{source}\",\"viewport\":{{\"width\":{},\"height\":{}}},\"nodes\":[",
-        r.px(cw),
-        r.px(ch)
+        renderer.px(card_width),
+        renderer.px(card_height)
     );
-    for (i, n) in settings_nodes(f).iter().enumerate() {
-        let (left, top) = at(n.rect.0, n.rect.1);
-        let (width, height) = (r.px(n.rect.2), r.px(n.rect.3));
-        if i > 0 {
+    for (index, node_item) in settings_nodes(frame).iter().enumerate() {
+        let (left, top) = at(node_item.rect.0, node_item.rect.1);
+        let (width, height) = (renderer.px(node_item.rect.2), renderer.px(node_item.rect.3));
+        if index > 0 {
             out.push(',');
         }
-        let parent = if i == 0 {
+        let parent = if index == 0 {
             String::new()
         } else {
             ",\"parent\":\"0\"".to_string()
         };
         write!(
             out,
-            "{{\"id\":\"{i}\"{parent},\"role\":\"{}\",\"rect\":{{\"x\":{left},\"y\":{top},\"width\":{width},\"height\":{height}}},\"isInteractive\":{}",
-            n.role, n.is_interactive
+            "{{\"id\":\"{index}\"{parent},\"role\":\"{}\",\"rect\":{{\"x\":{left},\"y\":{top},\"width\":{width},\"height\":{height}}},\"isInteractive\":{}",
+            node_item.role, node_item.is_interactive
         )
         .unwrap();
-        if let Some((text, font, ink)) = &n.text {
-            let (tw, th) = (text_w(r, *font, text), r.px(FONT_PX[*font]));
-            let tx = match n.role {
+        if let Some((text, font, ink)) = &node_item.text {
+            let (text_width, text_height) = (
+                text_w(renderer, *font, text),
+                renderer.px(FONT_PIXELS[*font]),
+            );
+            let text_x = match node_item.role {
                 "label" => left,
-                "text" if n.rect.0 == MUSIC_VALUE.0 => left + width - tw,
-                _ => left + (width - tw) / 2,
+                "text" if node_item.rect.0 == MUSIC_VALUE.0 => left + width - text_width,
+                _ => left + (width - text_width) / 2,
             };
-            let back = if n.role == "toggle" && *ink == BG {
+            let back = if node_item.role == "toggle" && *ink == BG {
                 ACCENT
             } else {
                 CARD_HI
             };
             write!(
                 out,
-                ",\"text\":\"{text}\",\"textRect\":{{\"x\":{tx},\"y\":{},\"width\":{tw},\"height\":{th}}},\"fontSize\":{th},\"contrast\":{:.2},\"isUppercase\":{}",
-                top + (height - th) / 2,
+                ",\"text\":\"{text}\",\"textRect\":{{\"x\":{text_x},\"y\":{},\"width\":{text_width},\"height\":{text_height}}},\"fontSize\":{text_height},\"contrast\":{:.2},\"isUppercase\":{}",
+                top + (height - text_height) / 2,
                 contrast(*ink, back),
-                text.chars().any(char::is_alphabetic) && text.chars().all(|c| !c.is_lowercase()),
+                text.chars().any(char::is_alphabetic)
+                    && text.chars().all(|character| !character.is_lowercase()),
             )
             .unwrap();
-            if n.role != "label" && n.role != "text" {
+            if node_item.role != "label" && node_item.role != "text" {
                 out.push_str(",\"context\":\"");
-                out.push_str(n.role);
+                out.push_str(node_item.role);
                 out.push('"');
             }
         }
@@ -185,13 +208,13 @@ fn dump(r: &Renderer, f: &Frame, source: &str) -> String {
 #[test]
 #[ignore = "writes settings images and layout dumps for review"]
 fn write_settings_images() {
-    let dir = std::env::var("EHUD_SHOTS").map_or_else(
+    let output_directory = std::env::var("EHUD_SHOTS").map_or_else(
         |_| std::env::temp_dir().join("ehud-settings"),
         std::path::PathBuf::from,
     );
-    std::fs::create_dir_all(&dir).unwrap();
-    let gs = smoke_gs();
-    let open = frame()
+    std::fs::create_dir_all(&output_directory).unwrap();
+    let game_state = smoke_gs();
+    let open_flags = frame()
         .flags
         .with(Flag::SettingsOpen, true)
         .with(Flag::Music, true);
@@ -199,14 +222,14 @@ fn write_settings_images() {
         (
             "idle",
             Frame {
-                flags: open,
+                flags: open_flags,
                 ..frame()
             },
         ),
         (
             "dragging",
             Frame {
-                flags: open,
+                flags: open_flags,
                 music_volume: 70,
                 hover: Some(Hit::MusicVolume),
                 pressed: Some(Hit::MusicVolume),
@@ -216,7 +239,7 @@ fn write_settings_images() {
         (
             "failing",
             Frame {
-                flags: open.with(Flag::MusicFailing, true),
+                flags: open_flags.with(Flag::MusicFailing, true),
                 music_volume: 0,
                 ..frame()
             },
@@ -224,27 +247,39 @@ fn write_settings_images() {
         (
             "off",
             Frame {
-                flags: open.with(Flag::Music, false),
+                flags: open_flags.with(Flag::Music, false),
                 music_volume: 100,
                 ..frame()
             },
         ),
     ];
     for (size, dpi) in [("default", 96), ("smallest", 48)] {
-        for (state, f) in &states {
-            let mut r = Renderer::new(dpi, LOGICAL_W, LOGICAL_H);
-            r.draw_main(&gs, f);
-            let (cx, cy, cw, ch) = SETTINGS_CARD;
-            let (w, h) = (r.px(cw).cast_unsigned(), r.px(ch).cast_unsigned());
-            let mut sheet = Sheet::new(w, h);
-            sheet.put(&r, 0, 0, (cx, cy + BODY_DY, cw, ch));
+        for (state, test_frame) in &states {
+            let mut renderer = Renderer::new(dpi, LOGICAL_W, LOGICAL_H);
+            renderer.draw_main(&game_state, test_frame);
+            let (card_x, card_y, card_width, card_height) = SETTINGS_CARD;
+            let (sheet_width, sheet_height) = (
+                renderer.px(card_width).cast_unsigned(),
+                renderer.px(card_height).cast_unsigned(),
+            );
+            let mut sheet = Sheet::new(sheet_width, sheet_height);
+            sheet.put(
+                &renderer,
+                0,
+                0,
+                (card_x, card_y + BODY_DY, card_width, card_height),
+            );
             let name = format!("settings-{size}-{state}");
             std::fs::write(
-                dir.join(format!("{name}.png")),
+                output_directory.join(format!("{name}.png")),
                 png(sheet.w, sheet.h, &sheet.rgb),
             )
             .unwrap();
-            std::fs::write(dir.join(format!("{name}.json")), dump(&r, f, &name)).unwrap();
+            std::fs::write(
+                output_directory.join(format!("{name}.json")),
+                dump(&renderer, test_frame, &name),
+            )
+            .unwrap();
         }
     }
 }

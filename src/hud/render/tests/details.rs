@@ -336,7 +336,7 @@ fn png_writer_matches_known_crc() {
 #[test]
 #[ignore = "writes images for review"]
 fn write_tooltip_wrap_images() {
-    let ctx = TipCtx {
+    let ctx = TooltipContext {
         flags: Flags::default()
             .with(Flag::Live, false)
             .with(Flag::Topmost, false)

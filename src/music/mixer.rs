@@ -12,17 +12,22 @@ struct Voice {
     level: f32,
     step: f32,
     is_failed: bool,
+    is_finished: bool,
 }
 
 impl Voice {
-    fn ramp(&mut self, rising: bool, fade_ms: u32) {
+    fn ramp(&mut self, is_rising: bool, fade_ms: u32) {
         let frames =
             crate::num::to_f32(u64::from(fade_ms) * u64::from(super::pcm::RATE_HZ) / 1000).max(1.0);
-        self.step = if rising { 1.0 / frames } else { -1.0 / frames };
+        self.step = if is_rising {
+            1.0 / frames
+        } else {
+            -1.0 / frames
+        };
     }
 
     fn is_done(&self) -> bool {
-        self.is_failed || (self.step < 0.0 && self.level <= 0.0)
+        self.is_failed || self.is_finished || (self.step < 0.0 && self.level <= 0.0)
     }
 
     fn render(&mut self, mix: &mut [f32]) -> bool {
@@ -43,6 +48,9 @@ impl Voice {
             }
             self.position = next;
             has_played = true;
+        }
+        if !body.is_looping() && body.fill() == Fill::Done && self.position >= body.frames() {
+            self.is_finished = true;
         }
         drop(body);
         has_played
@@ -99,6 +107,7 @@ impl Mixer {
             level: 0.0,
             step: 0.0,
             is_failed: false,
+            is_finished: false,
         };
         voice.ramp(true, fade_ms);
         self.voices.push(voice);
@@ -112,7 +121,7 @@ impl Mixer {
 
     pub(crate) fn drop_fading(&mut self) {
         self.voices
-            .retain(|voice| voice.step > 0.0 && !voice.is_failed);
+            .retain(|voice| voice.step > 0.0 && !voice.is_failed && !voice.is_finished);
     }
 
     pub(crate) fn is_silent(&self) -> bool {
@@ -131,11 +140,15 @@ impl Mixer {
             .map(|voice| voice.track)
     }
 
-    pub(crate) fn render(&mut self, out: &mut [i16]) {
+    pub(crate) fn render(&mut self, out: &mut [i16]) -> Option<Track> {
         self.mix.clear();
         self.mix.resize(out.len(), 0.0);
+        let mut finished = None;
         for voice in &mut self.voices {
             self.has_played |= voice.render(&mut self.mix);
+            if (voice.is_finished || voice.is_failed) && voice.step >= 0.0 {
+                finished = Some(voice.track);
+            }
         }
         let mixed = self.mix.as_chunks::<CHANNELS>().0;
         for (frame, values) in out.as_chunks_mut::<CHANNELS>().0.iter_mut().zip(mixed) {
@@ -145,6 +158,7 @@ impl Mixer {
             }
         }
         self.voices.retain(|voice| !voice.is_done());
+        finished
     }
 }
 
@@ -319,5 +333,53 @@ mod tests {
         assert!(mixer.gain_now < 0.05);
         rendered(&mut mixer, 2400);
         assert!((mixer.gain_now - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn one_shot_voice_completes_once_and_does_not_report_when_fading_out() {
+        let one_shot = Track::one_shot("6lCwwTUl2d0", 0, 1_000);
+        let clip = Arc::new(Clip::default());
+        clip.set_trim_start(false);
+        clip.append(&ramp(5_000));
+        assert!(clip.finish_at(0, false, super::super::pcm::Playback::OneShot));
+
+        let mut mixer = full_volume();
+        mixer.play(one_shot, Arc::clone(&clip), 0);
+        let mut first = vec![0i16; 3_000 * CHANNELS];
+        assert_eq!(mixer.render(&mut first), None);
+        assert!(!mixer.is_silent());
+
+        let mut rest = vec![0i16; 3_000 * CHANNELS];
+        assert_eq!(mixer.render(&mut rest), Some(one_shot));
+        assert!(mixer.is_silent());
+
+        mixer.play(one_shot, clip, 0);
+        mixer.fade_all(1000);
+        let mut faded = vec![0i16; 6_000 * CHANNELS];
+        assert_eq!(mixer.render(&mut faded), None);
+        assert!(mixer.is_silent());
+    }
+
+    #[test]
+    fn active_voice_failing_mid_play_reports_track_and_fading_voice_does_not() {
+        let active_track = Track::one_shot("6lCwwTUl2d0", 0, 1_000);
+        let active_clip = Arc::new(Clip::default());
+        active_clip.append(&ramp(3_000));
+        let mut mixer = full_volume();
+        mixer.play(active_track, Arc::clone(&active_clip), 0);
+        let mut out = vec![0i16; 100 * CHANNELS];
+        assert_eq!(mixer.render(&mut out), None);
+        active_clip.fail();
+        assert_eq!(mixer.render(&mut out), Some(active_track));
+        assert!(mixer.is_silent());
+
+        let fading_clip = Arc::new(Clip::default());
+        fading_clip.append(&ramp(3_000));
+        mixer.play(active_track, Arc::clone(&fading_clip), 0);
+        assert_eq!(mixer.render(&mut out), None);
+        mixer.fade_all(1000);
+        fading_clip.fail();
+        assert_eq!(mixer.render(&mut out), None);
+        assert!(mixer.is_silent());
     }
 }

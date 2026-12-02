@@ -1,7 +1,7 @@
 use super::frame::LogView;
 use super::hit::LogHit;
 use super::layout::{
-    LOG_BODY, LOG_CLOSE_BTN, LOG_COUNT, LOG_H, LOG_TAB_H, LOG_TAB_Y, LOG_TABS, LOG_TRACK, LOG_W,
+    LOG_BODY, LOG_CLOSE_BUTTON, LOG_COUNT, LOG_H, LOG_TAB_H, LOG_TAB_Y, LOG_TABS, LOG_TRACK, LOG_W,
 };
 use super::theme::{
     ACCENT, BG, CARD, CARD_HI, DANGER, DIM, EDGE, F_BODY, F_LABEL, F_TINY, GLYPH_CLOSE, TEXT, mix,
@@ -47,7 +47,7 @@ impl Renderer {
             self.text_button((x, LOG_TAB_Y, w, LOG_TAB_H), ctl, label);
         }
         let close = Ctl::rest(lv.hover == Some(LogHit::Close));
-        self.glyph_button(LOG_CLOSE_BTN, close, GLYPH_CLOSE);
+        self.glyph_button(LOG_CLOSE_BUTTON, close, GLYPH_CLOSE);
 
         let (bx, by, bw, bh) = LOG_BODY;
         if rows.is_empty() {

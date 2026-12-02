@@ -1,7 +1,7 @@
 use super::Renderer;
 use super::fmt::{fmt_anim, group_digits};
 use super::frame::{Frame, RunSync};
-use super::hit::{Hit, TipCtx};
+use super::hit::{Hit, TooltipContext};
 use super::layout::{
     BODY_DY, CLOSE_BTN, DISCORD_DOT, GRAPH_DY, LOG_BTN, LOGICAL_H, LOGICAL_W, M, PARTY_BTN,
     PIN_BTN, SETTINGS_BTN, STAGES_BTN, UPDATE_HIT, W,
@@ -236,7 +236,7 @@ impl Renderer {
             self.draw_token_warning(f, gs);
         }
         if let Some(hit) = f.tip {
-            let ctx = TipCtx {
+            let ctx = TooltipContext {
                 flags: Flags::default()
                     .with(Flag::Live, f.live())
                     .with(Flag::Topmost, f.flags.has(Flag::Topmost))

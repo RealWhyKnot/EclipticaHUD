@@ -1,4 +1,4 @@
-use super::hit::{INFO_REGIONS, TipCtx};
+use super::hit::{INFO_REGIONS, TooltipContext};
 use super::layout::*;
 use super::theme::*;
 use super::*;
@@ -131,8 +131,8 @@ fn smoke_gs() -> GameState {
     gs
 }
 
-fn tip_ctx() -> TipCtx {
-    TipCtx {
+fn tip_ctx() -> TooltipContext {
+    TooltipContext {
         flags: Flags::default()
             .with(Flag::Live, true)
             .with(Flag::Topmost, false)

@@ -75,7 +75,7 @@ pub(crate) const MIN_WINDOW: u64 = 3;
 pub(crate) const MAX_WINDOW: u64 = 30;
 
 pub(crate) const LOG_CLOSE_HIT: (i32, i32, i32, i32) = (380, 0, 40, 36);
-pub(crate) const LOG_CLOSE_BTN: (i32, i32, i32, i32) = (388, 8, 24, 24);
+pub(crate) const LOG_CLOSE_BUTTON: (i32, i32, i32, i32) = (388, 8, 24, 24);
 pub(crate) const LOG_TABS: [(Filter, &str, i32, i32); 3] = [
     (Filter::All, "All", 214, 30),
     (Filter::Damage, "Damage", 248, 62),

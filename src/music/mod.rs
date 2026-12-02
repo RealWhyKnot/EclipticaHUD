@@ -13,7 +13,7 @@ mod tracks;
 use director::Director;
 pub(crate) use director::Scene;
 use library::Job;
-use output::Cmd;
+use output::Command;
 pub(crate) use pcm::DEFAULT_VOLUME;
 use std::path::Path;
 use std::sync::Arc;
@@ -55,7 +55,7 @@ impl Status {
 }
 
 struct Engine {
-    audio: Sender<Cmd>,
+    audio: Sender<Command>,
     library: Sender<Job>,
 }
 
@@ -67,23 +67,23 @@ impl Engine {
         match Engine::spawn(status) {
             Ok((engine, _threads)) => Some(engine),
             Err(error) => {
-                tracing::warn!("boss music threads didn't start: {error}");
+                tracing::warn!("old music threads didn't start: {error}");
                 None
             }
         }
     }
 
     fn spawn(status: &Arc<Status>) -> std::io::Result<(Engine, [JoinHandle<()>; 2])> {
-        let (audio, audio_rx) = channel();
-        let (library, library_rx) = channel();
+        let (audio, audio_receiver) = channel();
+        let (library, library_receiver) = channel();
         let (from_output, to_library, to_audio) = (library.clone(), library.clone(), audio.clone());
         let status = Arc::clone(status);
         let output = std::thread::Builder::new()
             .name("ehud-music-out".into())
-            .spawn(move || output::run(&audio_rx, &from_output, &status))?;
+            .spawn(move || output::run(&audio_receiver, &from_output, &status))?;
         let library_thread = std::thread::Builder::new()
             .name("ehud-music-lib".into())
-            .spawn(move || library::run(&library_rx, &to_library, &to_audio))?;
+            .spawn(move || library::run(&library_receiver, &to_library, &to_audio))?;
         Ok((Engine { audio, library }, [output, library_thread]))
     }
 }
@@ -141,7 +141,7 @@ impl Player {
             if cue.track.is_none() {
                 self.status.set_track_failing(false);
             }
-            let _ = audio.send(Cmd::Want(cue.track, cue.fade_ms));
+            let _ = audio.send(Command::Want(cue.track, cue.fade_ms, cue.follow_up));
         }
     }
 
@@ -150,7 +150,7 @@ impl Player {
             && self.sent_volume != Some(volume)
         {
             self.sent_volume = Some(volume);
-            let _ = engine.audio.send(Cmd::Gain(pcm::gain(volume)));
+            let _ = engine.audio.send(Command::Gain(pcm::gain(volume)));
         }
     }
 
@@ -214,11 +214,11 @@ fn check_start(track: tracks::Track) {
             return;
         }
     };
-    let _ = engine.audio.send(Cmd::Gain(0.0));
+    let _ = engine.audio.send(Command::Gain(0.0));
     let asked = Instant::now();
     let _ = engine
         .audio
-        .send(Cmd::Want(Some(track), director::FADE_IN_MS));
+        .send(Command::Want(Some(track), director::FADE_IN_MS, None));
     while !status.has_played() && !status.is_failing() && asked.elapsed() < CHECK_START_LIMIT {
         std::thread::sleep(CHECK_POLL);
     }
@@ -250,7 +250,10 @@ fn resolve_check_tracks(args: impl Iterator<Item = String>) -> Vec<tracks::Track
     let mut index = 0;
     while index < wanted.len() {
         let arg = &wanted[index];
-        if let Some(track) = tracks::track_by_id(arg) {
+        if let Some(track) = tracks::named(arg) {
+            out.push(track);
+            index += 1;
+        } else if let Some(track) = tracks::track_by_id(arg) {
             out.push(track);
             index += 1;
         } else if let Some((boss, phase_text)) = arg.split_once(':')
@@ -322,11 +325,22 @@ mod tests {
     }
 
     #[test]
-    fn resolve_check_tracks_supports_ids_and_boss_phases() {
+    fn resolve_check_tracks_supports_ids_boss_phases_and_named_zones() {
         let resolved = resolve_check_tracks(
-            ["j4xCb_OU_lM", "Corus:2", "JimBringerPhase3", "Corus", "1"]
-                .into_iter()
-                .map(String::from),
+            [
+                "j4xCb_OU_lM",
+                "Corus:2",
+                "JimBringerPhase3",
+                "Corus",
+                "1",
+                "Lobby",
+                "intermission",
+                "BRINGER",
+                "jim-ending",
+                "End-Of-Time",
+            ]
+            .into_iter()
+            .map(String::from),
         );
         assert_eq!(
             resolved,
@@ -335,6 +349,11 @@ mod tests {
                 tracks::track_for("Corus", 2).expect("Corus P2"),
                 tracks::track_for("JimBringer", 3).expect("Jim P3"),
                 tracks::track_for("Corus", 1).expect("Corus P1"),
+                tracks::LOBBY,
+                tracks::INTERMISSION[0],
+                tracks::BRINGER_DESERT,
+                tracks::JIM_ENDING,
+                tracks::END_OF_TIME,
             ]
         );
     }
