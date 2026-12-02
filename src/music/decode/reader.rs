@@ -1,5 +1,7 @@
-use super::com::{Hr, Ptr, UnknownVt, check, out, wide};
-use super::pcm::{CHANNELS, RATE_HZ};
+use super::super::com::{Hr, Ptr, UnknownVt, check, out, wide};
+use super::super::pcm::{CHANNELS, RATE_HZ};
+use super::plan::{frames_to_ms, trim_sample_window};
+use super::{DecodeError, RangeStatus};
 use std::ffi::c_void;
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -13,7 +15,10 @@ const READ_ERROR: u32 = 0x1;
 const END_OF_STREAM: u32 = 0x2;
 const MAX_FRAMES: usize = 15 * 60 * 48_000;
 const BITS: u32 = 16;
+const VT_I8: u16 = 20;
+const PREROLL_MS: u32 = 500;
 
+static GUID_NULL: GUID = GUID::from_u128(0);
 static MT_MAJOR_TYPE: GUID = GUID::from_u128(0x48eb_a18e_f8c9_4687_bf11_0a74_c9f9_6a8f);
 static MT_SUBTYPE: GUID = GUID::from_u128(0xf7e3_4c9a_42e8_4714_b74b_cb29_d72c_35e5);
 static MEDIA_AUDIO: GUID = GUID::from_u128(0x7364_7561_0000_0010_8000_00aa_0038_9b71);
@@ -41,6 +46,29 @@ unsafe extern "system" {
 }
 
 #[repr(C)]
+struct PropVariant {
+    variant_type: u16,
+    reserved1: u16,
+    reserved2: u16,
+    reserved3: u16,
+    value: i64,
+    padding: u64,
+}
+
+impl PropVariant {
+    fn i8(value: i64) -> PropVariant {
+        PropVariant {
+            variant_type: VT_I8,
+            reserved1: 0,
+            reserved2: 0,
+            reserved3: 0,
+            value,
+            padding: 0,
+        }
+    }
+}
+
+#[repr(C)]
 struct MediaTypeVt {
     base: UnknownVt,
     skip_get: [usize; 4],
@@ -52,14 +80,15 @@ struct MediaTypeVt {
 }
 
 #[repr(C)]
-struct ReaderVt {
+pub(super) struct ReaderVt {
     base: UnknownVt,
     get_selection: usize,
     set_selection: unsafe extern "system" fn(*mut c_void, u32, i32) -> HRESULT,
     native_type: usize,
     current_type: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> HRESULT,
     set_type: unsafe extern "system" fn(*mut c_void, u32, *mut u32, *mut c_void) -> HRESULT,
-    set_position: usize,
+    set_position:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *const PropVariant) -> HRESULT,
     read_sample: unsafe extern "system" fn(
         *mut c_void,
         u32,
@@ -85,31 +114,6 @@ struct BufferVt {
     unlock: unsafe extern "system" fn(*mut c_void) -> HRESULT,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum DecodeError {
-    Startup(Hr),
-    Open(Hr),
-    Format(Hr),
-    Read(Hr),
-    Unsupported { rate_hz: u32, channels: u32 },
-    TooLong,
-}
-
-impl std::fmt::Display for DecodeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            DecodeError::Startup(hr) => write!(f, "Media Foundation didn't start ({hr})"),
-            DecodeError::Open(hr) => write!(f, "couldn't open the file ({hr})"),
-            DecodeError::Format(hr) => write!(f, "couldn't convert to PCM ({hr})"),
-            DecodeError::Read(hr) => write!(f, "couldn't read audio ({hr})"),
-            DecodeError::Unsupported { rate_hz, channels } => {
-                write!(f, "decoder gave {rate_hz} Hz with {channels} channels")
-            }
-            DecodeError::TooLong => write!(f, "track is longer than 15 minutes"),
-        }
-    }
-}
-
 pub(crate) struct MediaFoundation(());
 
 impl MediaFoundation {
@@ -131,29 +135,33 @@ fn pcm_type() -> Result<Ptr<MediaTypeVt>, Hr> {
     let mut raw = std::ptr::null_mut();
     // SAFETY: the out pointer is a valid local.
     let media: Ptr<MediaTypeVt> = out(unsafe { MFCreateMediaType(&raw mut raw) }, raw)?;
-    let vt = media.vt();
+    let vtable = media.vt();
     let block = crate::num::to_u32(CHANNELS) * BITS / 8;
     // SAFETY: `media` is a live IMFMediaType, and every GUID pointer refers to a constant.
     unsafe {
-        check((vt.set_guid)(
+        check((vtable.set_guid)(
             media.raw(),
             &raw const MT_MAJOR_TYPE,
             &raw const MEDIA_AUDIO,
         ))?;
-        check((vt.set_guid)(
+        check((vtable.set_guid)(
             media.raw(),
             &raw const MT_SUBTYPE,
             &raw const FORMAT_PCM,
         ))?;
-        check((vt.set_u32)(
+        check((vtable.set_u32)(
             media.raw(),
             &raw const AUDIO_CHANNELS,
             crate::num::to_u32(CHANNELS),
         ))?;
-        check((vt.set_u32)(media.raw(), &raw const AUDIO_RATE, RATE_HZ))?;
-        check((vt.set_u32)(media.raw(), &raw const AUDIO_BITS, BITS))?;
-        check((vt.set_u32)(media.raw(), &raw const AUDIO_ALIGN, block))?;
-        check((vt.set_u32)(
+        check((vtable.set_u32)(
+            media.raw(),
+            &raw const AUDIO_RATE,
+            RATE_HZ,
+        ))?;
+        check((vtable.set_u32)(media.raw(), &raw const AUDIO_BITS, BITS))?;
+        check((vtable.set_u32)(media.raw(), &raw const AUDIO_ALIGN, block))?;
+        check((vtable.set_u32)(
             media.raw(),
             &raw const AUDIO_BYTES,
             block * RATE_HZ,
@@ -210,10 +218,10 @@ fn append(sample: &Ptr<SampleVt>, channels: u32, pcm: &mut Vec<i16>) -> Result<(
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|b| i16::from_le_bytes(*b));
+        .map(|pair| i16::from_le_bytes(*pair));
     pcm.clear();
     if channels == 1 {
-        pcm.extend(samples.flat_map(|s| [s, s]));
+        pcm.extend(samples.flat_map(|sample| [sample, sample]));
     } else {
         pcm.extend(samples);
     }
@@ -222,10 +230,12 @@ fn append(sample: &Ptr<SampleVt>, channels: u32, pcm: &mut Vec<i16>) -> Result<(
     Ok(())
 }
 
-pub(crate) fn decode(
-    path: &Path,
-    mut sink: impl FnMut(&[i16]) -> ControlFlow<()>,
-) -> Result<(), DecodeError> {
+pub(super) struct Source {
+    reader: Ptr<ReaderVt>,
+    channels: u32,
+}
+
+pub(super) fn open_reader(path: &Path) -> Result<Source, DecodeError> {
     let url = wide(&path.to_string_lossy());
     let mut raw = std::ptr::null_mut();
     // SAFETY: `url` is a NUL-terminated UTF-16 path that outlives the call, and the out pointer is a valid local.
@@ -253,14 +263,45 @@ pub(crate) fn decode(
     if rate_hz != RATE_HZ || !(1..=2).contains(&channels) {
         return Err(DecodeError::Unsupported { rate_hz, channels });
     }
+    Ok(Source { reader, channels })
+}
+
+fn seek(reader: &Ptr<ReaderVt>, target_ms: u32) -> Result<(), Hr> {
+    let position_100ns = i64::from(target_ms) * 10_000;
+    let variant = PropVariant::i8(position_100ns);
+    // SAFETY: `reader` is a live IMFSourceReader and both pointers point to valid static/stack structs.
+    check(unsafe {
+        (reader.vt().set_position)(reader.raw(), &raw const GUID_NULL, &raw const variant)
+    })
+}
+
+pub(super) fn read_range(
+    source: &Source,
+    do_seek: bool,
+    start_frame: usize,
+    end_frame: Option<usize>,
+    mut sink: impl FnMut(&[i16]) -> ControlFlow<()>,
+) -> Result<(RangeStatus, usize), DecodeError> {
+    if do_seek
+        && seek(
+            &source.reader,
+            frames_to_ms(start_frame).saturating_sub(PREROLL_MS),
+        )
+        .is_err()
+    {
+        return Ok((RangeStatus::SeekFailed, 0));
+    }
+    let start_i64 = crate::num::to_i64(start_frame);
+    let end_i64 = end_frame.map(crate::num::to_i64);
+    let mut current_frame: Option<i64> = None;
     let (mut pcm, mut frames) = (Vec::new(), 0usize);
     loop {
         let (mut flags, mut stamp) = (0u32, 0i64);
         let mut raw = std::ptr::null_mut();
-        // SAFETY: `reader` is live and every out pointer is a valid local.
-        let hr = unsafe {
-            (reader.vt().read_sample)(
-                reader.raw(),
+        // SAFETY: `source.reader` is live and every out pointer is a valid local.
+        let hresult = unsafe {
+            (source.reader.vt().read_sample)(
+                source.reader.raw(),
                 FIRST_AUDIO,
                 0,
                 std::ptr::null_mut(),
@@ -269,24 +310,36 @@ pub(crate) fn decode(
                 &raw mut raw,
             )
         };
-        check(hr).map_err(DecodeError::Read)?;
+        check(hresult).map_err(DecodeError::Read)?;
         // SAFETY: a successful ReadSample leaves `raw` null or holding one owned IMFSample reference.
         if let Some(sample) = unsafe { Ptr::<SampleVt>::from_raw(raw) } {
-            append(&sample, channels, &mut pcm).map_err(DecodeError::Read)?;
-            frames += pcm.len() / CHANNELS;
-            if sink(&pcm).is_break() {
-                return Ok(());
+            append(&sample, source.channels, &mut pcm).map_err(DecodeError::Read)?;
+            let frame_count = pcm.len() / CHANNELS;
+            if frame_count > 0 {
+                let window =
+                    trim_sample_window(current_frame, stamp, frame_count, start_i64, end_i64);
+                current_frame = Some(window.next_frame);
+                if window.end_offset > window.start_offset {
+                    frames += window.end_offset - window.start_offset;
+                    if sink(&pcm[window.start_offset * CHANNELS..window.end_offset * CHANNELS])
+                        .is_break()
+                    {
+                        return Ok((RangeStatus::Cancelled, frames));
+                    }
+                }
+                if window.reached_end {
+                    return Ok((RangeStatus::Done, frames));
+                }
             }
         }
         if flags & READ_ERROR != 0 {
-            return Err(DecodeError::Read(Hr(hr)));
+            return Err(DecodeError::Read(Hr(hresult)));
         }
         if flags & END_OF_STREAM != 0 {
-            break;
+            return Ok((RangeStatus::Done, frames));
         }
         if frames > MAX_FRAMES {
             return Err(DecodeError::TooLong);
         }
     }
-    Ok(())
 }

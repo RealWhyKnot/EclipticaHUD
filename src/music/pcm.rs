@@ -4,9 +4,9 @@ pub(crate) const RATE_HZ: u32 = 48_000;
 pub(crate) const CHANNELS: usize = 2;
 pub(crate) const DEFAULT_VOLUME: u8 = 25;
 const SILENCE: i16 = 8;
-const SEAM_FRAMES: usize = 576;
+pub(crate) const SEAM_FRAMES: usize = 576;
 const SEAM_JUMP: i32 = 600;
-const MIN_FRAMES: usize = 4 * SEAM_FRAMES;
+pub(crate) const MIN_FRAMES: usize = 4 * SEAM_FRAMES;
 const CHUNK_FRAMES: usize = 48_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,15 +17,34 @@ pub(crate) enum Fill {
     Failed,
 }
 
-#[derive(Default)]
 pub(crate) struct Body {
     chunks: Vec<Box<[i16]>>,
     frames: usize,
     loop_start: usize,
     fill: Fill,
+    trim_start: bool,
+}
+
+impl Default for Body {
+    fn default() -> Body {
+        Body {
+            chunks: Vec::new(),
+            frames: 0,
+            loop_start: 0,
+            fill: Fill::Growing,
+            trim_start: true,
+        }
+    }
 }
 
 impl Body {
+    fn failed() -> Body {
+        Body {
+            fill: Fill::Failed,
+            ..Body::default()
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn frames(&self) -> usize {
         self.frames
@@ -37,6 +56,10 @@ impl Body {
 
     pub(crate) fn loop_start(&self) -> usize {
         self.loop_start
+    }
+
+    pub(crate) fn loop_start_secs(&self) -> f32 {
+        crate::num::to_f32(self.loop_start) / crate::num::to_f32(RATE_HZ)
     }
 
     pub(crate) fn fill(&self) -> Fill {
@@ -66,7 +89,7 @@ impl Body {
     fn at(&self, index: usize) -> [i16; CHANNELS] {
         let offset = index % CHUNK_FRAMES * CHANNELS;
         let chunk = &self.chunks[index / CHUNK_FRAMES];
-        std::array::from_fn(|c| chunk[offset + c])
+        std::array::from_fn(|channel| chunk[offset + channel])
     }
 
     fn set(&mut self, index: usize, frame: [i16; CHANNELS]) {
@@ -105,14 +128,24 @@ impl Clip {
         self.body.write().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub(crate) fn set_trim_start(&self, trim_start: bool) {
+        let mut body = self.write();
+        if body.frames == 0 && body.fill == Fill::Growing {
+            body.trim_start = trim_start;
+        }
+    }
+
     pub(crate) fn append(&self, samples: &[i16]) {
         let frames = samples.as_chunks::<CHANNELS>().0;
         let mut body = self.write();
         if body.fill != Fill::Growing {
             return;
         }
-        let start = if body.frames == 0 {
-            frames.iter().position(|f| loud(f)).unwrap_or(frames.len())
+        let start = if body.frames == 0 && body.trim_start {
+            frames
+                .iter()
+                .position(|frame| loud(frame))
+                .unwrap_or(frames.len())
         } else {
             0
         };
@@ -121,45 +154,238 @@ impl Clip {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn finish(&self) -> bool {
+        self.finish_at(0, true)
+    }
+
+    pub(crate) fn finish_at(&self, base_loop_start: usize, trim_end: bool) -> bool {
         let mut body = self.write();
         if body.fill != Fill::Growing {
             return body.fill == Fill::Done;
         }
-        let end = (0..body.frames)
-            .rev()
-            .find(|&i| loud(&body.at(i)))
-            .map_or(0, |i| i + 1);
+        let end = if trim_end {
+            (0..body.frames)
+                .rev()
+                .find(|&index| loud(&body.at(index)))
+                .map_or(0, |index| index + 1)
+        } else {
+            body.frames
+        };
         if end < MIN_FRAMES {
-            *body = Body {
-                fill: Fill::Failed,
-                ..Body::default()
-            };
+            *body = Body::failed();
             return false;
         }
         body.frames = end;
         body.chunks.truncate(end.div_ceil(CHUNK_FRAMES));
-        body.loop_start = seam(&mut body);
+        let base = if base_loop_start + MIN_FRAMES <= end {
+            base_loop_start
+        } else {
+            0
+        };
+        body.loop_start = seam(&mut body, base);
         body.fill = Fill::Done;
         true
     }
 
     pub(crate) fn fail(&self) {
-        *self.write() = Body {
-            fill: Fill::Failed,
-            ..Body::default()
-        };
+        *self.write() = Body::failed();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SpliceOutcome {
+    Done,
+    TooShort,
+    Silent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Buffering,
+    Committed,
+    Notified,
+}
+
+pub(crate) struct ClipSplicer<'a, F> {
+    clip: &'a Clip,
+    trim_start: bool,
+    min_commit_frames: usize,
+    stage: Stage,
+    pending: Vec<i16>,
+    tail: Vec<i16>,
+    splicing: bool,
+    head: Vec<i16>,
+    on_audio: F,
+}
+
+impl<'a, F: FnMut()> ClipSplicer<'a, F> {
+    pub(crate) fn new(
+        clip: &'a Clip,
+        trim_start: bool,
+        min_commit_frames: usize,
+        on_audio: F,
+    ) -> ClipSplicer<'a, F> {
+        ClipSplicer {
+            clip,
+            trim_start,
+            min_commit_frames,
+            stage: Stage::Buffering,
+            pending: Vec::new(),
+            tail: Vec::new(),
+            splicing: false,
+            head: Vec::new(),
+            on_audio,
+        }
+    }
+
+    pub(crate) fn push(&mut self, samples: &[i16]) {
+        let aligned = samples.len() - samples.len() % CHANNELS;
+        let samples = &samples[..aligned];
+        if samples.is_empty() {
+            return;
+        }
+        if self.splicing {
+            self.head.extend_from_slice(samples);
+            if self.head.len() < self.tail.len() {
+                return;
+            }
+            let overlap_frames = self.tail.len() / CHANNELS;
+            let mut blended = std::mem::take(&mut self.tail);
+            crossfade_slices(&mut blended, &self.head[..overlap_frames * CHANNELS]);
+            self.emit(&blended);
+            self.splicing = false;
+            let mut rest = std::mem::take(&mut self.head);
+            rest.drain(..overlap_frames * CHANNELS);
+            self.push_plain(&rest);
+        } else {
+            self.push_plain(samples);
+        }
+    }
+
+    pub(crate) fn begin_splice(&mut self) {
+        if self.splicing {
+            self.flush_pending_splice();
+        }
+        if !self.tail.is_empty() {
+            self.splicing = true;
+            self.head.clear();
+        }
+    }
+
+    pub(crate) fn finish(mut self, base_loop_start: usize, trim_end: bool) -> SpliceOutcome {
+        if self.splicing {
+            self.flush_pending_splice();
+        }
+        let tail = std::mem::take(&mut self.tail);
+        if !tail.is_empty() {
+            self.emit(&tail);
+        }
+        if self.stage == Stage::Buffering {
+            let buffered = self.pending.len() / CHANNELS;
+            if buffered < self.min_commit_frames {
+                return SpliceOutcome::TooShort;
+            }
+            let pending = std::mem::take(&mut self.pending);
+            self.commit(&pending);
+        }
+        if self.clip.finish_at(base_loop_start, trim_end) {
+            SpliceOutcome::Done
+        } else {
+            SpliceOutcome::Silent
+        }
+    }
+
+    fn push_plain(&mut self, samples: &[i16]) {
+        if samples.is_empty() {
+            return;
+        }
+        self.tail.extend_from_slice(samples);
+        let max_tail = SEAM_FRAMES * CHANNELS;
+        if self.tail.len() > max_tail {
+            let emit_len = self.tail.len() - max_tail;
+            let mut ready = self.tail.drain(..emit_len).collect::<Vec<i16>>();
+            self.emit(&ready);
+            ready.clear();
+        }
+    }
+
+    fn flush_pending_splice(&mut self) {
+        let tail_frames = self.tail.len() / CHANNELS;
+        let head_frames = self.head.len() / CHANNELS;
+        let overlap_frames = tail_frames.min(head_frames);
+        if overlap_frames > 0 {
+            let keep = (tail_frames - overlap_frames) * CHANNELS;
+            let mut tail = std::mem::take(&mut self.tail);
+            if keep > 0 {
+                self.emit(&tail[..keep]);
+            }
+            crossfade_slices(&mut tail[keep..], &self.head[..overlap_frames * CHANNELS]);
+            self.emit(&tail[keep..]);
+            let rest = std::mem::take(&mut self.head);
+            self.tail
+                .extend_from_slice(&rest[overlap_frames * CHANNELS..]);
+        } else {
+            let tail = std::mem::take(&mut self.tail);
+            self.emit(&tail);
+        }
+        self.head.clear();
+        self.splicing = false;
+    }
+
+    fn emit(&mut self, samples: &[i16]) {
+        if samples.is_empty() {
+            return;
+        }
+        if self.stage != Stage::Buffering {
+            self.append_and_notify(samples);
+            return;
+        }
+        self.pending.extend_from_slice(samples);
+        if self.pending.len() / CHANNELS >= self.min_commit_frames {
+            let pending = std::mem::take(&mut self.pending);
+            self.commit(&pending);
+        }
+    }
+
+    fn commit(&mut self, samples: &[i16]) {
+        self.clip.set_trim_start(self.trim_start);
+        self.stage = Stage::Committed;
+        self.append_and_notify(samples);
+    }
+
+    fn append_and_notify(&mut self, samples: &[i16]) {
+        self.clip.append(samples);
+        if self.stage == Stage::Committed && self.clip.read().has_audio() {
+            self.stage = Stage::Notified;
+            (self.on_audio)();
+        }
+    }
+}
+
+fn crossfade_slices(tail: &mut [i16], head: &[i16]) {
+    let frame_count = (tail.len() / CHANNELS).min(head.len() / CHANNELS);
+    if frame_count == 0 {
+        return;
+    }
+    for frame_index in 0..frame_count {
+        let weight = crate::num::to_f32(frame_index + 1) / crate::num::to_f32(frame_count);
+        for channel in 0..CHANNELS {
+            let sample_index = frame_index * CHANNELS + channel;
+            let from = f32::from(tail[sample_index]);
+            tail[sample_index] = to_sample(from + (f32::from(head[sample_index]) - from) * weight);
+        }
     }
 }
 
 fn loud(frame: &[i16]) -> bool {
     frame
         .iter()
-        .any(|s| s.unsigned_abs() > SILENCE.unsigned_abs())
+        .any(|sample| sample.unsigned_abs() > SILENCE.unsigned_abs())
 }
 
-fn seam(body: &mut Body) -> usize {
-    let (first, last) = (body.at(0), body.at(body.frames - 1));
+fn seam(body: &mut Body, base: usize) -> usize {
+    let (first, last) = (body.at(base), body.at(body.frames - 1));
     let jump = first
         .iter()
         .zip(last)
@@ -167,19 +393,19 @@ fn seam(body: &mut Body) -> usize {
         .max()
         .unwrap_or(0);
     if jump <= SEAM_JUMP {
-        return 0;
+        return base;
     }
     let tail = body.frames - SEAM_FRAMES;
-    for i in 0..SEAM_FRAMES {
-        let weight = crate::num::to_f32(i + 1) / crate::num::to_f32(SEAM_FRAMES);
-        let (old, head) = (body.at(tail + i), body.at(i));
-        let mixed = std::array::from_fn(|c| {
-            let from = f32::from(old[c]);
-            to_sample(from + (f32::from(head[c]) - from) * weight)
+    for frame_index in 0..SEAM_FRAMES {
+        let weight = crate::num::to_f32(frame_index + 1) / crate::num::to_f32(SEAM_FRAMES);
+        let (old, head) = (body.at(tail + frame_index), body.at(base + frame_index));
+        let mixed = std::array::from_fn(|channel| {
+            let from = f32::from(old[channel]);
+            to_sample(from + (f32::from(head[channel]) - from) * weight)
         });
-        body.set(tail + i, mixed);
+        body.set(tail + frame_index, mixed);
     }
-    SEAM_FRAMES
+    base + SEAM_FRAMES
 }
 
 pub(crate) fn to_sample(value: f32) -> i16 {
@@ -197,11 +423,20 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    fn tone(frames: usize, period: usize, amp: f32) -> Vec<i16> {
+    fn tone(frames: usize, period: usize, amplitude: f32) -> Vec<i16> {
         (0..frames)
-            .flat_map(|i| {
-                let phase = crate::num::to_f32(i % period) / crate::num::to_f32(period);
-                let value = to_sample((phase * std::f32::consts::TAU).sin() * amp);
+            .flat_map(|frame_index| {
+                let phase = crate::num::to_f32(frame_index % period) / crate::num::to_f32(period);
+                let value = to_sample((phase * std::f32::consts::TAU).sin() * amplitude);
+                [value, value]
+            })
+            .collect()
+    }
+
+    fn ramp(start: i16, frames: usize) -> Vec<i16> {
+        (0..frames)
+            .flat_map(|frame_index| {
+                let value = start.saturating_add(crate::num::to_i16(frame_index));
                 [value, value]
             })
             .collect()
@@ -209,15 +444,15 @@ mod tests {
 
     fn quiet(frames: usize) -> Vec<i16> {
         (0..frames * CHANNELS)
-            .map(|i| if i % 3 == 0 { 3 } else { 0 })
+            .map(|sample_index| if sample_index % 3 == 0 { 3 } else { 0 })
             .collect()
     }
 
     fn step(body: &Body, from: usize) -> (i32, usize) {
-        let (a, next) = body.frame(from).expect("the frame is inside the clip");
-        let (b, _) = body.frame(next).expect("the next frame is inside the clip");
+        let (first, next) = body.frame(from).expect("the frame is inside the clip");
+        let (second, _) = body.frame(next).expect("the next frame is inside the clip");
         let jump = (0..CHANNELS)
-            .map(|c| (i32::from(a[c]) - i32::from(b[c])).abs())
+            .map(|channel| (i32::from(first[channel]) - i32::from(second[channel])).abs())
             .max()
             .unwrap_or(0);
         (jump, next)
@@ -225,7 +460,7 @@ mod tests {
 
     fn worst_step(body: &Body) -> i32 {
         (0..body.frames())
-            .map(|i| step(body, i).0)
+            .map(|frame_index| step(body, frame_index).0)
             .max()
             .unwrap_or(0)
     }
@@ -271,6 +506,20 @@ mod tests {
     }
 
     #[test]
+    fn explicit_timestamps_preserve_leading_and_trailing_silence() {
+        let mut raw = quiet(1_000);
+        raw.extend(tone(4_800, 480, 8000.0));
+        raw.extend(quiet(1_000));
+        let clip = Clip::default();
+        clip.set_trim_start(false);
+        clip.append(&raw);
+        assert!(clip.finish_at(1_000, false));
+        let body = clip.read();
+        assert_eq!(body.frames(), 6_800);
+        assert_eq!(body.loop_start(), 1_000);
+    }
+
+    #[test]
     fn an_abrupt_end_gets_a_short_crossfade_into_the_loop() {
         let natural = {
             let clean = Clip::new(&tone(48_000, 480, 12_000.0)).expect("a clean tone makes a clip");
@@ -292,11 +541,93 @@ mod tests {
     }
 
     #[test]
+    fn loop_start_greater_than_start_crossfades_at_loop_base() {
+        let natural = {
+            let clean = Clip::new(&tone(48_000, 480, 12_000.0)).expect("a clean tone makes a clip");
+            worst_step(&clean.read())
+        };
+        let clip = Clip::default();
+        clip.set_trim_start(false);
+        clip.append(&tone(48_000 + 137, 480, 12_000.0));
+        let base = 12_000;
+        assert!(clip.finish_at(base, false));
+        let body = clip.read();
+        assert_eq!(body.loop_start(), base + SEAM_FRAMES);
+        let last = body.frames() - 1;
+        let (jump, next) = step(&body, last);
+        drop(body);
+        assert_eq!(next, base + SEAM_FRAMES);
+        assert!(jump <= natural + 2);
+    }
+
+    #[test]
+    fn splicer_linearizes_b_then_a_and_crossfades_seam() {
+        let full = tone(48_000, 480, 12_000.0);
+        let split = 18_000;
+        let head_part = &full[..split * CHANNELS];
+        let tail_part = &full[split * CHANNELS..];
+        let clip = Clip::default();
+        let mut notified = 0usize;
+        let mut splicer = ClipSplicer::new(&clip, false, MIN_FRAMES, || notified += 1);
+        splicer.push(tail_part);
+        splicer.begin_splice();
+        splicer.push(head_part);
+        assert_eq!(splicer.finish(0, false), SpliceOutcome::Done);
+        assert_eq!(notified, 1);
+        let body = clip.read();
+        assert_eq!(body.frames(), 48_000 - SEAM_FRAMES);
+        assert_eq!(body.loop_start(), 0);
+        assert_eq!(body.at(0), [tail_part[0], tail_part[1]]);
+        assert_eq!(body.frame(body.frames() - 1).map(|frame| frame.1), Some(0));
+    }
+
+    #[test]
+    fn splicer_removes_skip_segment_and_preserves_continuity() {
+        let pre = ramp(100, 4_000);
+        let post = ramp(5_000, 4_000);
+        let clip = Clip::default();
+        let mut splicer = ClipSplicer::new(&clip, false, 0, || {});
+        for chunk in pre.chunks(512 * CHANNELS) {
+            splicer.push(chunk);
+        }
+        splicer.begin_splice();
+        for chunk in post.chunks(512 * CHANNELS) {
+            splicer.push(chunk);
+        }
+        assert_eq!(splicer.finish(4_000, false), SpliceOutcome::Done);
+        let body = clip.read();
+        assert_eq!(body.frames(), 8_000 - SEAM_FRAMES);
+        assert_eq!(body.at(0), [100, 100]);
+        assert_eq!(
+            body.at(4_000 - SEAM_FRAMES - 1),
+            [crate::num::to_i16(4_000 - SEAM_FRAMES) + 99; 2]
+        );
+        let post_start = 4_000;
+        let seam_i16 = crate::num::to_i16(SEAM_FRAMES);
+        assert_eq!(body.at(post_start), [5_000 + seam_i16, 5_000 + seam_i16]);
+        let splice_end = body.at(4_000 - 1);
+        drop(body);
+        assert!((splice_end[0] - (5_000 + seam_i16 - 1)).abs() <= 1);
+    }
+
+    #[test]
+    fn splicer_reports_too_short_without_touching_clip() {
+        let clip = Clip::default();
+        let mut notified = 0usize;
+        let mut splicer = ClipSplicer::new(&clip, false, MIN_FRAMES, || notified += 1);
+        splicer.push(&tone(100, 50, 8000.0));
+        assert_eq!(splicer.finish(0, false), SpliceOutcome::TooShort);
+        assert_eq!(notified, 0);
+        assert_eq!(clip.read().frames(), 0);
+        assert_eq!(clip.read().fill(), Fill::Growing);
+    }
+
+    #[test]
     fn a_track_that_already_loops_cleanly_is_left_alone() {
         let clip = Clip::new(&tone(48_000, 480, 12_000.0)).expect("a clean tone makes a clip");
         let body = clip.read();
         assert_eq!(body.loop_start(), 0);
-        assert_eq!(body.frame(body.frames() - 1).map(|f| f.1), Some(0));
+        assert_eq!(body.frame(body.frames() - 1).map(|frame| frame.1), Some(0));
     }
 
     #[test]
@@ -318,7 +649,7 @@ mod tests {
         clip.append(&tone(CHUNK_FRAMES + 10, 480, 8000.0));
         let body = clip.read();
         let last = body.frames() - 1;
-        assert_eq!(body.frame(last).map(|f| f.1), Some(last + 1));
+        assert_eq!(body.frame(last).map(|frame| frame.1), Some(last + 1));
         assert_eq!(body.frame(last + 1), None);
         drop(body);
         clip.append(&tone(5, 480, 8000.0));
@@ -326,10 +657,13 @@ mod tests {
         assert!(clip.finish());
         let body = clip.read();
         let end = body.frames() - 1;
-        assert_eq!(body.frame(end).map(|f| f.1), Some(body.loop_start()));
         assert_eq!(
-            body.frame(end + 50).map(|f| f.1),
-            body.frame(body.loop_start()).map(|f| f.1)
+            body.frame(end).map(|frame| frame.1),
+            Some(body.loop_start())
+        );
+        assert_eq!(
+            body.frame(end + 50).map(|frame| frame.1),
+            body.frame(body.loop_start()).map(|frame| frame.1)
         );
     }
 
@@ -349,14 +683,20 @@ mod tests {
             })
         };
         let deadline = Instant::now() + Duration::from_mins(1);
-        let (mut pos, mut heard) = (0, 0);
+        let (mut position, mut heard) = (0, 0);
         while heard < total {
-            assert!(Instant::now() < deadline, "reader stalled at frame {pos}");
+            assert!(
+                Instant::now() < deadline,
+                "reader stalled at frame {position}"
+            );
             let body = clip.read();
-            if let Some((samples, next)) = body.frame(pos) {
-                assert_eq!(samples[..], source[pos * CHANNELS..(pos + 1) * CHANNELS]);
-                assert!(body.fill() == Fill::Done || next == pos + 1);
-                pos = next;
+            if let Some((samples, next)) = body.frame(position) {
+                assert_eq!(
+                    samples[..],
+                    source[position * CHANNELS..(position + 1) * CHANNELS]
+                );
+                assert!(body.fill() == Fill::Done || next == position + 1);
+                position = next;
                 heard += 1;
             } else {
                 assert_eq!(body.fill(), Fill::Growing);
@@ -367,7 +707,7 @@ mod tests {
         assert!(writer.join().expect("the writer thread doesn't panic"));
         let body = clip.read();
         assert_eq!(body.frames(), total);
-        assert_eq!(body.frame(total - 1).map(|f| f.1), Some(0));
-        assert_eq!(pos % total, 0);
+        assert_eq!(body.frame(total - 1).map(|frame| frame.1), Some(0));
+        assert_eq!(position % total, 0);
     }
 }

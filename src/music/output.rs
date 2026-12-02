@@ -1,7 +1,7 @@
 use super::com::{Apartment, Hr, Ptr, UnknownVt, check, out, wide};
 use super::mixer::Mixer;
 use super::pcm::{CHANNELS, Clip, RATE_HZ};
-use super::tracks::VideoId;
+use super::tracks::Track;
 use super::{Job, Status};
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -87,10 +87,10 @@ struct SessionVt {
 }
 
 pub(super) enum Cmd {
-    Want(Option<VideoId>, u32),
+    Want(Option<Track>, u32),
     Gain(f32),
-    Loaded(VideoId, Arc<Clip>),
-    Failed(VideoId),
+    Loaded(Track, Arc<Clip>),
+    Failed(Track),
 }
 
 fn enumerator() -> Result<Ptr<EnumeratorVt>, Hr> {
@@ -261,7 +261,7 @@ fn service<V>(client: &Ptr<ClientVt>, iid: &GUID) -> Result<Ptr<V>, Hr> {
 
 struct Output {
     mixer: Mixer,
-    pending: Option<(VideoId, u32)>,
+    pending: Option<(Track, u32)>,
     device: Option<Device>,
     retry_at: Option<Instant>,
     idle_since: Option<Instant>,
@@ -282,8 +282,8 @@ impl Output {
         }
     }
 
-    fn handle(&mut self, cmd: Cmd, lib: &Sender<Job>, status: &Status) {
-        match cmd {
+    fn handle(&mut self, command: Cmd, library: &Sender<Job>, status: &Status) {
+        match command {
             Cmd::Gain(gain) => self.mixer.set_gain(gain),
             Cmd::Want(None, fade_ms) => {
                 self.pending = None;
@@ -295,11 +295,11 @@ impl Output {
                 } else {
                     self.mixer.fade_all(fade_ms);
                     self.pending = Some((id, fade_ms));
-                    let _ = lib.send(Job::Need(id));
+                    let _ = library.send(Job::Need(id));
                 }
             }
             Cmd::Loaded(id, clip) => {
-                if let Some((want, fade_ms)) = self.pending.filter(|p| p.0 == id) {
+                if let Some((want, fade_ms)) = self.pending.filter(|pending| pending.0 == id) {
                     self.pending = None;
                     self.mixer
                         .play(want, clip, fade_ms.max(super::director::FADE_IN_MS));
@@ -307,7 +307,7 @@ impl Output {
                 }
             }
             Cmd::Failed(id) => {
-                if self.pending.is_some_and(|p| p.0 == id) {
+                if self.pending.is_some_and(|pending| pending.0 == id) {
                     self.pending = None;
                     status.set_track_failing(true);
                 } else if self.mixer.has(id) {
@@ -324,8 +324,8 @@ impl Output {
         if self.mixer.is_silent() {
             return None;
         }
-        Some(self.retry_at.map_or(Duration::ZERO, |t| {
-            t.saturating_duration_since(Instant::now())
+        Some(self.retry_at.map_or(Duration::ZERO, |retry_at| {
+            retry_at.saturating_duration_since(Instant::now())
         }))
     }
 
@@ -348,7 +348,7 @@ impl Output {
             }
         } else {
             self.idle_since = None;
-            if self.device.is_none() && self.retry_at.is_none_or(|t| now >= t) {
+            if self.device.is_none() && self.retry_at.is_none_or(|retry_at| now >= retry_at) {
                 self.open(status);
             }
         }
@@ -389,23 +389,23 @@ impl Output {
     }
 }
 
-pub(super) fn run(rx: &Receiver<Cmd>, lib: &Sender<Job>, status: &Status) {
+pub(super) fn run(receiver: &Receiver<Cmd>, library: &Sender<Job>, status: &Status) {
     let _apartment = Apartment::enter();
     let mut output = Output::new();
     loop {
         let first = match output.wait() {
-            Some(limit) => rx.recv_timeout(limit),
-            None => rx
+            Some(limit) => receiver.recv_timeout(limit),
+            None => receiver
                 .recv()
                 .map_err(|std::sync::mpsc::RecvError| RecvTimeoutError::Disconnected),
         };
         match first {
-            Ok(cmd) => output.handle(cmd, lib, status),
+            Ok(command) => output.handle(command, library, status),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        while let Ok(cmd) = rx.try_recv() {
-            output.handle(cmd, lib, status);
+        while let Ok(command) = receiver.try_recv() {
+            output.handle(command, library, status);
         }
         output.pump(status);
     }
@@ -435,18 +435,19 @@ mod tests {
 
     #[test]
     fn without_a_device_a_fade_out_ends_at_once_and_the_thread_sleeps() {
-        let (lib, _jobs) = channel();
+        let (library, _jobs) = channel();
         let status = Status::default();
         let mut output = offline();
-        output.handle(Cmd::Want(Some("a"), 1000), &lib, &status);
-        output.handle(Cmd::Loaded("a", clip()), &lib, &status);
+        let track = Track::from("a");
+        output.handle(Cmd::Want(Some(track), 1000), &library, &status);
+        output.handle(Cmd::Loaded(track, clip()), &library, &status);
         output.pump(&status);
         assert!(output.device.is_none());
         let wait = output
             .wait()
             .expect("a playing voice waits for the device retry");
         assert!(wait > Duration::from_mins(59));
-        output.handle(Cmd::Want(None, 1000), &lib, &status);
+        output.handle(Cmd::Want(None, 1000), &library, &status);
         output.pump(&status);
         assert!(output.mixer.is_silent());
         assert_eq!(output.wait(), None);
@@ -455,13 +456,14 @@ mod tests {
 
     #[test]
     fn a_failed_track_that_is_playing_marks_the_music_as_failing() {
-        let (lib, _jobs) = channel();
+        let (library, _jobs) = channel();
         let status = Status::default();
         let mut output = offline();
-        output.handle(Cmd::Want(Some("a"), 0), &lib, &status);
-        output.handle(Cmd::Loaded("a", clip()), &lib, &status);
+        let track = Track::from("a");
+        output.handle(Cmd::Want(Some(track), 0), &library, &status);
+        output.handle(Cmd::Loaded(track, clip()), &library, &status);
         assert!(!status.is_failing());
-        output.handle(Cmd::Failed("a"), &lib, &status);
+        output.handle(Cmd::Failed(track), &library, &status);
         assert!(status.is_failing());
     }
 }

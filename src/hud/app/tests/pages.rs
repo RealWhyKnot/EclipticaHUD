@@ -451,22 +451,22 @@ fn boss_music_follows_the_fight_and_respects_the_switch() {
         "{P}ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"
     ));
     app.drive_music();
-    assert_eq!(app.music_track(), Some("lhuJa0xypYc"));
+    assert_eq!(app.music_track(), Some("_ysPpT7-f4o"));
     app.gs
         .feed(&format!("{P}Local controller dead, switching off."));
     app.drive_music();
-    assert_eq!(app.music_track(), Some("lhuJa0xypYc"));
+    assert_eq!(app.music_track(), Some("_ysPpT7-f4o"));
     app.gs
         .feed(&format!("{P}Boss Corus dead, personal damage dealt: "));
     app.gs.feed(&format!(
         "{P}ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4"
     ));
     app.drive_music();
-    assert_eq!(app.music_track(), Some("y-aXXWtoQYc"));
+    assert_eq!(app.music_track(), Some("_ysPpT7-f4o"));
     app.set_music(false);
     assert_eq!(app.music_track(), None);
     app.set_music(true);
-    assert_eq!(app.music_track(), Some("y-aXXWtoQYc"));
+    assert_eq!(app.music_track(), Some("_ysPpT7-f4o"));
     assert!(app.set_music_volume(140));
     assert_eq!(app.music_volume, 100);
     assert!(!app.step_music_volume(true));

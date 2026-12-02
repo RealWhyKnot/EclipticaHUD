@@ -1,5 +1,5 @@
 use super::resolve::{ResolveError, host, resolve};
-use super::tracks::VideoId;
+use super::tracks::{VideoId, all};
 use crate::update::sys_cmd;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,15 +27,17 @@ pub(crate) enum FetchError {
 }
 
 impl std::fmt::Display for FetchError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            FetchError::NoFolder => write!(f, "there's no app data folder"),
-            FetchError::Disk(e) => write!(f, "couldn't write the cache ({e})"),
-            FetchError::Resolve(e) => write!(f, "{e}"),
-            FetchError::Download(Some(code)) => write!(f, "download failed (curl exit {code})"),
-            FetchError::Download(None) => write!(f, "download couldn't start"),
-            FetchError::NotMedia => write!(f, "download wasn't an audio file"),
-            FetchError::Cancelled => write!(f, "download was cancelled"),
+            FetchError::NoFolder => write!(formatter, "there's no app data folder"),
+            FetchError::Disk(error) => write!(formatter, "couldn't write the cache ({error})"),
+            FetchError::Resolve(error) => write!(formatter, "{error}"),
+            FetchError::Download(Some(code)) => {
+                write!(formatter, "download failed (curl exit {code})")
+            }
+            FetchError::Download(None) => write!(formatter, "download couldn't start"),
+            FetchError::NotMedia => write!(formatter, "download wasn't an audio file"),
+            FetchError::Cancelled => write!(formatter, "download was cancelled"),
         }
     }
 }
@@ -65,9 +67,23 @@ pub(crate) fn cached(dir: &Path, id: VideoId) -> PathBuf {
 pub(crate) fn is_media(path: &Path) -> bool {
     let mut head = [0u8; 8];
     std::fs::File::open(path)
-        .and_then(|mut f| f.read_exact(&mut head))
+        .and_then(|mut file| file.read_exact(&mut head))
         .is_ok()
         && &head[4..8] == b"ftyp"
+}
+
+pub(super) fn is_youtube_id(stem: &str) -> bool {
+    stem.len() == 11
+        && stem
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+fn is_stale(entry: &std::fs::DirEntry) -> bool {
+    entry
+        .metadata()
+        .and_then(|metadata| metadata.modified())
+        .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age >= STALE_PART))
 }
 
 pub(crate) fn sweep_parts(dir: &Path) {
@@ -76,11 +92,33 @@ pub(crate) fn sweep_parts(dir: &Path) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_stale = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= STALE_PART));
-        if is_stale && path.extension().is_some_and(|e| e == "part") {
+        if is_stale(&entry)
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "part")
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+pub(crate) fn prune_unused(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let active = all();
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|file_type| file_type.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|file_name| file_name.to_str()) else {
+            continue;
+        };
+        let unused_m4a = name
+            .strip_suffix(".m4a")
+            .is_some_and(|stem| is_youtube_id(stem) && !active.contains(&stem));
+        if unused_m4a {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -112,8 +150,8 @@ fn download(url: &str, part: &Path, cancel: &Cancel) -> Result<(), FetchError> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| {
-            debug!("curl didn't start: {e}");
+        .map_err(|error| {
+            debug!("curl didn't start: {error}");
             FetchError::Download(None)
         })?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -160,7 +198,7 @@ pub(crate) fn fetch(dir: &Path, id: VideoId, cancel: &Cancel) -> Result<PathBuf,
         match std::fs::rename(&part, &path) {
             Ok(()) => Ok(()),
             Err(_) if is_media(&path) => Ok(()),
-            Err(e) => Err(FetchError::Disk(e)),
+            Err(error) => Err(FetchError::Disk(error)),
         }
     });
     if part.exists() {
@@ -211,6 +249,29 @@ mod tests {
         assert!(part.exists());
         std::fs::remove_file(&part).expect("temp file was created above");
         std::fs::remove_dir(&dir).expect("temp dir is empty");
+    }
+
+    #[test]
+    fn prune_unused_removes_only_unknown_youtube_m4a_files() {
+        let dir = std::env::temp_dir().join(format!("ehud-music-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("nested")).expect("temp dir is writable");
+        let active = dir.join("_ysPpT7-f4o.m4a");
+        let obsolete = dir.join("lhuJa0xypYc.m4a");
+        let custom = dir.join("custom_track.m4a");
+        let fresh_part = dir.join("lhuJa0xypYc.1.0.part");
+        let note = dir.join("readme.txt");
+        for file in [&active, &obsolete, &custom, &fresh_part, &note] {
+            std::fs::write(file, b"data").expect("temp file is writable");
+        }
+        prune_unused(&dir);
+        assert!(active.exists());
+        assert!(!obsolete.exists());
+        assert!(custom.exists());
+        assert!(fresh_part.exists());
+        assert!(note.exists());
+        assert!(dir.join("nested").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

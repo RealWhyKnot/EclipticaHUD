@@ -1,4 +1,4 @@
-use super::tracks::{VideoId, track_for};
+use super::tracks::{Track, track_for};
 use crate::game::run::{base_name, phase_num};
 use crate::game::state::{GameState, Mode};
 
@@ -15,14 +15,14 @@ pub(crate) struct Scene<'a> {
 }
 
 impl<'a> Scene<'a> {
-    pub(crate) fn of(gs: &'a GameState, is_wanted: bool) -> Scene<'a> {
+    pub(crate) fn of(state: &'a GameState, is_wanted: bool) -> Scene<'a> {
         Scene {
-            is_wanted: is_wanted && gs.in_ecliptica(),
-            is_stage: gs.mode == Mode::Stage,
-            boss: gs
+            is_wanted: is_wanted && state.in_ecliptica(),
+            is_stage: state.mode == Mode::Stage,
+            boss: state
                 .boss
                 .as_deref()
-                .filter(|_| gs.fight_start >= gs.stage_stats.start_ts),
+                .filter(|_| state.fight_start >= state.stage_stats.start_ts),
         }
     }
 
@@ -33,7 +33,7 @@ impl<'a> Scene<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Cue {
-    pub track: Option<VideoId>,
+    pub track: Option<Track>,
     pub fade_ms: u32,
 }
 
@@ -41,7 +41,7 @@ pub(crate) struct Cue {
 pub(crate) struct Director {
     base: Option<String>,
     phase: u32,
-    track: Option<VideoId>,
+    track: Option<Track>,
 }
 
 impl Director {
@@ -77,7 +77,7 @@ impl Director {
     }
 
     #[cfg(test)]
-    pub(crate) fn track(&self) -> Option<VideoId> {
+    pub(crate) fn track(&self) -> Option<Track> {
         self.track
     }
 }
@@ -86,48 +86,61 @@ impl Director {
 mod tests {
     use super::*;
 
-    const CORUS_P1: VideoId = "lhuJa0xypYc";
-    const CORUS_P2: VideoId = "y-aXXWtoQYc";
+    fn corus_phase_one() -> Track {
+        track_for("Corus", 1).expect("Corus P1")
+    }
+
+    fn corus_phase_two() -> Track {
+        track_for("Corus", 2).expect("Corus P2")
+    }
+
+    fn middleman() -> Track {
+        track_for("Middleman", 1).expect("Middleman")
+    }
+
+    fn yuki_phase_one() -> Track {
+        track_for("Yuki", 1).expect("Yuki P1")
+    }
 
     struct Feed {
-        gs: GameState,
+        state: GameState,
         director: Director,
-        secs: u64,
+        seconds: u64,
     }
 
     impl Feed {
         fn new() -> Feed {
             let mut feed = Feed {
-                gs: GameState::default(),
+                state: GameState::default(),
                 director: Director::default(),
-                secs: 0,
+                seconds: 0,
             };
             feed.line("[Behaviour] Entering Room: Ecliptica");
             feed.line("[Behaviour] Joining wrld_1:1~hidden(usr_1)~region(use)");
             feed
         }
 
-        fn line(&mut self, msg: &str) {
-            self.secs += 1;
+        fn line(&mut self, message: &str) {
+            self.seconds += 1;
             let raw = format!(
-                "2026.11.30 18:{:02}:{:02} Debug      -  {msg}",
-                self.secs / 60 % 60,
-                self.secs % 60
+                "2026.11.30 18:{:02}:{:02} Debug      -  {message}",
+                self.seconds / 60 % 60,
+                self.seconds % 60
             );
-            assert!(self.gs.feed(&raw).is_some(), "line should parse: {raw}");
+            assert!(self.state.feed(&raw).is_some(), "line should parse: {raw}");
         }
 
-        fn cue(&mut self, msg: &str) -> Option<Cue> {
-            self.line(msg);
+        fn cue(&mut self, message: &str) -> Option<Cue> {
+            self.line(message);
             self.tick(true)
         }
 
         fn tick(&mut self, is_wanted: bool) -> Option<Cue> {
-            self.director.update(&Scene::of(&self.gs, is_wanted))
+            self.director.update(&Scene::of(&self.state, is_wanted))
         }
     }
 
-    fn play(track: VideoId, fade_ms: u32) -> Cue {
+    fn play(track: Track, fade_ms: u32) -> Cue {
         Cue {
             track: Some(track),
             fade_ms,
@@ -150,7 +163,7 @@ mod tests {
         );
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
-            Some(play(CORUS_P1, FADE_IN_MS))
+            Some(play(corus_phase_one(), FADE_IN_MS))
         );
         assert_eq!(feed.cue("Dealing 120 STRIKE damage"), None);
         assert_eq!(
@@ -159,7 +172,7 @@ mod tests {
         );
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4"),
-            Some(play(CORUS_P2, FADE_IN_MS))
+            Some(play(corus_phase_two(), FADE_IN_MS))
         );
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
@@ -178,13 +191,13 @@ mod tests {
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade");
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
-            Some(play(CORUS_P1, FADE_IN_MS))
+            Some(play(corus_phase_one(), FADE_IN_MS))
         );
         feed.line("Boss Corus dead, personal damage dealt: ");
         feed.line("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4");
         feed.line("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4");
         feed.line("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4");
-        assert_eq!(feed.tick(true), Some(play(CORUS_P2, CROSSFADE_MS)));
+        assert_eq!(feed.tick(true), Some(play(corus_phase_two(), CROSSFADE_MS)));
     }
 
     #[test]
@@ -192,20 +205,23 @@ mod tests {
         let mut feed = Feed::new();
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade");
         feed.line("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4");
-        assert_eq!(feed.tick(true), Some(play(CORUS_P2, FADE_IN_MS)));
+        assert_eq!(feed.tick(true), Some(play(corus_phase_two(), FADE_IN_MS)));
         let mut director = Director::default();
-        let p2 = Scene {
+        let phase_two = Scene {
             is_wanted: true,
             is_stage: true,
             boss: Some("CorusPhase2"),
         };
-        let p1 = Scene {
+        let phase_one = Scene {
             boss: Some("Corus"),
-            ..p2
+            ..phase_two
         };
-        assert_eq!(director.update(&p2), Some(play(CORUS_P2, FADE_IN_MS)));
-        assert_eq!(director.update(&p1), None);
-        assert_eq!(director.track(), Some(CORUS_P2));
+        assert_eq!(
+            director.update(&phase_two),
+            Some(play(corus_phase_two(), FADE_IN_MS))
+        );
+        assert_eq!(director.update(&phase_one), None);
+        assert_eq!(director.track(), Some(corus_phase_two()));
     }
 
     #[test]
@@ -214,7 +230,7 @@ mod tests {
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade");
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
-            Some(play(CORUS_P1, FADE_IN_MS))
+            Some(play(corus_phase_one(), FADE_IN_MS))
         );
         assert_eq!(feed.cue("Local controller dead, switching off."), None);
         assert_eq!(
@@ -224,7 +240,7 @@ mod tests {
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0 as class: Blade");
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Middleman(Clone) on phase: 0"),
-            Some(play("-3rqQ2FshHE", FADE_IN_MS))
+            Some(play(middleman(), FADE_IN_MS))
         );
     }
 
@@ -233,9 +249,9 @@ mod tests {
         let mut feed = Feed::new();
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade");
         feed.line("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4");
-        assert_eq!(feed.tick(true), Some(play(CORUS_P1, FADE_IN_MS)));
+        assert_eq!(feed.tick(true), Some(play(corus_phase_one(), FADE_IN_MS)));
         assert_eq!(feed.tick(false), Some(stop(LEAVE_FADE_MS)));
-        assert_eq!(feed.tick(true), Some(play(CORUS_P1, FADE_IN_MS)));
+        assert_eq!(feed.tick(true), Some(play(corus_phase_one(), FADE_IN_MS)));
         assert_eq!(
             feed.cue("[Behaviour] Entering Room: Somewhere Else"),
             Some(stop(LEAVE_FADE_MS))
@@ -248,7 +264,7 @@ mod tests {
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade");
         feed.line("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4");
         assert_eq!(feed.tick(false), None);
-        assert_eq!(feed.tick(true), Some(play(CORUS_P1, FADE_IN_MS)));
+        assert_eq!(feed.tick(true), Some(play(corus_phase_one(), FADE_IN_MS)));
         assert_eq!(feed.tick(false), Some(stop(LEAVE_FADE_MS)));
     }
 
@@ -257,14 +273,14 @@ mod tests {
         let mut feed = Feed::new();
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade");
         assert_eq!(
-            feed.cue("ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.4"),
+            feed.cue("ECLIPTICA - now fighting boss: Gilgamesh(Clone) on phase: 0.4"),
             None
         );
-        feed.line("Boss Kakarot dead, personal damage dealt: ");
+        feed.line("Boss Gilgamesh dead, personal damage dealt: ");
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.5 as class: Blade");
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Yuki(Clone) on phase: 0.5"),
-            Some(play("RiPMUQ0oNqM", FADE_IN_MS))
+            Some(play(yuki_phase_one(), FADE_IN_MS))
         );
         assert_eq!(
             feed.cue("ECLIPTICA - now in intermission"),
@@ -278,7 +294,7 @@ mod tests {
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade");
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
-            Some(play(CORUS_P1, FADE_IN_MS))
+            Some(play(corus_phase_one(), FADE_IN_MS))
         );
         assert_eq!(
             feed.cue("ECLIPTICA - now in stage: Stage_Garden on phase: 0.5 as class: Blade"),

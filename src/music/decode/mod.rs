@@ -1,0 +1,242 @@
+mod plan;
+mod reader;
+
+use super::com::Hr;
+use super::pcm::{Clip, ClipSplicer, MIN_FRAMES, SpliceOutcome};
+use super::tracks::Track;
+use plan::{FinishMode, finish_splicer, loop_frame_offset, ms_to_frames, post_skip_start_frame};
+use reader::{Source, open_reader, read_range};
+use std::ops::ControlFlow;
+use std::path::Path;
+
+pub(crate) use reader::MediaFoundation;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DecodeError {
+    Startup(Hr),
+    Open(Hr),
+    Format(Hr),
+    Read(Hr),
+    Unsupported { rate_hz: u32, channels: u32 },
+    TooLong,
+}
+
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DecodeError::Startup(hr) => {
+                write!(formatter, "Media Foundation didn't start ({hr})")
+            }
+            DecodeError::Open(hr) => write!(formatter, "couldn't open the file ({hr})"),
+            DecodeError::Format(hr) => write!(formatter, "couldn't convert to PCM ({hr})"),
+            DecodeError::Read(hr) => write!(formatter, "couldn't read audio ({hr})"),
+            DecodeError::Unsupported { rate_hz, channels } => {
+                write!(
+                    formatter,
+                    "decoder gave {rate_hz} Hz with {channels} channels"
+                )
+            }
+            DecodeError::TooLong => write!(formatter, "track is longer than 15 minutes"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecodeOutcome {
+    Done,
+    Cancelled,
+    Silent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RangeStatus {
+    Done,
+    Cancelled,
+    SeekFailed,
+}
+
+fn read_segment<F: FnMut()>(
+    source: &Source,
+    need_seek: bool,
+    segment_start_ms: u32,
+    segment_end_ms: Option<u32>,
+    track: Track,
+    splicer: &mut ClipSplicer<'_, F>,
+    is_wanted: &mut impl FnMut() -> bool,
+) -> Result<(RangeStatus, usize), DecodeError> {
+    let overlaps_skip = track.has_skip()
+        && track.skip_end_ms > segment_start_ms
+        && segment_end_ms.is_none_or(|end| track.skip_start_ms < end);
+    if !overlaps_skip {
+        return read_range(
+            source,
+            need_seek,
+            ms_to_frames(segment_start_ms),
+            segment_end_ms.map(ms_to_frames),
+            |samples| {
+                if !is_wanted() {
+                    return ControlFlow::Break(());
+                }
+                splicer.push(samples);
+                ControlFlow::Continue(())
+            },
+        );
+    }
+    let mut total = 0usize;
+    let mut seek_next = need_seek;
+    let mut pre_frames = 0usize;
+    if track.skip_start_ms > segment_start_ms {
+        let (status, frames) = read_range(
+            source,
+            seek_next,
+            ms_to_frames(segment_start_ms),
+            Some(ms_to_frames(track.skip_start_ms)),
+            |samples| {
+                if !is_wanted() {
+                    return ControlFlow::Break(());
+                }
+                splicer.push(samples);
+                ControlFlow::Continue(())
+            },
+        )?;
+        total += frames;
+        pre_frames = frames;
+        if status != RangeStatus::Done {
+            return Ok((status, total));
+        }
+        if frames > 0 {
+            splicer.begin_splice();
+        }
+        seek_next = true;
+    }
+    if segment_end_ms.is_none_or(|end| track.skip_end_ms < end) {
+        let post_start = post_skip_start_frame(track.skip_end_ms, pre_frames);
+        let (status, frames) = read_range(
+            source,
+            seek_next,
+            post_start,
+            segment_end_ms.map(ms_to_frames),
+            |samples| {
+                if !is_wanted() {
+                    return ControlFlow::Break(());
+                }
+                splicer.push(samples);
+                ControlFlow::Continue(())
+            },
+        )?;
+        total += frames;
+        if status != RangeStatus::Done {
+            return Ok((status, total));
+        }
+    }
+    Ok((RangeStatus::Done, total))
+}
+
+fn decode_full(
+    path: &Path,
+    clip: &Clip,
+    is_wanted: &mut impl FnMut() -> bool,
+    on_audio: &mut impl FnMut(),
+) -> Result<DecodeOutcome, DecodeError> {
+    let source = open_reader(path)?;
+    let mut splicer = ClipSplicer::new(clip, true, 0, on_audio);
+    let (status, _) = read_range(&source, false, 0, None, |samples| {
+        if !is_wanted() {
+            return ControlFlow::Break(());
+        }
+        splicer.push(samples);
+        ControlFlow::Continue(())
+    })?;
+    if status == RangeStatus::Cancelled {
+        return Ok(DecodeOutcome::Cancelled);
+    }
+    Ok(match splicer.finish(0, true) {
+        SpliceOutcome::Done => DecodeOutcome::Done,
+        SpliceOutcome::TooShort | SpliceOutcome::Silent => DecodeOutcome::Silent,
+    })
+}
+
+pub(crate) fn decode_track(
+    path: &Path,
+    track: Track,
+    clip: &Clip,
+    mut is_wanted: impl FnMut() -> bool,
+    mut on_audio: impl FnMut(),
+) -> Result<DecodeOutcome, DecodeError> {
+    let invalid_range = track.loop_end_ms > 0 && track.loop_end_ms <= track.start_ms;
+    let is_plain = track.start_ms == 0
+        && track.loop_start_ms == 0
+        && track.loop_end_ms == 0
+        && !track.has_skip();
+    if is_plain || invalid_range {
+        return decode_full(path, clip, &mut is_wanted, &mut on_audio);
+    }
+    let source = open_reader(path)?;
+    let end_ms = (track.loop_end_ms > 0).then_some(track.loop_end_ms);
+    let trim_start = track.start_ms == 0 && track.loop_start_ms == 0;
+    let trim_end = track.loop_end_ms == 0;
+    let min_commit = if track.start_ms > 0 { MIN_FRAMES } else { 0 };
+    let mut splicer = ClipSplicer::new(clip, trim_start, min_commit, &mut on_audio);
+    if track.loop_start_ms >= track.start_ms {
+        let (status, _) = read_segment(
+            &source,
+            track.start_ms > 0,
+            track.start_ms,
+            end_ms,
+            track,
+            &mut splicer,
+            &mut is_wanted,
+        )?;
+        if status == RangeStatus::Cancelled {
+            return Ok(DecodeOutcome::Cancelled);
+        }
+        let mode = if status == RangeStatus::SeekFailed {
+            FinishMode::AbortIfEmpty
+        } else {
+            FinishMode::Commit
+        };
+        if let Some(done) = finish_splicer(clip, splicer, loop_frame_offset(track), trim_end, mode)
+        {
+            return Ok(done);
+        }
+        drop(source);
+        return decode_full(path, clip, &mut is_wanted, &mut on_audio);
+    }
+    let (first_status, body_frames) = read_segment(
+        &source,
+        true,
+        track.start_ms,
+        end_ms,
+        track,
+        &mut splicer,
+        &mut is_wanted,
+    )?;
+    if first_status == RangeStatus::Cancelled {
+        return Ok(DecodeOutcome::Cancelled);
+    }
+    if first_status == RangeStatus::SeekFailed || body_frames < MIN_FRAMES {
+        if let Some(done) = finish_splicer(clip, splicer, 0, trim_end, FinishMode::AbortIfEmpty) {
+            return Ok(done);
+        }
+        drop(source);
+        return decode_full(path, clip, &mut is_wanted, &mut on_audio);
+    }
+    splicer.begin_splice();
+    let (second_status, _) = read_segment(
+        &source,
+        true,
+        track.loop_start_ms,
+        Some(track.start_ms),
+        track,
+        &mut splicer,
+        &mut is_wanted,
+    )?;
+    if second_status == RangeStatus::Cancelled {
+        return Ok(DecodeOutcome::Cancelled);
+    }
+    if let Some(done) = finish_splicer(clip, splicer, 0, trim_end, FinishMode::Commit) {
+        return Ok(done);
+    }
+    drop(source);
+    decode_full(path, clip, &mut is_wanted, &mut on_audio)
+}

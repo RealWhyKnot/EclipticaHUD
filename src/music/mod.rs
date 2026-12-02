@@ -22,7 +22,6 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-const CHECK_TRACKS: [&str; 2] = ["lhuJa0xypYc", "y-aXXWtoQYc"];
 const CHECK_START_LIMIT: Duration = Duration::from_secs(30);
 const CHECK_POLL: Duration = Duration::from_millis(1);
 
@@ -67,8 +66,8 @@ impl Engine {
         }
         match Engine::spawn(status) {
             Ok((engine, _threads)) => Some(engine),
-            Err(e) => {
-                tracing::warn!("boss music threads didn't start: {e}");
+            Err(error) => {
+                tracing::warn!("boss music threads didn't start: {error}");
                 None
             }
         }
@@ -134,7 +133,7 @@ impl Player {
         if !scene.is_wanted && !self.has_started {
             return;
         }
-        let Some(audio) = self.engine().map(|e| e.audio.clone()) else {
+        let Some(audio) = self.engine().map(|engine| engine.audio.clone()) else {
             return;
         };
         self.set_volume(volume);
@@ -157,7 +156,7 @@ impl Player {
 
     #[cfg(test)]
     pub(crate) fn track(&self) -> Option<&'static str> {
-        self.director.track()
+        self.director.track().map(|track| track.id)
     }
 
     pub(crate) fn is_failing(&self) -> bool {
@@ -165,82 +164,122 @@ impl Player {
     }
 }
 
-fn check_track(dir: &Path, id: tracks::VideoId) {
-    let was_cached = fetch::is_media(&fetch::cached(dir, id));
+fn check_track(dir: &Path, track: tracks::Track) {
+    let was_cached = fetch::is_media(&fetch::cached(dir, track.id));
     let asked = Instant::now();
-    let path = match fetch::fetch(dir, id, &fetch::Cancel::default()) {
+    let path = match fetch::fetch(dir, track.id, &fetch::Cancel::default()) {
         Ok(path) => path,
-        Err(e) => {
-            crate::console::complain(format_args!("{id}: fetch failed: {e}"));
+        Err(error) => {
+            crate::console::complain(format_args!("{}: fetch failed: {error}", track.id));
             return;
         }
     };
-    let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+    let bytes = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
     let clip = pcm::Clip::default();
     let mut first_audio = None;
     let filled = library::fill(
         &path,
+        track,
         &clip,
         || true,
         || first_audio = Some(asked.elapsed()),
     );
-    let (secs, loop_start) = {
+    let (secs, loop_start, loop_start_secs) = {
         let body = clip.read();
-        (body.secs(), body.loop_start())
+        (body.secs(), body.loop_start(), body.loop_start_secs())
     };
     match filled {
         Ok(()) => crate::console::say(format_args!(
-            "{id}: {bytes} bytes, {secs:.1} s, loop at frame {loop_start}, {}, first audio after {} ms, all decoded after {:.1} s",
+            "{} (start={}ms): {bytes} bytes, {secs:.2} s, loop_start {loop_start_secs:.2} s (frame {loop_start}), {}, first audio after {} ms, all decoded after {:.2} s",
+            track.id,
+            track.start_ms,
             if was_cached {
                 "from cache"
             } else {
                 "downloaded"
             },
-            first_audio.map_or(0, |t| t.as_millis()),
+            first_audio.map_or(0, |elapsed| elapsed.as_millis()),
             asked.elapsed().as_secs_f32()
         )),
-        Err(e) => crate::console::complain(format_args!("{id}: {e}")),
+        Err(error) => crate::console::complain(format_args!("{}: {error}", track.id)),
     }
 }
 
-fn check_start(id: tracks::VideoId) {
+fn check_start(track: tracks::Track) {
     let status = Arc::new(Status::default());
     let (engine, _threads) = match Engine::spawn(&status) {
         Ok(spawned) => spawned,
-        Err(e) => {
-            crate::console::complain(format_args!("music threads didn't start: {e}"));
+        Err(error) => {
+            crate::console::complain(format_args!("music threads didn't start: {error}"));
             return;
         }
     };
     let _ = engine.audio.send(Cmd::Gain(0.0));
     let asked = Instant::now();
-    let _ = engine.audio.send(Cmd::Want(Some(id), director::FADE_IN_MS));
+    let _ = engine
+        .audio
+        .send(Cmd::Want(Some(track), director::FADE_IN_MS));
     while !status.has_played() && !status.is_failing() && asked.elapsed() < CHECK_START_LIMIT {
         std::thread::sleep(CHECK_POLL);
     }
     if status.has_played() {
         crate::console::say(format_args!(
-            "{id}: first audio frame reached the output {} ms after the request (muted)",
+            "{} (start={}ms): first audio frame reached the output {} ms after the request (muted)",
+            track.id,
+            track.start_ms,
             asked.elapsed().as_millis()
         ));
     } else {
         crate::console::complain(format_args!(
-            "{id}: music didn't start within {} s",
+            "{}: music didn't start within {} s",
+            track.id,
             CHECK_START_LIMIT.as_secs()
         ));
     }
 }
 
-pub(crate) fn check(args: impl Iterator<Item = String>) {
+fn resolve_check_tracks(args: impl Iterator<Item = String>) -> Vec<tracks::Track> {
     let wanted: Vec<String> = args.collect();
-    let ids: Vec<&'static str> = if wanted.is_empty() {
-        CHECK_TRACKS.to_vec()
-    } else {
-        tracks::all()
+    if wanted.is_empty() {
+        return [tracks::track_for("Corus", 1), tracks::track_for("Corus", 2)]
             .into_iter()
-            .filter(|id| wanted.iter().any(|w| w == id))
-            .collect()
-    };
+            .flatten()
+            .collect();
+    }
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < wanted.len() {
+        let arg = &wanted[index];
+        if let Some(track) = tracks::track_by_id(arg) {
+            out.push(track);
+            index += 1;
+        } else if let Some((boss, phase_text)) = arg.split_once(':')
+            && let Ok(phase) = phase_text.parse::<u32>()
+            && let Some(track) = tracks::track_for(boss, phase)
+        {
+            out.push(track);
+            index += 1;
+        } else if index + 1 < wanted.len()
+            && let Ok(phase) = wanted[index + 1].parse::<u32>()
+            && let Some(track) = tracks::track_for(arg, phase)
+        {
+            out.push(track);
+            index += 2;
+        } else {
+            if let Some(track) = tracks::track_for(
+                crate::game::run::base_name(arg),
+                crate::game::run::phase_num(arg),
+            ) {
+                out.push(track);
+            }
+            index += 1;
+        }
+    }
+    out
+}
+
+pub(crate) fn check(args: impl Iterator<Item = String>) {
+    let list = resolve_check_tracks(args);
     let _apartment = com::Apartment::enter();
     let Some(dir) = fetch::cache_dir() else {
         crate::console::complain(format_args!("no APPDATA folder"));
@@ -248,18 +287,18 @@ pub(crate) fn check(args: impl Iterator<Item = String>) {
     };
     match decode::MediaFoundation::start() {
         Ok(_media) => {
-            for id in &ids {
-                check_track(&dir, id);
+            for track in &list {
+                check_track(&dir, *track);
             }
         }
-        Err(e) => crate::console::complain(format_args!("decoder: {e}")),
+        Err(error) => crate::console::complain(format_args!("decoder: {error}")),
     }
     match output::probe_device() {
         Ok(frames) => crate::console::say(format_args!("audio output ok, {frames} frame buffer")),
-        Err(e) => crate::console::complain(format_args!("audio output: {e}")),
+        Err(error) => crate::console::complain(format_args!("audio output: {error}")),
     }
-    if let Some(id) = ids.first() {
-        check_start(id);
+    if let Some(track) = list.first() {
+        check_start(*track);
     }
 }
 
@@ -273,12 +312,30 @@ mod tests {
         let (engine, threads) = Engine::spawn(&status).expect("threads can start in tests");
         drop(engine);
         let deadline = Instant::now() + Duration::from_mins(1);
-        while threads.iter().any(|t| !t.is_finished()) {
+        while threads.iter().any(|thread| !thread.is_finished()) {
             assert!(Instant::now() < deadline, "music threads kept running");
             std::thread::yield_now();
         }
         for thread in threads {
             thread.join().expect("music threads exit without panicking");
         }
+    }
+
+    #[test]
+    fn resolve_check_tracks_supports_ids_and_boss_phases() {
+        let resolved = resolve_check_tracks(
+            ["j4xCb_OU_lM", "Corus:2", "JimBringerPhase3", "Corus", "1"]
+                .into_iter()
+                .map(String::from),
+        );
+        assert_eq!(
+            resolved,
+            vec![
+                tracks::track_for("JimBringer", 1).expect("Jim P1"),
+                tracks::track_for("Corus", 2).expect("Corus P2"),
+                tracks::track_for("JimBringer", 3).expect("Jim P3"),
+                tracks::track_for("Corus", 1).expect("Corus P1"),
+            ]
+        );
     }
 }

@@ -1,12 +1,13 @@
 use super::com::Apartment;
-use super::decode::{DecodeError, MediaFoundation, decode};
-use super::fetch::{Cancel, FetchError, cache_dir, cached, fetch, is_media, sweep_parts};
+use super::decode::{DecodeError, DecodeOutcome, MediaFoundation, decode_track};
+use super::fetch::{
+    Cancel, FetchError, cache_dir, cached, fetch, is_media, prune_unused, sweep_parts,
+};
 use super::output::Cmd;
 use super::pcm::{Clip, Fill};
 use super::resolve::ResolveError;
-use super::tracks::{self, VideoId};
+use super::tracks::{self, Track, VideoId};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -23,12 +24,12 @@ const READY_CLIPS: usize = 2;
 pub(crate) struct LoadId(u64);
 
 pub(crate) enum Job {
-    Need(VideoId),
+    Need(Track),
     Resume,
     Pause,
     Quit,
-    Started(VideoId),
-    Finished(LoadId, VideoId, Result<(), LoadError>),
+    Started(Track),
+    Finished(LoadId, Track, Result<(), LoadError>),
     Fetched(VideoId, Result<(), FetchError>),
 }
 
@@ -42,13 +43,15 @@ pub(crate) enum LoadError {
 }
 
 impl std::fmt::Display for LoadError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            LoadError::Fetch(e) => write!(f, "{e}"),
-            LoadError::Decode(e) => write!(f, "decoding failed: {e}"),
-            LoadError::Silent => write!(f, "track is silent or too short"),
-            LoadError::Dropped => write!(f, "nothing wanted the track anymore"),
-            LoadError::NoThread(e) => write!(f, "couldn't start a loader thread ({e})"),
+            LoadError::Fetch(error) => write!(formatter, "{error}"),
+            LoadError::Decode(error) => write!(formatter, "decoding failed: {error}"),
+            LoadError::Silent => write!(formatter, "track is silent or too short"),
+            LoadError::Dropped => write!(formatter, "nothing wanted the track anymore"),
+            LoadError::NoThread(error) => {
+                write!(formatter, "couldn't start a loader thread ({error})")
+            }
         }
     }
 }
@@ -63,37 +66,25 @@ impl LoadError {
 }
 
 enum Start {
-    Load(LoadId, VideoId, Arc<Clip>, Cancel),
+    Load(LoadId, Track, Arc<Clip>, Cancel),
     Prefetch(VideoId, Cancel),
 }
 
 pub(crate) fn fill(
     path: &Path,
+    track: Track,
     clip: &Clip,
-    mut is_wanted: impl FnMut() -> bool,
-    mut on_audio: impl FnMut(),
+    is_wanted: impl FnMut() -> bool,
+    on_audio: impl FnMut(),
 ) -> Result<(), LoadError> {
-    let (mut has_audio, mut is_dropped) = (false, false);
-    let decoded = decode(path, |samples| {
-        if !is_wanted() {
-            is_dropped = true;
-            return ControlFlow::Break(());
-        }
-        clip.append(samples);
-        if !has_audio && clip.read().has_audio() {
-            has_audio = true;
-            on_audio();
-        }
-        ControlFlow::Continue(())
-    });
-    let result = match decoded {
-        Err(e) => Err(LoadError::Decode(e)),
-        Ok(()) if is_dropped => {
+    let result = match decode_track(path, track, clip, is_wanted, on_audio) {
+        Err(error) => Err(LoadError::Decode(error)),
+        Ok(DecodeOutcome::Cancelled) => {
             clip.fail();
             return Err(LoadError::Dropped);
         }
-        Ok(()) if clip.finish() => Ok(()),
-        Ok(()) => Err(LoadError::Silent),
+        Ok(DecodeOutcome::Done) => Ok(()),
+        Ok(DecodeOutcome::Silent) => Err(LoadError::Silent),
     };
     if result.is_err() {
         clip.fail();
@@ -104,21 +95,22 @@ pub(crate) fn fill(
 
 fn load(
     dir: Option<&Path>,
-    id: VideoId,
+    track: Track,
     clip: &Arc<Clip>,
     cancel: &Cancel,
     jobs: &Sender<Job>,
 ) -> Result<(), LoadError> {
     let dir = dir.ok_or(LoadError::Fetch(FetchError::NoFolder))?;
-    let path = fetch(dir, id, cancel).map_err(LoadError::Fetch)?;
+    let path = fetch(dir, track.id, cancel).map_err(LoadError::Fetch)?;
     let _apartment = Apartment::enter();
     let _media = MediaFoundation::start().map_err(LoadError::Decode)?;
     fill(
         &path,
+        track,
         clip,
         || Arc::strong_count(clip) > 1,
         || {
-            let _ = jobs.send(Job::Started(id));
+            let _ = jobs.send(Job::Started(track));
         },
     )
 }
@@ -126,22 +118,22 @@ fn load(
 fn spawn(start: Start, dir: Option<PathBuf>, jobs: &Sender<Job>) {
     let sender = jobs.clone();
     let failed = match start {
-        Start::Load(serial, id, clip, cancel) => {
+        Start::Load(serial, track, clip, cancel) => {
             let held = Arc::clone(&clip);
             std::thread::Builder::new()
                 .name("ehud-music-load".into())
                 .spawn(move || {
-                    let result = load(dir.as_deref(), id, &clip, &cancel, &sender);
+                    let result = load(dir.as_deref(), track, &clip, &cancel, &sender);
                     if result.is_err() {
                         clip.fail();
                     }
                     drop(clip);
-                    let _ = sender.send(Job::Finished(serial, id, result));
+                    let _ = sender.send(Job::Finished(serial, track, result));
                 })
                 .err()
-                .map(|e| {
+                .map(|error| {
                     held.fail();
-                    Job::Finished(serial, id, Err(LoadError::NoThread(e)))
+                    Job::Finished(serial, track, Err(LoadError::NoThread(error)))
                 })
         }
         Start::Prefetch(id, cancel) => std::thread::Builder::new()
@@ -150,12 +142,12 @@ fn spawn(start: Start, dir: Option<PathBuf>, jobs: &Sender<Job>) {
                 let result = dir
                     .as_deref()
                     .ok_or(FetchError::NoFolder)
-                    .and_then(|d| fetch(d, id, &cancel))
+                    .and_then(|folder| fetch(folder, id, &cancel))
                     .map(drop);
                 let _ = sender.send(Job::Fetched(id, result));
             })
             .err()
-            .map(|e| Job::Fetched(id, Err(FetchError::Disk(e)))),
+            .map(|error| Job::Fetched(id, Err(FetchError::Disk(error)))),
     };
     if let Some(job) = failed {
         let _ = jobs.send(job);
@@ -166,11 +158,12 @@ struct Library {
     dir: Option<PathBuf>,
     queue: VecDeque<VideoId>,
     is_paused: bool,
+    has_pruned: bool,
     next_at: Instant,
     failed_at: HashMap<VideoId, Instant>,
     warned: HashSet<VideoId>,
-    ready: VecDeque<(VideoId, Arc<Clip>)>,
-    loads: Vec<(LoadId, VideoId, Cancel)>,
+    ready: VecDeque<(Track, Arc<Clip>)>,
+    loads: Vec<(LoadId, Track, Cancel)>,
     next_load: u64,
     prefetching: Option<(VideoId, Cancel)>,
 }
@@ -181,6 +174,7 @@ impl Library {
             dir,
             queue: VecDeque::new(),
             is_paused: true,
+            has_pruned: false,
             next_at: Instant::now(),
             failed_at: HashMap::new(),
             warned: HashSet::new(),
@@ -193,12 +187,14 @@ impl Library {
 
     fn handle(&mut self, job: Job, audio: &Sender<Cmd>) -> Option<Start> {
         match job {
-            Job::Need(id) => return self.need(id, audio),
+            Job::Need(track) => return self.need(track, audio),
             Job::Resume => self.resume(),
             Job::Pause => self.pause(),
             Job::Quit => self.stop(),
-            Job::Started(id) => self.started(id, audio),
-            Job::Finished(serial, id, result) => return self.finished(serial, id, result, audio),
+            Job::Started(track) => self.started(track, audio),
+            Job::Finished(serial, track, result) => {
+                return self.finished(serial, track, result, audio);
+            }
             Job::Fetched(id, result) => self.fetched(id, result),
         }
         None
@@ -207,56 +203,58 @@ impl Library {
     fn is_cached(&self, id: VideoId) -> bool {
         self.dir
             .as_deref()
-            .is_some_and(|d| is_media(&cached(d, id)))
+            .is_some_and(|folder| is_media(&cached(folder, id)))
     }
 
     fn has_failed_within(&self, id: VideoId, window: Duration) -> bool {
-        self.failed_at.get(id).is_some_and(|t| t.elapsed() < window)
+        self.failed_at
+            .get(id)
+            .is_some_and(|failed_at| failed_at.elapsed() < window)
     }
 
-    fn ready_clip(&mut self, id: VideoId) -> Option<Arc<Clip>> {
-        let at = self.ready.iter().position(|(have, _)| *have == id)?;
+    fn ready_clip(&mut self, track: Track) -> Option<Arc<Clip>> {
+        let at = self.ready.iter().position(|(have, _)| *have == track)?;
         let entry = self.ready.remove(at)?;
         let clip = Arc::clone(&entry.1);
         self.ready.push_back(entry);
         Some(clip)
     }
 
-    fn is_load_cancelled(&self, id: VideoId) -> bool {
+    fn is_load_cancelled(&self, track: Track) -> bool {
         self.loads
             .iter()
-            .any(|(_, have, cancel)| *have == id && cancel.is_cancelled())
+            .any(|(_, have, cancel)| *have == track && cancel.is_cancelled())
     }
 
-    fn need(&mut self, id: VideoId, audio: &Sender<Cmd>) -> Option<Start> {
-        if self.is_load_cancelled(id) {
+    fn need(&mut self, track: Track, audio: &Sender<Cmd>) -> Option<Start> {
+        if self.is_load_cancelled(track) {
             self.ready
-                .retain(|(have, clip)| *have != id || clip.read().has_audio());
+                .retain(|(have, clip)| *have != track || clip.read().has_audio());
         }
-        if let Some(clip) = self.ready_clip(id) {
+        if let Some(clip) = self.ready_clip(track) {
             if clip.read().has_audio() {
-                let _ = audio.send(Cmd::Loaded(id, clip));
+                let _ = audio.send(Cmd::Loaded(track, clip));
             }
             return None;
         }
-        if self.has_failed_within(id, NEED_RETRY) {
-            let _ = audio.send(Cmd::Failed(id));
+        if self.has_failed_within(track.id, NEED_RETRY) {
+            let _ = audio.send(Cmd::Failed(track));
             return None;
         }
-        Some(self.load(id))
+        Some(self.load(track))
     }
 
-    fn load(&mut self, id: VideoId) -> Start {
-        if !self.is_cached(id)
+    fn load(&mut self, track: Track) -> Start {
+        if !self.is_cached(track.id)
             && let Some((busy, cancel)) = &self.prefetching
         {
             cancel.cancel();
-            if *busy != id && !self.queue.contains(busy) {
+            if *busy != track.id && !self.queue.contains(busy) {
                 self.queue.push_front(*busy);
             }
         }
         let (clip, cancel) = (Arc::new(Clip::default()), Cancel::default());
-        self.ready.push_back((id, Arc::clone(&clip)));
+        self.ready.push_back((track, Arc::clone(&clip)));
         if self.ready.len() > READY_CLIPS
             && let Some((old, _)) = self.ready.pop_front()
         {
@@ -266,20 +264,20 @@ impl Library {
         }
         let serial = LoadId(self.next_load);
         self.next_load += 1;
-        self.loads.push((serial, id, cancel.clone()));
-        Start::Load(serial, id, clip, cancel)
+        self.loads.push((serial, track, cancel.clone()));
+        Start::Load(serial, track, clip, cancel)
     }
 
-    fn started(&self, id: VideoId, audio: &Sender<Cmd>) {
-        if let Some((_, clip)) = self.ready.iter().find(|(have, _)| *have == id) {
-            let _ = audio.send(Cmd::Loaded(id, Arc::clone(clip)));
+    fn started(&self, track: Track, audio: &Sender<Cmd>) {
+        if let Some((_, clip)) = self.ready.iter().find(|(have, _)| *have == track) {
+            let _ = audio.send(Cmd::Loaded(track, Arc::clone(clip)));
         }
     }
 
     fn finished(
         &mut self,
         serial: LoadId,
-        id: VideoId,
+        track: Track,
         result: Result<(), LoadError>,
         audio: &Sender<Cmd>,
     ) -> Option<Start> {
@@ -288,18 +286,18 @@ impl Library {
             .retain(|(_, clip)| clip.read().fill() != Fill::Failed);
         match result {
             Ok(()) => {
-                self.failed_at.remove(id);
-                let next = tracks::next_phase(id).filter(|next| {
+                self.failed_at.remove(track.id);
+                let next = tracks::next_phase(track).filter(|next| {
                     !self.is_paused
                         && !self.ready.iter().any(|(have, _)| have == next)
-                        && !self.has_failed_within(next, NEED_RETRY)
+                        && !self.has_failed_within(next.id, NEED_RETRY)
                 });
                 return next.map(|next| self.load(next));
             }
-            Err(e) if e.is_cancel() => {}
-            Err(e) => {
-                self.report(id, &e);
-                let _ = audio.send(Cmd::Failed(id));
+            Err(error) if error.is_cancel() => {}
+            Err(error) => {
+                self.report(track.id, &error);
+                let _ = audio.send(Cmd::Failed(track));
             }
         }
         None
@@ -315,7 +313,7 @@ impl Library {
                     self.queue.push_front(id);
                 }
             }
-            Err(e) => self.report(id, &LoadError::Fetch(e)),
+            Err(error) => self.report(id, &LoadError::Fetch(error)),
         }
         if self.queue.is_empty() && !self.is_paused {
             info!("boss track cache pass finished");
@@ -341,7 +339,11 @@ impl Library {
             return;
         };
         sweep_parts(dir);
-        let busy = self.prefetching.as_ref().map(|p| p.0);
+        if !self.has_pruned {
+            self.has_pruned = true;
+            prune_unused(dir);
+        }
+        let busy = self.prefetching.as_ref().map(|prefetch| prefetch.0);
         self.queue = tracks::all()
             .into_iter()
             .filter(|id| Some(*id) != busy && !is_media(&cached(dir, id)))
@@ -395,21 +397,21 @@ impl Library {
     }
 }
 
-pub(super) fn run(rx: &Receiver<Job>, jobs: &Sender<Job>, audio: &Sender<Cmd>) {
+pub(super) fn run(receiver: &Receiver<Job>, jobs: &Sender<Job>, audio: &Sender<Cmd>) {
     let _apartment = Apartment::enter();
     let media = MediaFoundation::start();
-    if let Err(e) = &media {
-        warn!("boss music can't decode audio: {e}");
+    if let Err(error) = &media {
+        warn!("boss music can't decode audio: {error}");
     }
     let mut library = Library::new(cache_dir());
     loop {
         let job = match library.wait() {
-            Some(limit) => match rx.recv_timeout(limit) {
+            Some(limit) => match receiver.recv_timeout(limit) {
                 Ok(job) => Some(job),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => Some(Job::Quit),
             },
-            None => Some(rx.recv().unwrap_or(Job::Quit)),
+            None => Some(receiver.recv().unwrap_or(Job::Quit)),
         };
         if matches!(job, Some(Job::Quit)) {
             library.stop();
@@ -427,9 +429,9 @@ mod tests {
     use super::*;
     use std::sync::mpsc::{TryRecvError, channel};
 
-    const FIRST: VideoId = "lhuJa0xypYc";
-    const SECOND: VideoId = "y-aXXWtoQYc";
-    const OTHER: VideoId = "-3rqQ2FshHE";
+    const FIRST: Track = Track::looped("_ysPpT7-f4o", 6_920, 6_920, 234_590);
+    const SECOND: Track = Track::looped("_ysPpT7-f4o", 254_500, 234_590, 411_530);
+    const OTHER: Track = Track::looped("-3rqQ2FshHE", 4_390, 60, 189_870);
 
     struct Dir(PathBuf);
 
@@ -470,9 +472,9 @@ mod tests {
         }
     }
 
-    fn start_load(start: Option<Start>) -> (LoadId, VideoId, Arc<Clip>, Cancel) {
+    fn start_load(start: Option<Start>) -> (LoadId, Track, Arc<Clip>, Cancel) {
         match start {
-            Some(Start::Load(serial, id, clip, cancel)) => (serial, id, clip, cancel),
+            Some(Start::Load(serial, track, clip, cancel)) => (serial, track, clip, cancel),
             _ => panic!("a load should start"),
         }
     }
@@ -483,9 +485,9 @@ mod tests {
         let mut library = library(&dir);
         let (audio, _commands) = channel();
         let (busy, prefetch) = start_prefetch(&mut library);
-        assert_ne!(busy, OTHER);
-        let (_, id, _, _) = start_load(library.need(OTHER, &audio));
-        assert_eq!(id, OTHER);
+        assert_ne!(busy, OTHER.id);
+        let (_, track, _, _) = start_load(library.need(OTHER, &audio));
+        assert_eq!(track, OTHER);
         assert!(prefetch.is_cancelled());
         assert_eq!(library.queue.front(), Some(&busy));
         assert!(library.next_prefetch().is_none());
@@ -494,7 +496,7 @@ mod tests {
     #[test]
     fn a_cached_need_leaves_the_prefetch_running() {
         let dir = Dir::new("cached");
-        dir.cache(OTHER);
+        dir.cache(OTHER.id);
         let mut library = library(&dir);
         let (audio, _commands) = channel();
         let (_, prefetch) = start_prefetch(&mut library);
@@ -507,12 +509,12 @@ mod tests {
         let dir = Dir::new("wait");
         let mut library = library(&dir);
         let (audio, _commands) = channel();
-        let (serial, id, clip, _) = start_load(library.need(OTHER, &audio));
+        let (serial, track, clip, _) = start_load(library.need(OTHER, &audio));
         assert_eq!(library.wait(), None);
         assert!(library.next_prefetch().is_none());
         loaded(&clip);
         assert!(clip.finish());
-        library.finished(serial, id, Ok(()), &audio);
+        library.finished(serial, track, Ok(()), &audio);
         assert!(library.wait().is_some());
         start_prefetch(&mut library);
         assert_eq!(library.wait(), None);
@@ -538,15 +540,16 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_load_warms_the_next_phase() {
+    fn a_finished_load_warms_the_next_phase_even_when_sharing_an_id() {
         let dir = Dir::new("warm");
         let mut library = library(&dir);
         let (audio, _commands) = channel();
-        let (serial, id, clip, _) = start_load(library.need(FIRST, &audio));
+        let (serial, track, clip, _) = start_load(library.need(FIRST, &audio));
         loaded(&clip);
         assert!(clip.finish());
-        let (_, next, _, _) = start_load(library.finished(serial, id, Ok(()), &audio));
+        let (_, next, _, _) = start_load(library.finished(serial, track, Ok(()), &audio));
         assert_eq!(next, SECOND);
+        assert_eq!(library.ready.len(), 2);
     }
 
     #[test]
@@ -554,11 +557,11 @@ mod tests {
         let dir = Dir::new("failed");
         let mut library = library(&dir);
         let (audio, commands) = channel();
-        let (serial, id, clip, _) = start_load(library.need(OTHER, &audio));
+        let (serial, track, clip, _) = start_load(library.need(OTHER, &audio));
         clip.fail();
         assert!(
             library
-                .finished(serial, id, Err(LoadError::Silent), &audio)
+                .finished(serial, track, Err(LoadError::Silent), &audio)
                 .is_none()
         );
         assert!(matches!(commands.try_recv(), Ok(Cmd::Failed(OTHER))));
@@ -574,7 +577,7 @@ mod tests {
         let (audio, commands) = channel();
         let queued = library.queue.len();
         let (busy, prefetch) = start_prefetch(&mut library);
-        let (serial, id, clip, load) = start_load(library.need(OTHER, &audio));
+        let (serial, track, clip, load) = start_load(library.need(OTHER, &audio));
         library.pause();
         assert!(prefetch.is_cancelled());
         assert!(load.is_cancelled());
@@ -583,7 +586,7 @@ mod tests {
         clip.fail();
         library.finished(
             serial,
-            id,
+            track,
             Err(LoadError::Fetch(FetchError::Cancelled)),
             &audio,
         );
@@ -617,8 +620,8 @@ mod tests {
         library.pause();
         library.resume();
         assert!(cancel.is_cancelled());
-        let (fresh, id, _, _) = start_load(library.need(OTHER, &audio));
-        assert_eq!(id, OTHER);
+        let (fresh, track, _, _) = start_load(library.need(OTHER, &audio));
+        assert_eq!(track, OTHER);
         assert_ne!(fresh, old);
         assert_eq!(library.ready.len(), 1);
     }
