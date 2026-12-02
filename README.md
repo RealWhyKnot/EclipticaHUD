@@ -17,52 +17,43 @@
   <a href=".github/SECURITY.md">Security</a>
 </p>
 
-EclipticaHUD reads your VRChat log and shows the boss, who it's targeting, your damage and your runs in Ecliptica. It opens as a desktop panel and as a SteamVR overlay on your left controller.
-
-## Data sharing
-
-Three optional features send data to `ecliptica.whyknot.dev`. All are off until you turn them on. [docs/privacy.md](docs/privacy.md) has the full list.
-
-- Shared damage (party window) sends your boss damage dealt and taken, hashes of the instance and your VRChat user ID, and your current run's stages and bosses, so everyone sharing in your instance sees each other's numbers. The server keeps nothing on disk.
-- Share fight data (settings) asks once. When on, it uploads the Ecliptica lines from your log about every ten minutes, with player names and user IDs removed on your PC first. The server keeps these uploads as files.
-- Leaderboard (settings) is covered below.
-
-Nothing from before you turned a switch on is sent, and nothing outside Ecliptica. Turn a switch off and nothing new is sent. To remove kills already on the leaderboard, see below.
-
-## Leaderboard
-
-Turn on Leaderboard in settings to put your boss kill times on [ecliptica.whyknot.dev](https://ecliptica.whyknot.dev) under your VRChat display name. It's off by default. While it's on, the HUD sends your fight data and VRChat name. New kills show as pending while we check them, and only kills made with Leaderboard on count.
-
-Each entry has the kill time, how many players were in the instance, your class, the stage, damage dealt and taken, hits taken, the biggest hit you took, deaths and graphs of damage dealt and taken over the fight.
-
-The first time, the HUD makes a random key in `%APPDATA%\EclipticaHUD\board-key.txt`. That key owns your name on the board, so another PC can't post under it. Turning Leaderboard off stops sending new kills. To remove the ones already on the board, click Delete next to BOARD KILLS in settings.
-
-## History
-
-The HUD copies the Ecliptica lines it uses from your VRChat log into `%APPDATA%\EclipticaHUD\history.db`, so your runs stay in the panel after VRChat deletes its old logs. Shared fights get saved there when they end, and the arrows at the bottom of the party window page back through them. The file stays on your PC.
+Reads your VRChat log to show live boss info, aggro target, damage, and run history for Ecliptica as a desktop window and a SteamVR overlay on your left controller.
 
 ## Install
 
-Download `ecliptica-hud-<version>.exe` from the [latest release](https://github.com/RealWhyKnot/EclipticaHUD/releases/latest) and run it. It checks for a new version when it starts, and you can update from the panel.
+Download `ecliptica-hud-<version>.exe` from the [latest release](https://github.com/RealWhyKnot/EclipticaHUD/releases/latest) and run it. It checks for updates on launch and can update directly from the panel.
+
+## Local history
+
+EclipticaHUD copies Ecliptica log lines and finished shared fights into `%APPDATA%\EclipticaHUD\history.db`, so your runs stay available after VRChat rotates old logs. Use the arrows at the bottom of the party window to browse past fights. This file stays on your PC.
+
+## Optional online features
+
+Three opt-in features talk to `ecliptica.whyknot.dev`. All three are off by default, ignore anything outside Ecliptica or before you turn them on, and stop sending new data when switched off. See [docs/privacy.md](docs/privacy.md) for full details.
+
+- Shared damage (party window): shares your boss damage dealt/taken, current run stages/bosses, and hashed instance + VRChat user IDs so players in your instance can see each other's numbers. Kept in memory only on the server.
+- Share fight data (settings, prompts once): uploads Ecliptica log lines roughly every 10 minutes with player names and user IDs stripped locally first. Stored as files on the server.
+- Leaderboard (settings): posts boss kills made while enabled to [ecliptica.whyknot.dev](https://ecliptica.whyknot.dev) under your VRChat display name (kills appear as pending until checked). Entries include kill time, player count, class, stage, damage dealt/taken, hits taken, biggest hit, deaths, and damage graphs. On first use, the HUD creates `%APPDATA%\EclipticaHUD\board-key.txt` to claim your name. Click **Delete** next to **BOARD KILLS** in settings to remove submitted kills.
 
 ## Build
 
-You need:
+Requires 64-bit Windows with:
+- Stable Rust (`1.99+` per `Cargo.toml`)
+- Visual Studio C++ build tools (MSVC)
+- CMake
+- LLVM with `LIBCLANG_PATH` set to its `bin` folder (e.g. `C:\Program Files\LLVM\bin`) for bindgen
 
-- Rust, stable. CI uses the latest stable and `Cargo.toml` sets 1.99 as the minimum.
-- MSVC (Visual Studio C++ build tools) on 64-bit Windows.
-- CMake.
-- LLVM, with `LIBCLANG_PATH` pointing at its `bin` folder (for example `C:\Program Files\LLVM\bin`). The build needs it for bindgen.
+```powershell
+cargo build --release
+```
 
-Then run `cargo build --release`. The exe is `target/release/ecliptica-hud.exe`.
+Output goes to `target/release/ecliptica-hud.exe`.
 
-## Game wiki
+## Links
 
-The Ecliptica game wiki is at [ecliptica.miraheze.org](https://ecliptica.miraheze.org).
-
-## Bug reports and changes
-
-Open an [issue](https://github.com/RealWhyKnot/EclipticaHUD/issues/new) for bugs and ideas. Please don't send a pull request without talking to me first. [CONTRIBUTING.md](CONTRIBUTING.md) explains why. For security problems, see [SECURITY.md](.github/SECURITY.md).
+- Game wiki: [ecliptica.miraheze.org](https://ecliptica.miraheze.org)
+- Bugs and ideas: open an [issue](https://github.com/RealWhyKnot/EclipticaHUD/issues/new) before sending a PR (see [CONTRIBUTING.md](CONTRIBUTING.md))
+- Security: [SECURITY.md](.github/SECURITY.md)
 
 ## License
 
