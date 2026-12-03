@@ -15,7 +15,7 @@ use windows_sys::Win32::Networking::WinHttp::{
 const MESH_URL: &str = "wss://vrcresolver.com/mesh";
 const PROTOCOL: &str = "vrcresolver-v3";
 const PIPE: &str = r"\\.\pipe\vrcresolver.resolve";
-const FORMAT: &str = "bestaudio[ext=m4a]";
+const FORMAT: &str = "bestaudio[ext=m4a][protocol^=http]";
 const REQUEST_ID: &str = "ehud1";
 const MAX_MESSAGE: usize = 256 * 1024;
 const PIPE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -58,7 +58,7 @@ pub(crate) struct Resolved {
 
 pub(crate) fn request(video: VideoId) -> String {
     format!(
-        "{{\"action\":\"resolve\",\"id\":\"{REQUEST_ID}\",\"url\":\"https://www.youtube.com/watch?v={video}\",\"player\":\"avpro\",\"accept_protocols\":[\"http\",\"dash\"],\"vrchat_format_arg\":\"{FORMAT}\"}}"
+        "{{\"action\":\"resolve\",\"id\":\"{REQUEST_ID}\",\"url\":\"https://www.youtube.com/watch?v={video}\",\"player\":\"avpro\",\"accept_protocols\":[\"http\"],\"vrchat_format_arg\":\"{FORMAT}\"}}"
     )
 }
 
@@ -226,9 +226,10 @@ mod tests {
         assert_eq!(json_str(&body, "player").as_deref(), Some("avpro"));
         assert_eq!(
             json_str(&body, "vrchat_format_arg").as_deref(),
-            Some("bestaudio[ext=m4a]")
+            Some("bestaudio[ext=m4a][protocol^=http]")
         );
-        assert!(body.contains("\"accept_protocols\":[\"http\",\"dash\"]"));
+        assert!(body.contains("\"accept_protocols\":[\"http\"]"));
+        assert!(!body.contains("dash"));
         assert!(!body.contains("hls"));
     }
 

@@ -1,4 +1,4 @@
-use super::resolve::{ResolveError, host, resolve};
+use super::resolve::{ResolveError, Resolved, host, resolve};
 use super::tracks::{VideoId, all};
 use crate::update::system_command;
 use std::io::{Read, Write};
@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tracing::debug;
 
+const HOSTED_BASE: &str = "https://ecliptica.whyknot.dev/music";
 const MAX_DOWNLOAD_BYTES: &str = "60000000";
+const CONNECT_TIMEOUT_SECS: &str = "15";
 const DOWNLOAD_TIMEOUT_SECS: &str = "180";
 const DOWNLOAD_POLL: Duration = Duration::from_millis(100);
 const STALE_PART: Duration = Duration::from_mins(10);
@@ -62,6 +64,10 @@ pub(crate) fn cache_directory() -> Option<PathBuf> {
 
 pub(crate) fn cached(directory: &Path, id: VideoId) -> PathBuf {
     directory.join(format!("{id}.m4a"))
+}
+
+fn hosted_url(id: &str) -> Option<String> {
+    is_youtube_id(id).then(|| format!("{HOSTED_BASE}/{id}.m4a"))
 }
 
 pub(crate) fn is_media(path: &Path) -> bool {
@@ -139,6 +145,8 @@ fn download(url: &str, part: &Path, cancel: &Cancel) -> Result<(), FetchError> {
             "=https,http",
         ])
         .args([
+            "--connect-timeout",
+            CONNECT_TIMEOUT_SECS,
             "--max-time",
             DOWNLOAD_TIMEOUT_SECS,
             "--max-filesize",
@@ -174,13 +182,77 @@ fn download(url: &str, part: &Path, cancel: &Cancel) -> Result<(), FetchError> {
     }
 }
 
-pub(crate) fn fetch(directory: &Path, id: VideoId, cancel: &Cancel) -> Result<PathBuf, FetchError> {
+fn download_to_cache(
+    directory: &Path,
+    id: VideoId,
+    path: &Path,
+    url: &str,
+    cancel: &Cancel,
+    mut downloader: impl FnMut(&str, &Path, &Cancel) -> Result<(), FetchError>,
+) -> Result<(), FetchError> {
+    if cancel.is_cancelled() {
+        return Err(FetchError::Cancelled);
+    }
+    let serial = NEXT_PART.fetch_add(1, Ordering::Relaxed);
+    let part = directory.join(format!("{id}.{}.{serial}.part", std::process::id()));
+    let fetched = downloader(url, &part, cancel).and_then(|()| {
+        if cancel.is_cancelled() {
+            return Err(FetchError::Cancelled);
+        }
+        if !is_media(&part) {
+            return Err(FetchError::NotMedia);
+        }
+        match std::fs::rename(&part, path) {
+            Ok(()) => Ok(()),
+            Err(_) if is_media(path) => Ok(()),
+            Err(error) => Err(FetchError::Disk(error)),
+        }
+    });
+    if part.exists() {
+        let _ = std::fs::remove_file(&part);
+    }
+    if cancel.is_cancelled() {
+        return Err(FetchError::Cancelled);
+    }
+    fetched
+}
+
+fn fetch_with(
+    directory: &Path,
+    id: VideoId,
+    cancel: &Cancel,
+    mut downloader: impl FnMut(&str, &Path, &Cancel) -> Result<(), FetchError>,
+    lookup: impl FnOnce(VideoId) -> Result<Resolved, ResolveError>,
+) -> Result<PathBuf, FetchError> {
     let path = cached(directory, id);
     if is_media(&path) {
         return Ok(path);
     }
+    if cancel.is_cancelled() {
+        return Err(FetchError::Cancelled);
+    }
     std::fs::create_dir_all(directory).map_err(FetchError::Disk)?;
-    let resolved = resolve(id).map_err(FetchError::Resolve)?;
+    if let Some(url) = hosted_url(id) {
+        match download_to_cache(directory, id, &path, &url, cancel, &mut downloader) {
+            Ok(()) => {
+                debug!("{id} fetched from {}", host(&url));
+                return Ok(path);
+            }
+            Err(FetchError::Cancelled) => return Err(FetchError::Cancelled),
+            Err(error @ (FetchError::Disk(_) | FetchError::Download(None))) => return Err(error),
+            Err(error) => {
+                debug!(
+                    "{id} direct download from {} failed ({error}), falling back to vrcresolver",
+                    host(&url)
+                );
+            }
+        }
+    }
+    let resolved = match lookup(id) {
+        Ok(resolved) => resolved,
+        Err(_) if cancel.is_cancelled() => return Err(FetchError::Cancelled),
+        Err(error) => return Err(FetchError::Resolve(error)),
+    };
     if cancel.is_cancelled() {
         return Err(FetchError::Cancelled);
     }
@@ -189,22 +261,11 @@ pub(crate) fn fetch(directory: &Path, id: VideoId, cancel: &Cancel) -> Result<Pa
         resolved.via,
         host(&resolved.url)
     );
-    let serial = NEXT_PART.fetch_add(1, Ordering::Relaxed);
-    let part = directory.join(format!("{id}.{}.{serial}.part", std::process::id()));
-    let fetched = download(&resolved.url, &part, cancel).and_then(|()| {
-        if !is_media(&part) {
-            return Err(FetchError::NotMedia);
-        }
-        match std::fs::rename(&part, &path) {
-            Ok(()) => Ok(()),
-            Err(_) if is_media(&path) => Ok(()),
-            Err(error) => Err(FetchError::Disk(error)),
-        }
-    });
-    if part.exists() {
-        let _ = std::fs::remove_file(&part);
-    }
-    fetched.map(|()| path)
+    download_to_cache(directory, id, &path, &resolved.url, cancel, downloader).map(|()| path)
+}
+
+pub(crate) fn fetch(directory: &Path, id: VideoId, cancel: &Cancel) -> Result<PathBuf, FetchError> {
+    fetch_with(directory, id, cancel, download, resolve)
 }
 
 #[cfg(test)]
@@ -283,5 +344,242 @@ mod tests {
         assert!(!copy.is_cancelled());
         cancel.cancel();
         assert!(copy.is_cancelled());
+    }
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> TestDir {
+            let path =
+                std::env::temp_dir().join(format!("ehud-music-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("temp dir is writable");
+            TestDir(path)
+        }
+
+        fn has_parts(&self) -> bool {
+            std::fs::read_dir(&self.0)
+                .expect("temp dir is readable")
+                .flatten()
+                .any(|entry| {
+                    entry
+                        .path()
+                        .extension()
+                        .is_some_and(|extension| extension == "part")
+                })
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn hosted_url_formats_valid_ids_and_rejects_invalid_ones() {
+        assert_eq!(
+            hosted_url("VKfyq_hOL0c").as_deref(),
+            Some("https://ecliptica.whyknot.dev/music/VKfyq_hOL0c.m4a")
+        );
+        assert_eq!(
+            hosted_url("_ysPpT7-f4o").as_deref(),
+            Some("https://ecliptica.whyknot.dev/music/_ysPpT7-f4o.m4a")
+        );
+        for invalid in [
+            "short",
+            "too_long_123",
+            "../etc/pass",
+            "bad id here",
+            "a/b/c/d/e/f",
+        ] {
+            assert_eq!(hosted_url(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn hosted_download_succeeds_without_calling_resolver() {
+        let directory = TestDir::new("hosted-ok");
+        let cancel = Cancel::default();
+        let mut requested = Vec::new();
+        let result = fetch_with(
+            &directory.0,
+            "VKfyq_hOL0c",
+            &cancel,
+            |url, part, _| {
+                requested.push(url.to_string());
+                std::fs::write(part, b"\0\0\0\x18ftypdash").expect("part is writable");
+                Ok(())
+            },
+            |_| panic!("resolver should not run when hosted download succeeds"),
+        );
+        let path = result.expect("hosted download should succeed");
+        assert_eq!(path, cached(&directory.0, "VKfyq_hOL0c"));
+        assert!(is_media(&path));
+        assert!(!directory.has_parts());
+        assert_eq!(
+            requested,
+            vec!["https://ecliptica.whyknot.dev/music/VKfyq_hOL0c.m4a"]
+        );
+    }
+
+    #[test]
+    fn cancelled_hosted_download_does_not_fall_back_to_resolver() {
+        let directory = TestDir::new("hosted-cancel");
+        let cancel = Cancel::default();
+        let result = fetch_with(
+            &directory.0,
+            "VKfyq_hOL0c",
+            &cancel,
+            |_, part, token| {
+                std::fs::write(part, b"partial").expect("part is writable");
+                token.cancel();
+                Err(FetchError::Cancelled)
+            },
+            |_| panic!("resolver should not run after cancellation"),
+        );
+        assert!(matches!(result, Err(FetchError::Cancelled)));
+        assert!(!cached(&directory.0, "VKfyq_hOL0c").exists());
+        assert!(!directory.has_parts());
+
+        let pre_cancelled = Cancel::default();
+        pre_cancelled.cancel();
+        let result = fetch_with(
+            &directory.0,
+            "VKfyq_hOL0c",
+            &pre_cancelled,
+            |_, _, _| panic!("download should not start when already cancelled"),
+            |_| panic!("resolver should not start when already cancelled"),
+        );
+        assert!(matches!(result, Err(FetchError::Cancelled)));
+    }
+
+    #[test]
+    fn hosted_error_and_non_media_fall_back_to_resolver_and_clean_parts() {
+        use super::super::resolve::Via;
+
+        for (name, hosted_outcome) in [
+            ("fallback-404", Err(FetchError::Download(Some(22)))),
+            ("fallback-html", Ok(b"<html>not found</html>".as_slice())),
+        ] {
+            let directory = TestDir::new(name);
+            let cancel = Cancel::default();
+            let mut urls = Vec::new();
+            let result = fetch_with(
+                &directory.0,
+                "Sqhi0qWnftk",
+                &cancel,
+                |url, part, _| {
+                    urls.push(url.to_string());
+                    if urls.len() == 1 {
+                        match hosted_outcome {
+                            Ok(bytes) => {
+                                std::fs::write(part, bytes).expect("part is writable");
+                                Ok(())
+                            }
+                            Err(FetchError::Download(code)) => {
+                                std::fs::write(part, b"partial").expect("part is writable");
+                                Err(FetchError::Download(code))
+                            }
+                            Err(_) => unreachable!(),
+                        }
+                    } else {
+                        std::fs::write(part, b"\0\0\0\x18ftypM4A ").expect("part is writable");
+                        Ok(())
+                    }
+                },
+                |id| {
+                    assert_eq!(id, "Sqhi0qWnftk");
+                    Ok(Resolved {
+                        url: "https://fallback.example/audio.m4a".to_string(),
+                        via: Via::Mesh,
+                    })
+                },
+            );
+            let path = result.expect("fallback download should succeed");
+            assert_eq!(path, cached(&directory.0, "Sqhi0qWnftk"));
+            assert!(is_media(&path));
+            assert!(!directory.has_parts());
+            assert_eq!(
+                urls,
+                vec![
+                    "https://ecliptica.whyknot.dev/music/Sqhi0qWnftk.m4a",
+                    "https://fallback.example/audio.m4a",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_cancel_during_hosted_failure_skips_resolver() {
+        let directory = TestDir::new("hosted-cancel-race");
+        let cancel = Cancel::default();
+        let result = fetch_with(
+            &directory.0,
+            "Sqhi0qWnftk",
+            &cancel,
+            |_, part, token| {
+                std::fs::write(part, b"partial").expect("part is writable");
+                token.cancel();
+                Err(FetchError::Download(Some(22)))
+            },
+            |_| panic!("resolver should not run once cancelled"),
+        );
+        assert!(matches!(result, Err(FetchError::Cancelled)));
+        assert!(!directory.has_parts());
+    }
+
+    #[test]
+    fn real_curl_download_handles_404_and_valid_media_over_loopback() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("loopback listener binds");
+        let address = listener.local_addr().expect("listener has local addr");
+        let server = std::thread::spawn(move || {
+            for response in [
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found"
+                    .as_slice(),
+                b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\n\0\0\0\x18ftypM4A "
+                    .as_slice(),
+            ] {
+                let (mut stream, _) = listener.accept().expect("client connects");
+                let mut request = [0u8; 512];
+                let _ = stream.read(&mut request);
+                stream.write_all(response).expect("response writes");
+                stream.flush().expect("response flushes");
+            }
+        });
+
+        let directory = TestDir::new("loopback-curl");
+        let cancel = Cancel::default();
+        let miss_url = format!("http://{address}/missing.m4a");
+        let hit_url = format!("http://{address}/hit.m4a");
+        let path = cached(&directory.0, "VKfyq_hOL0c");
+
+        let miss = download_to_cache(
+            &directory.0,
+            "VKfyq_hOL0c",
+            &path,
+            &miss_url,
+            &cancel,
+            download,
+        );
+        assert!(matches!(miss, Err(FetchError::Download(Some(22)))));
+        assert!(!path.exists());
+        assert!(!directory.has_parts());
+
+        let hit = download_to_cache(
+            &directory.0,
+            "VKfyq_hOL0c",
+            &path,
+            &hit_url,
+            &cancel,
+            download,
+        );
+        assert!(hit.is_ok());
+        assert!(is_media(&path));
+        assert!(!directory.has_parts());
+
+        server.join().expect("loopback server exits cleanly");
     }
 }
