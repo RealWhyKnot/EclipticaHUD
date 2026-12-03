@@ -55,6 +55,7 @@ pub(crate) struct Frame {
     pub group_pages: usize,
     pub split_top: usize,
     pub sync: RunSync,
+    pub music_track: Option<&'static str>,
 }
 
 impl Frame {

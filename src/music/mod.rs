@@ -8,6 +8,7 @@ mod output;
 mod pcm;
 mod pipe;
 mod resolve;
+mod titles;
 mod tracks;
 
 use director::Director;
@@ -17,19 +18,32 @@ use output::Command;
 pub(crate) use pcm::DEFAULT_VOLUME;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+pub(crate) use titles::track_info;
+pub(crate) use tracks::Track;
 
 const CHECK_START_LIMIT: Duration = Duration::from_secs(30);
 const CHECK_POLL: Duration = Duration::from_millis(1);
 
-#[derive(Default)]
 pub(crate) struct Status {
     is_track_failing: AtomicBool,
     is_device_failing: AtomicBool,
     has_played: AtomicBool,
+    follow_up_track_index: AtomicUsize,
+}
+
+impl Default for Status {
+    fn default() -> Self {
+        Status {
+            is_track_failing: AtomicBool::new(false),
+            is_device_failing: AtomicBool::new(false),
+            has_played: AtomicBool::new(false),
+            follow_up_track_index: AtomicUsize::new(usize::MAX),
+        }
+    }
 }
 
 impl Status {
@@ -52,6 +66,22 @@ impl Status {
 
     pub(crate) fn has_played(&self) -> bool {
         self.has_played.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_follow_up_track(&self, track: Option<Track>) {
+        let index = track
+            .and_then(|value| tracks::index_of(value.id))
+            .unwrap_or(usize::MAX);
+        self.follow_up_track_index.store(index, Ordering::Relaxed);
+    }
+
+    pub(crate) fn follow_up_track_id(&self) -> Option<&'static str> {
+        let index = self.follow_up_track_index.load(Ordering::Relaxed);
+        if index == usize::MAX {
+            None
+        } else {
+            tracks::id_by_index(index)
+        }
     }
 }
 
@@ -131,6 +161,12 @@ impl Player {
 
     pub(crate) fn drive(&mut self, scene: &Scene, volume: u8) {
         let cue = self.director.update(scene);
+        if let Some(cue) = cue {
+            self.status.set_follow_up_track(None);
+            if cue.track.is_none() {
+                self.status.set_track_failing(false);
+            }
+        }
         if !scene.is_wanted && !self.has_started {
             return;
         }
@@ -139,9 +175,6 @@ impl Player {
         };
         self.set_volume(volume);
         if let Some(cue) = cue {
-            if cue.track.is_none() {
-                self.status.set_track_failing(false);
-            }
             let _ = audio.send(Command::Want(cue.track, cue.fade_ms, cue.follow_up));
         }
     }
@@ -155,9 +188,35 @@ impl Player {
         }
     }
 
+    pub(crate) fn active_track(&self) -> Option<Track> {
+        let directed = self.director.active_track()?;
+        if let Some(follow_up) = self.director.follow_up()
+            && self.status.follow_up_track_id() == Some(follow_up.id)
+        {
+            return Some(follow_up);
+        }
+        Some(directed)
+    }
+
+    pub(crate) fn can_reroll(&self) -> bool {
+        self.director.can_reroll()
+    }
+
+    pub(crate) fn reroll(&mut self) -> bool {
+        let Some(cue) = self.director.reroll() else {
+            return false;
+        };
+        self.status.set_follow_up_track(None);
+        self.status.set_track_failing(false);
+        if let Some(audio) = self.engine().map(|engine| engine.audio.clone()) {
+            let _ = audio.send(Command::Want(cue.track, cue.fade_ms, cue.follow_up));
+        }
+        true
+    }
+
     #[cfg(test)]
     pub(crate) fn track(&self) -> Option<&'static str> {
-        self.director.track().map(|track| track.id)
+        self.active_track().map(|track| track.id)
     }
 
     pub(crate) fn is_failing(&self) -> bool {
@@ -357,5 +416,163 @@ mod tests {
                 tracks::END_OF_TIME,
             ]
         );
+    }
+
+    #[test]
+    fn player_active_track_tracks_rerolls_silencing_and_end_of_time_chain() {
+        let mut state = crate::game::state::GameState::default();
+        let mut seconds = 0u64;
+        let feed =
+            |game_state: &mut crate::game::state::GameState, clock: &mut u64, message: &str| {
+                *clock += 1;
+                let raw = format!(
+                    "2026.11.30 18:{:02}:{:02} Debug      -  {message}",
+                    *clock / 60 % 60,
+                    *clock % 60
+                );
+                game_state.feed(&raw);
+            };
+        feed(
+            &mut state,
+            &mut seconds,
+            "[Behaviour] Entering Room: Ecliptica",
+        );
+        feed(
+            &mut state,
+            &mut seconds,
+            "[Behaviour] Joining wrld_1:1~hidden(usr_1)~region(use)",
+        );
+        let mut player = Player::default();
+        assert_eq!(player.active_track(), None);
+        assert!(!player.can_reroll());
+        assert!(!player.reroll());
+
+        player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        assert_eq!(player.active_track(), Some(tracks::LOBBY));
+        assert!(!player.can_reroll());
+
+        feed(&mut state, &mut seconds, "ECLIPTICA - now in intermission");
+        player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        let first = player.active_track().expect("intermission track");
+        assert!(player.can_reroll());
+        assert!(player.reroll());
+        let second = player.active_track().expect("rerolled track");
+        assert_ne!(first, second);
+
+        player.drive(&Scene::of(&state, false), DEFAULT_VOLUME);
+        assert_eq!(player.active_track(), None);
+        assert!(!player.can_reroll());
+
+        feed(
+            &mut state,
+            &mut seconds,
+            "ECLIPTICA - now in stage: Stage_Bringer on phase: 0.9 as class: Blade",
+        );
+        feed(
+            &mut state,
+            &mut seconds,
+            "ECLIPTICA - now fighting boss: JimBringerPhase3(Clone) on phase: 0.9",
+        );
+        feed(
+            &mut state,
+            &mut seconds,
+            "Boss JimBringerPhase3 dead, personal damage dealt: ",
+        );
+        player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        assert_eq!(player.active_track(), Some(tracks::JIM_ENDING));
+        assert!(!player.can_reroll());
+
+        player.status.set_follow_up_track(Some(tracks::END_OF_TIME));
+        assert_eq!(player.active_track(), Some(tracks::END_OF_TIME));
+        assert!(!player.can_reroll());
+
+        feed(
+            &mut state,
+            &mut seconds,
+            "ECLIPTICA - now in stage: Stage_Gilgamesh on phase: 1.0 as class: Blade",
+        );
+        player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        assert_eq!(player.active_track(), None);
+    }
+
+    #[test]
+    fn stale_status_cannot_override_director_active_track_while_follow_up_chains() {
+        let mut state = crate::game::state::GameState::default();
+        let mut seconds = 0u64;
+        let feed =
+            |game_state: &mut crate::game::state::GameState, clock: &mut u64, message: &str| {
+                *clock += 1;
+                let raw = format!(
+                    "2026.11.30 18:{:02}:{:02} Debug      -  {message}",
+                    *clock / 60 % 60,
+                    *clock % 60
+                );
+                game_state.feed(&raw);
+            };
+        feed(
+            &mut state,
+            &mut seconds,
+            "[Behaviour] Entering Room: Ecliptica",
+        );
+        feed(
+            &mut state,
+            &mut seconds,
+            "[Behaviour] Joining wrld_1:1~hidden(usr_1)~region(use)",
+        );
+        feed(&mut state, &mut seconds, "ECLIPTICA - now in intermission");
+        let mut player = Player::default();
+        player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        assert_eq!(player.active_track(), Some(tracks::INTERMISSION[0]));
+
+        player.status.set_follow_up_track(Some(tracks::END_OF_TIME));
+        assert_eq!(player.active_track(), Some(tracks::INTERMISSION[0]));
+
+        assert!(player.reroll());
+        assert_eq!(player.status.follow_up_track_id(), None);
+        assert_eq!(player.active_track(), Some(tracks::INTERMISSION[1]));
+        player
+            .status
+            .set_follow_up_track(Some(tracks::INTERMISSION[0]));
+        assert_eq!(player.active_track(), Some(tracks::INTERMISSION[1]));
+
+        assert!(player.reroll());
+        assert_eq!(player.status.follow_up_track_id(), None);
+        assert_eq!(player.active_track(), Some(tracks::INTERMISSION[2]));
+
+        feed(
+            &mut state,
+            &mut seconds,
+            "ECLIPTICA - now in stage: Stage_Bringer on phase: 0.9 as class: Blade",
+        );
+        feed(
+            &mut state,
+            &mut seconds,
+            "ECLIPTICA - now fighting boss: JimBringerPhase3(Clone) on phase: 0.9",
+        );
+        feed(
+            &mut state,
+            &mut seconds,
+            "Boss JimBringerPhase3 dead, personal damage dealt: ",
+        );
+        player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        assert_eq!(player.active_track(), Some(tracks::JIM_ENDING));
+
+        player.status.set_follow_up_track(Some(tracks::LOBBY));
+        assert_eq!(player.active_track(), Some(tracks::JIM_ENDING));
+
+        player.status.set_follow_up_track(Some(tracks::END_OF_TIME));
+        assert_eq!(player.active_track(), Some(tracks::END_OF_TIME));
+
+        feed(
+            &mut state,
+            &mut seconds,
+            "ECLIPTICA - now in stage: Stage_Gilgamesh on phase: 1.0 as class: Blade",
+        );
+        player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        assert_eq!(player.status.follow_up_track_id(), None);
+        assert_eq!(player.active_track(), None);
+
+        player.status.set_follow_up_track(Some(tracks::END_OF_TIME));
+        assert_eq!(player.active_track(), None);
     }
 }

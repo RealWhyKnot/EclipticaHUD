@@ -73,7 +73,7 @@ fn footer_text_fits_its_regions() {
     let renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     let end = |left: i32, text: &str| left + text_width_of(&renderer, FONT_TINY, text);
     let region = |info: Info| {
-        INFO_REGIONS
+        info_regions(false)
             .iter()
             .find(|(candidate, _)| *candidate == info)
             .unwrap()
@@ -251,53 +251,59 @@ fn draw_smoke_cards() {
 
 #[test]
 fn info_regions_stay_apart() {
+    for is_music_on in [false, true] {
+        let height_limit = main_logical_height(is_music_on);
+        let renderer = Renderer::for_main(96, is_music_on);
+        let regions = info_regions(is_music_on);
+        for &(info, (left, top, width, height)) in regions {
+            let hit = Hit::Info(info);
+            assert!(left >= 14 && left + width <= LOGICAL_WIDTH - 14, "{info:?}");
+            assert!(top + height <= height_limit, "{info:?}");
+            let is_this_hit = |candidate: Hit| candidate == hit;
+            assert_eq!(
+                renderer.hit_test_where(left, top, is_this_hit),
+                Some(hit),
+                "{info:?} music={is_music_on}"
+            );
+            assert_eq!(
+                renderer.hit_test_where(left + width - 1, top + height - 1, is_this_hit),
+                Some(hit),
+                "{info:?} music={is_music_on}"
+            );
+            assert!(!hit.is_clickable());
+            for is_live in [true, false] {
+                let tip = info.tip(is_live);
+                let is_unused = info == Info::MusicTrack
+                    || (info.is_live_only() && !is_live)
+                    || (info.is_history_only() && is_live);
+                assert!(is_unused || !tip.is_empty(), "{info:?} live={is_live}");
+                assert!(tip.chars().count() <= 70, "{info:?} live={is_live}");
+            }
+        }
+        for (first, second) in regions
+            .iter()
+            .flat_map(|first| regions.iter().map(move |second| (first, second)))
+        {
+            if first.0 == second.0 {
+                continue;
+            }
+            let is_live_pair = !first.0.is_history_only() && !second.0.is_history_only();
+            let is_history_pair = !first.0.is_live_only() && !second.0.is_live_only();
+            let (first_x, first_y, first_width, first_height) = first.1;
+            let (second_x, second_y, second_width, second_height) = second.1;
+            let is_overlapping = first_x < second_x + second_width
+                && second_x < first_x + first_width
+                && first_y < second_y + second_height
+                && second_y < first_y + first_height;
+            assert!(
+                !(is_overlapping && (is_live_pair || is_history_pair)),
+                "{:?} overlaps {:?} (music={is_music_on})",
+                first.0,
+                second.0
+            );
+        }
+    }
     let renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-    for (info, (left, top, width, height)) in INFO_REGIONS {
-        let hit = Hit::Info(info);
-        assert!(left >= 14 && left + width <= LOGICAL_WIDTH - 14, "{info:?}");
-        assert!(top + height <= LOGICAL_HEIGHT, "{info:?}");
-        let is_this_hit = |height: Hit| height == hit;
-        assert_eq!(
-            renderer.hit_test_where(left, top, is_this_hit),
-            Some(hit),
-            "{info:?}"
-        );
-        assert_eq!(
-            renderer.hit_test_where(left + width - 1, top + height - 1, is_this_hit),
-            Some(hit),
-            "{info:?}"
-        );
-        assert!(!hit.is_clickable());
-        for is_live in [true, false] {
-            let tip = info.tip(is_live);
-            let is_unused =
-                (info.is_live_only() && !is_live) || (info.is_history_only() && is_live);
-            assert!(is_unused || !tip.is_empty(), "{info:?} live={is_live}");
-            assert!(tip.chars().count() <= 70, "{info:?} live={is_live}");
-        }
-    }
-    for (first, second) in INFO_REGIONS
-        .iter()
-        .flat_map(|first| INFO_REGIONS.iter().map(move |second| (first, second)))
-    {
-        if first.0 == second.0 {
-            continue;
-        }
-        let is_live_pair = !first.0.is_history_only() && !second.0.is_history_only();
-        let is_history_pair = !first.0.is_live_only() && !second.0.is_live_only();
-        let (first_x, first_y, first_width, first_height) = first.1;
-        let (second_x, second_y, second_width, second_height) = second.1;
-        let is_overlapping = first_x < second_x + second_width
-            && second_x < first_x + first_width
-            && first_y < second_y + second_height
-            && second_y < first_y + first_height;
-        assert!(
-            !(is_overlapping && (is_live_pair || is_history_pair)),
-            "{:?} overlaps {:?}",
-            first.0,
-            second.0
-        );
-    }
     assert!(Hit::Log.is_clickable());
     assert_eq!(renderer.hit_test(150, 36), Some(Hit::Info(Info::Status)));
     assert_eq!(renderer.hit_test(200, 30), Some(Hit::Party));
@@ -466,4 +472,81 @@ fn draw_log_smoke() {
     assert_eq!(pixel_at(&renderer, track_x + 3, track_y + 3), CARD);
     assert_eq!(pixel_at(&renderer, track_x + 3, LOG_HEIGHT - 12), EDGE);
     assert_eq!(pixel_at(&renderer, body_x + 1, body_y + 12), DANGER);
+}
+
+#[test]
+fn music_strip_tooltips_and_titles_fit() {
+    let context = tip_context();
+    let playing = TooltipContext {
+        flags: context.flags.with(Flag::Music, true),
+        music_track: Some("Okh-AFhiMaY"),
+        ..context
+    };
+    assert_eq!(
+        Hit::Info(Info::MusicTrack).tip(playing),
+        "Voices from the Past by Solaris"
+    );
+    assert_eq!(Hit::MusicSkip.tip(playing), "Fixed track for this zone");
+
+    let rerollable = TooltipContext {
+        flags: playing.flags.with(Flag::MusicReroll, true),
+        ..playing
+    };
+    assert_eq!(Hit::MusicSkip.tip(rerollable), "Skip to next track");
+
+    let failing = TooltipContext {
+        flags: playing.flags.with(Flag::MusicFailing, true),
+        ..playing
+    };
+    assert_eq!(
+        Hit::Info(Info::MusicTrack).tip(failing),
+        "Can't play this track; the HUD keeps trying"
+    );
+
+    let silent = TooltipContext {
+        flags: context.flags.with(Flag::Music, true),
+        music_track: None,
+        ..context
+    };
+    assert_eq!(
+        Hit::Info(Info::MusicTrack).tip(silent),
+        "No old music plays in this zone"
+    );
+    assert_eq!(Hit::MusicSkip.tip(silent), "No track to skip");
+
+    let game_state = smoke_game_state();
+    let (strip_x, strip_y, strip_width, strip_height) = MUSIC_STRIP_BOUNDS;
+    for dpi in [48, 96] {
+        for track_id in ["VKfyq_hOL0c", "0bOUOCo6NLQ", "MeZ6ECW4tWk"] {
+            let mut renderer = Renderer::for_main(dpi, true);
+            let test_frame = Frame {
+                flags: frame().flags.with(Flag::Music, true),
+                music_track: Some(track_id),
+                ..frame()
+            };
+            renderer.draw_main(&game_state, &test_frame);
+            for pixel_y in
+                renderer.device_pixels(strip_y)..renderer.device_pixels(strip_y + strip_height)
+            {
+                for pixel_x in (0..renderer.device_pixels(strip_x))
+                    .chain(renderer.device_pixels(strip_x + strip_width)..renderer.width)
+                {
+                    assert_eq!(
+                        pixel_at(&renderer, pixel_x, pixel_y),
+                        BACKGROUND,
+                        "outside strip {dpi} {track_id} {pixel_x},{pixel_y}"
+                    );
+                }
+            }
+            let text_pixels = (renderer.device_pixels(strip_y + 2)
+                ..renderer.device_pixels(strip_y + strip_height - 2))
+                .flat_map(|pixel_y| {
+                    (renderer.device_pixels(strip_x + 36)..renderer.device_pixels(MUSIC_SKIP_HIT.0))
+                        .map(move |pixel_x| (pixel_x, pixel_y))
+                })
+                .filter(|&(pixel_x, pixel_y)| pixel_at(&renderer, pixel_x, pixel_y) != CARD)
+                .count();
+            assert!(text_pixels > 0, "no title ink for {track_id} at {dpi}");
+        }
+    }
 }

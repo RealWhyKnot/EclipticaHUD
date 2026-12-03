@@ -363,6 +363,19 @@ pub(crate) fn all() -> Vec<VideoId> {
     out
 }
 
+fn all_ids() -> &'static [VideoId] {
+    static ALL_TRACK_IDS: std::sync::OnceLock<Vec<VideoId>> = std::sync::OnceLock::new();
+    ALL_TRACK_IDS.get_or_init(all)
+}
+
+pub(crate) fn index_of(id: &str) -> Option<usize> {
+    all_ids().iter().position(|candidate| *candidate == id)
+}
+
+pub(crate) fn id_by_index(index: usize) -> Option<VideoId> {
+    all_ids().get(index).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

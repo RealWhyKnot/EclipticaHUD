@@ -2,13 +2,13 @@ use super::{
     App, AtomicBool, CreateWindowExW, DWMWA_USE_IMMERSIVE_DARK_MODE,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute, GWLP_USERDATA,
     GetDpiForWindow, GetModuleHandleW, GetWindowLongPtrW, HTCAPTION, HWND, HWND_NOTOPMOST,
-    HWND_TOPMOST, InvalidateRect, IsWindowVisible, LOG_HEIGHT, LOG_WIDTH, LOGICAL_HEIGHT,
-    LOGICAL_WIDTH, LPARAM, LWA_ALPHA, MAX_SCALE, Ordering, PARTY_HEIGHT, PARTY_WIDTH, RECT,
-    ReleaseCapture, Renderer, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SendMessageW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TME_LEAVE,
-    TRACKMOUSEEVENT, TrackMouseEvent, WM_NCLBUTTONDOWN, WPARAM, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP, default_log_position, default_party_position, fit_scale,
-    keep_on_screen, save_log_position, save_party_position, saved_position, wide, work_of,
+    HWND_TOPMOST, InvalidateRect, IsWindowVisible, LOG_HEIGHT, LOG_WIDTH, LOGICAL_WIDTH, LPARAM,
+    LWA_ALPHA, MAX_SCALE, Ordering, PARTY_HEIGHT, PARTY_WIDTH, RECT, ReleaseCapture, Renderer,
+    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+    SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, WM_NCLBUTTONDOWN, WPARAM, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP, default_log_position, default_party_position, fit_scale, keep_on_screen,
+    save_log_position, save_party_position, saved_position, wide, work_of,
 };
 use crate::hud::flags::Flag;
 
@@ -140,7 +140,7 @@ pub(super) unsafe fn keep_all_on_screen(app: &App, main: HWND) {
 
 fn scale_limit(app: &App, main: HWND) -> f32 {
     [
-        (main, true, app.dpi, (LOGICAL_WIDTH, LOGICAL_HEIGHT)),
+        (main, true, app.dpi, (LOGICAL_WIDTH, app.logical_height())),
         (
             app.log.hwnd,
             app.log.is_visible,

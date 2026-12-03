@@ -6,6 +6,11 @@ pub(crate) const GRAPH_OFFSET_Y: i32 = 40;
 pub(crate) const BODY_OFFSET_Y: i32 = 6;
 pub(crate) const TAKEN_CARD_TOP: i32 = 286;
 pub(crate) const TAKEN_CARD_HEIGHT: i32 = 270;
+pub(crate) const MUSIC_STRIP_HEIGHT: i32 = 32;
+pub(crate) const MUSIC_STRIP_GAP: i32 = 8;
+pub(crate) const MUSIC_STRIP_EXTRA: i32 = MUSIC_STRIP_HEIGHT + MUSIC_STRIP_GAP;
+pub(crate) const MUSIC_STRIP_TOP: i32 =
+    TAKEN_CARD_TOP + GRAPH_OFFSET_Y + BODY_OFFSET_Y + TAKEN_CARD_HEIGHT + MUSIC_STRIP_GAP;
 pub(crate) const GRAPH_BOUNDS: (i32, i32, i32, i32) = (26, 240, 308, 40);
 pub(crate) const LOG_WIDTH: i32 = 420;
 pub(crate) const TIP_INSET: i32 = 8;
@@ -14,6 +19,32 @@ pub(crate) const TIP_LINE_HEIGHT: i32 = 16;
 pub(crate) const LOG_HEIGHT: i32 = 560;
 pub(crate) const MARGIN: i32 = 14;
 pub(crate) const CONTENT_WIDTH: i32 = LOGICAL_WIDTH - 2 * MARGIN;
+pub(crate) const MUSIC_STRIP_BOUNDS: (i32, i32, i32, i32) =
+    (MARGIN, MUSIC_STRIP_TOP, CONTENT_WIDTH, MUSIC_STRIP_HEIGHT);
+pub(crate) const MUSIC_SKIP_HIT: (i32, i32, i32, i32) = (
+    MARGIN + CONTENT_WIDTH - 12 - 28,
+    MUSIC_STRIP_TOP + (MUSIC_STRIP_HEIGHT - 24) / 2,
+    28,
+    24,
+);
+pub(crate) const MUSIC_TRACK_BOUNDS: (i32, i32, i32, i32) = (
+    MARGIN,
+    MUSIC_STRIP_TOP,
+    MUSIC_SKIP_HIT.0 - MARGIN,
+    MUSIC_STRIP_HEIGHT,
+);
+
+pub(crate) const fn main_logical_height(is_music_on: bool) -> i32 {
+    if is_music_on {
+        LOGICAL_HEIGHT + MUSIC_STRIP_EXTRA
+    } else {
+        LOGICAL_HEIGHT
+    }
+}
+
+pub(crate) const fn footer_top(is_music_on: bool) -> i32 {
+    main_logical_height(is_music_on) - 32
+}
 
 pub(crate) const CLOSE_HIT: (i32, i32, i32, i32) = (324, 0, 36, 36);
 pub(crate) const CLOSE_BUTTON: (i32, i32, i32, i32) = (328, 8, 24, 24);

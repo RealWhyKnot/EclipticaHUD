@@ -57,3 +57,5 @@ pub(super) const GLYPH_SETTINGS: &str = "\u{E713}";
 pub(super) const GLYPH_MINUS: &str = "\u{E738}";
 pub(super) const GLYPH_PLUS: &str = "\u{E710}";
 pub(super) const GLYPH_TABLE: &str = "\u{E80A}";
+pub(super) const GLYPH_MUSIC_NOTE: &str = "\u{E8D6}";
+pub(super) const GLYPH_MUSIC_SKIP: &str = "\u{E893}";

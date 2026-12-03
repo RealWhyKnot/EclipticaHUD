@@ -15,9 +15,9 @@ use crate::game::state::GameState;
 use crate::history::History;
 use crate::hud::flags::{Flag, Flags};
 use crate::hud::render::{
-    Environment, Hit, Info, LOG_HEIGHT, LOG_WIDTH, LOGICAL_HEIGHT, LOGICAL_WIDTH, LogHit,
-    MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE, PARTY_HEIGHT, PARTY_WIDTH, PartyHit, Renderer,
-    RunSync, is_tip_ready,
+    Environment, Hit, Info, LOG_HEIGHT, LOG_WIDTH, LogHit, MAX_ALPHA, MAX_SCALE, MIN_ALPHA,
+    MIN_SCALE, PARTY_HEIGHT, PARTY_WIDTH, PartyHit, Renderer, RunSync, is_tip_ready,
+    main_logical_height,
 };
 use crate::hud::timeline::Filter;
 use crate::update::Badge;
@@ -72,7 +72,7 @@ pub(crate) struct App {
     pub renderer: Renderer,
     pub log: LogState,
     pub party_window: PartyWindow,
-    vr: VrOverlay,
+    pub(super) vr: VrOverlay,
     rgba: Vec<u8>,
     last_timestamp: u64,
     last_timestamp_at: Instant,
@@ -82,8 +82,8 @@ pub(crate) struct App {
     board_armed: Option<Instant>,
     pub board_status: u8,
     party: party::PartyState,
-    presence: Option<Presence>,
-    presence_at: Option<Instant>,
+    pub(super) presence: Option<Presence>,
+    pub(super) presence_at: Option<Instant>,
     link: Link,
     pub selected_run: Option<usize>,
     pub selected_group: Option<usize>,
@@ -115,6 +115,8 @@ pub(crate) struct App {
     badge: Badge,
     music: crate::music::Player,
     pub music_volume: u8,
+    last_music_track: Option<&'static str>,
+    could_reroll_music: bool,
 }
 
 static BLIP: &[u8] = include_bytes!("../../../assets/target.wav");
@@ -158,11 +160,12 @@ fn start_flags() -> Flags {
 
 impl App {
     pub(crate) fn new(dpi: u32) -> Self {
+        let flags = start_flags();
         App {
             game_state: GameState::default(),
             watch: LogWatch::new(),
             archive: archive::Archive::default(),
-            renderer: Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT),
+            renderer: Renderer::for_main(dpi, flags.has(Flag::Music)),
             log: LogState {
                 hwnd: std::ptr::null_mut(),
                 dpi,
@@ -206,7 +209,7 @@ impl App {
             hover: None,
             hover_at: None,
             pressed: None,
-            flags: start_flags(),
+            flags,
 
             board_armed: None,
 
@@ -250,14 +253,32 @@ impl App {
             badge: Badge::None,
             music: crate::music::Player::default(),
             music_volume: crate::music::DEFAULT_VOLUME,
+            last_music_track: None,
+            could_reroll_music: false,
         }
+    }
+
+    pub(crate) fn logical_height(&self) -> i32 {
+        main_logical_height(self.flags.has(Flag::Music))
+    }
+
+    pub(crate) fn can_reroll_music(&self) -> bool {
+        self.flags.has(Flag::Music) && self.music.can_reroll()
+    }
+
+    pub(crate) fn skip_music_track(&mut self) -> bool {
+        if !self.flags.has(Flag::Music) || !self.music.reroll() {
+            return false;
+        }
+        self.drive_music();
+        true
     }
 
     pub(crate) fn rescale(&mut self) {
         let scale = self.shown_scale();
         let effective_dpi =
             |dpi: u32| crate::numeric::to_u32((crate::numeric::to_f32(dpi) * scale).round());
-        self.renderer = Renderer::new(effective_dpi(self.dpi), LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        self.renderer = Renderer::for_main(effective_dpi(self.dpi), self.flags.has(Flag::Music));
         self.log.renderer = Renderer::new(effective_dpi(self.log.dpi), LOG_WIDTH, LOG_HEIGHT);
         self.party_window.renderer = Renderer::new(
             effective_dpi(self.party_window.dpi),
@@ -390,7 +411,9 @@ impl App {
             Hit::Info(Info::Pages) => !self.is_live() && self.viewed_group().is_some(),
             Hit::Info(info) if info.is_live_only() => self.is_live(),
             Hit::Info(info) if info.is_history_only() => !self.is_live(),
+            Hit::Info(Info::MusicTrack) => self.flags.has(Flag::Music),
             Hit::Close | Hit::Log | Hit::Pin | Hit::Settings | Hit::Party | Hit::Info(_) => true,
+            Hit::MusicSkip => self.can_reroll_music(),
             Hit::Update => self.badge != Badge::None,
             Hit::UpdateNow | Hit::UpdateLater | Hit::UpdateSkip | Hit::UsageYes | Hit::UsageNo => {
                 false
@@ -408,6 +431,16 @@ impl App {
     pub(crate) fn enabled_hit(&self, point_x: i32, point_y: i32) -> Option<Hit> {
         self.renderer
             .hit_test_where(point_x, point_y, |hit| self.is_hit_enabled(hit))
+    }
+
+    pub(crate) fn hover_hit(&self, point_x: i32, point_y: i32) -> Option<Hit> {
+        self.renderer.hit_test_where(point_x, point_y, |hit| {
+            self.is_hit_enabled(hit)
+                || (hit == Hit::MusicSkip
+                    && self.flags.has(Flag::Music)
+                    && !self.is_prompt_shown()
+                    && !self.is_usage_prompt_shown())
+        })
     }
 
     pub(crate) fn activate(&mut self, hit: Hit) -> bool {
@@ -437,6 +470,7 @@ impl App {
                 self.set_music(!self.flags.has(Flag::Music));
                 true
             }
+            Hit::MusicSkip => self.skip_music_track(),
             Hit::Usage => {
                 self.set_usage(!self.flags.has(Flag::Usage));
                 true
@@ -497,53 +531,6 @@ impl App {
             | Hit::Splits
             | Hit::MusicVolume
             | Hit::Info(_) => false,
-        }
-    }
-
-    pub(crate) fn set_usage(&mut self, is_on: bool) {
-        if is_on && let Some(database) = self.archive.database.as_mut() {
-            database.usage_start();
-        }
-        self.store_usage(is_on);
-    }
-
-    pub(crate) fn restore_usage(&mut self, is_on: bool) {
-        if is_on
-            && let Some(database) = self.archive.database.as_mut()
-            && !database.usage_cursors().contains_key("")
-        {
-            database.usage_start();
-        }
-        self.store_usage(is_on);
-    }
-
-    fn store_usage(&mut self, is_on: bool) {
-        self.flags.set(Flag::Usage, is_on);
-        crate::usage::IS_ENABLED.store(is_on, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    pub(crate) fn set_board(&mut self, is_on: bool) {
-        self.flags.set(Flag::Board, is_on);
-        crate::board::IS_ENABLED.store(is_on, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    pub(crate) fn delete_board(&mut self) {
-        self.flags.set(Flag::BoardDeleting, true);
-        crate::board::forget();
-    }
-
-    pub(crate) fn set_vr_config(&mut self, config: crate::vr::VrConfig) {
-        self.vr.set_config(config);
-    }
-
-    pub(crate) fn set_discord(&mut self, is_on: bool) {
-        self.flags.set(Flag::Discord, is_on);
-        self.presence_at = None;
-        if is_on {
-            discord::register_scheme();
-            self.presence.get_or_insert_with(Presence::new);
-        } else if let Some(presence) = self.presence.as_mut() {
-            presence.off();
         }
     }
 

@@ -1,4 +1,4 @@
-use super::hit::{INFO_REGIONS, TooltipContext};
+use super::hit::{TooltipContext, info_regions};
 use super::layout::*;
 use super::theme::*;
 use super::*;
@@ -65,6 +65,7 @@ pub(super) fn frame() -> Frame {
 
         split_top: 0,
         sync: RunSync::Idle,
+        music_track: None,
     }
 }
 
@@ -151,6 +152,7 @@ fn tip_context() -> TooltipContext {
 
         board_status: 0,
         board_delete: 0,
+        music_track: None,
     }
 }
 
@@ -325,6 +327,7 @@ use crate::relay::proto::{MAX_DAMAGE, MAX_MEMBERS};
 
 mod details;
 mod hits;
+mod music_strip_shots;
 mod pages;
 mod png_writer;
 mod settings_shots;

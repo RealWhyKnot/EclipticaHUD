@@ -2,10 +2,11 @@ use super::Renderer;
 use super::frame::Frame;
 use super::hit::Hit;
 use super::layout::{
-    ASK_LINES, ASK_TOP, CONTENT_WIDTH, LOGICAL_WIDTH, MARGIN, PROMPT_AREA, PROMPT_TOP,
-    UPDATE_LATER_HIT, UPDATE_NOW_HIT, UPDATE_SKIP_HIT, USAGE_NO_HIT, USAGE_YES_HIT,
+    ASK_LINES, ASK_TOP, CONTENT_WIDTH, LOGICAL_WIDTH, MARGIN, MUSIC_STRIP_EXTRA, PROMPT_AREA,
+    PROMPT_TOP, UPDATE_LATER_HIT, UPDATE_NOW_HIT, UPDATE_SKIP_HIT, USAGE_NO_HIT, USAGE_YES_HIT,
 };
 use super::theme::{BACKGROUND, DANGER, DIM, FONT_BIG, FONT_BODY, FONT_TINY, GOOD, TEXT, mix};
+use crate::hud::flags::Flag;
 use crate::update::{Badge, VERSION};
 use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_VCENTER};
 
@@ -15,7 +16,13 @@ impl Renderer {
             Badge::Ready(version) | Badge::Installing(version) | Badge::Failed(version) => version,
             Badge::None => return,
         };
-        self.fill(0, PROMPT_AREA.0, LOGICAL_WIDTH, PROMPT_AREA.1, BACKGROUND);
+        let prompt_height = PROMPT_AREA.1
+            + if frame.flags.has(Flag::Music) {
+                MUSIC_STRIP_EXTRA
+            } else {
+                0
+            };
+        self.fill(0, PROMPT_AREA.0, LOGICAL_WIDTH, prompt_height, BACKGROUND);
         let centered = DT_CENTER | DT_VCENTER;
         let (body_x, body_width) = (MARGIN + 12, CONTENT_WIDTH - 24);
         self.text_in_bounds(
@@ -91,7 +98,13 @@ impl Renderer {
     }
 
     pub(super) fn draw_usage_prompt(&self, frame: &Frame) {
-        self.fill(0, PROMPT_AREA.0, LOGICAL_WIDTH, PROMPT_AREA.1, BACKGROUND);
+        let prompt_height = PROMPT_AREA.1
+            + if frame.flags.has(Flag::Music) {
+                MUSIC_STRIP_EXTRA
+            } else {
+                0
+            };
+        self.fill(0, PROMPT_AREA.0, LOGICAL_WIDTH, prompt_height, BACKGROUND);
         let centered = DT_CENTER | DT_VCENTER;
         let (body_x, body_width) = (MARGIN + 12, CONTENT_WIDTH - 24);
         self.text_in_bounds(

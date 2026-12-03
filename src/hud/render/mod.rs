@@ -45,6 +45,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 pub(crate) struct Renderer {
     pub width: i32,
     pub height: i32,
+    logical_height: i32,
+    is_music_on: bool,
     pub device_context: HDC,
     bitmap: HBITMAP,
     pub bits: *mut u8,
@@ -148,6 +150,8 @@ impl Renderer {
             Renderer {
                 width,
                 height,
+                logical_height,
+                is_music_on: false,
                 device_context,
                 bitmap,
                 bits: bits.cast::<u8>(),
@@ -155,6 +159,16 @@ impl Renderer {
                 fonts,
             }
         }
+    }
+
+    pub(crate) fn for_main(dpi: u32, is_music_on: bool) -> Self {
+        let mut renderer = Self::new(dpi, LOGICAL_WIDTH, main_logical_height(is_music_on));
+        renderer.is_music_on = is_music_on;
+        renderer
+    }
+
+    pub(super) fn is_music_on(&self) -> bool {
+        self.is_music_on
     }
 
     fn device_pixels(&self, logical: i32) -> i32 {

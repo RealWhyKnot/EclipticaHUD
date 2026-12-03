@@ -59,6 +59,7 @@ impl App {
                 .with(Flag::Board, self.flags.has(Flag::Board))
                 .with(Flag::Music, self.flags.has(Flag::Music))
                 .with(Flag::MusicFailing, self.flags.has(Flag::MusicFailing))
+                .with(Flag::MusicReroll, self.can_reroll_music())
                 .with(Flag::UsageAsk, self.is_usage_prompt_shown())
                 .with(Flag::PartyOpen, self.party_window.is_visible)
                 .with(Flag::RunSelected, self.selected_run.is_some())
@@ -102,6 +103,7 @@ impl App {
 
             split_top: self.split_top,
             sync: self.run_sync(std::time::Instant::now()),
+            music_track: self.last_music_track,
         };
         self.renderer.draw_main(&self.game_state, &frame);
         self.renderer.rgba(&mut self.rgba);

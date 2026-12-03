@@ -344,7 +344,7 @@ fn update_prompt_is_modal_and_waits_for_boss_fights() {
     assert_eq!(app.enabled_hit(LOGICAL_WIDTH - 1, 0), Some(Hit::Close));
     assert_eq!(app.enabled_hit(240, 10), None);
     assert_eq!(app.enabled_hit(210, 10), Some(Hit::Party));
-    assert_eq!(app.enabled_hit(300, LOGICAL_HEIGHT - 20), None);
+    assert_eq!(app.enabled_hit(300, app.logical_height() - 20), None);
     for hit in [
         Hit::Settings,
         Hit::Mute,
@@ -355,7 +355,10 @@ fn update_prompt_is_modal_and_waits_for_boss_fights() {
     }
     assert!(app.activate(Hit::UpdateLater));
     assert!(!app.is_prompt_shown());
-    assert_eq!(app.enabled_hit(300, LOGICAL_HEIGHT - 20), Some(Hit::Update));
+    assert_eq!(
+        app.enabled_hit(300, app.logical_height() - 20),
+        Some(Hit::Update)
+    );
     app.activate(Hit::Update);
     app.game_state.feed(&format!(
         "{LINE_PREFIX}ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.1"
@@ -378,7 +381,10 @@ fn update_prompt_is_modal_and_waits_for_boss_fights() {
     assert!(app.activate(Hit::UpdateLater));
     assert!(!app.is_prompt_shown());
     assert!(app.is_hit_enabled(Hit::Settings));
-    assert_eq!(app.enabled_hit(300, LOGICAL_HEIGHT - 20), Some(Hit::Update));
+    assert_eq!(
+        app.enabled_hit(300, app.logical_height() - 20),
+        Some(Hit::Update)
+    );
     assert!(app.activate(Hit::Update));
     assert!(app.is_prompt_shown());
     app.badge = Badge::Failed("v2026.10.29.0".into());
@@ -493,4 +499,45 @@ fn boss_music_follows_the_fight_and_respects_the_switch() {
     app.drive_music();
     assert_eq!(app.music_track(), None);
     assert!(!app.flags.has(Flag::MusicFailing));
+}
+
+#[test]
+fn music_strip_resizes_window_and_rerolls_on_skip_click() {
+    let mut app = headless();
+    app.watch.path = Some(std::path::PathBuf::from("output_log.txt"));
+    assert_eq!(app.logical_height(), main_logical_height(true));
+    assert_eq!(app.renderer.height, main_logical_height(true));
+
+    app.set_music(false);
+    assert_eq!(app.logical_height(), LOGICAL_HEIGHT);
+    assert_eq!(app.renderer.height, LOGICAL_HEIGHT);
+    assert!(!app.is_hit_enabled(Hit::MusicSkip));
+    assert!(!app.is_hit_enabled(Hit::Info(Info::MusicTrack)));
+
+    app.set_music(true);
+    assert_eq!(app.logical_height(), main_logical_height(true));
+    assert_eq!(app.renderer.height, main_logical_height(true));
+    assert!(!app.drive_music());
+    assert!(!app.can_reroll_music());
+    assert!(!app.is_hit_enabled(Hit::MusicSkip));
+    assert_eq!(
+        app.hover_hit(MUSIC_SKIP_HIT.0 + 4, MUSIC_SKIP_HIT.1 + 4),
+        Some(Hit::MusicSkip)
+    );
+    assert!(!app.activate(Hit::MusicSkip));
+
+    app.game_state
+        .feed(&format!("{LINE_PREFIX}ECLIPTICA - now in intermission"));
+    assert!(app.drive_music());
+    assert!(app.can_reroll_music());
+    assert!(app.is_hit_enabled(Hit::MusicSkip));
+    app.flags.set(Flag::SettingsOpen, true);
+    assert!(app.is_hit_enabled(Hit::MusicSkip));
+    assert!(app.is_hit_enabled(Hit::Info(Info::MusicTrack)));
+
+    let before = app.music_track().expect("intermission track");
+    assert!(app.activate(Hit::MusicSkip));
+    let after = app.music_track().expect("rerolled track");
+    assert_ne!(before, after);
+    assert!(!app.drive_music());
 }

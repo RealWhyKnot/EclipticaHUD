@@ -164,3 +164,43 @@ fn log_hit_test_regions() {
     assert!(body_x + body_width <= track_x);
     assert_eq!(body_y + body_height, LOG_HEIGHT - 10);
 }
+
+#[test]
+fn music_strip_and_shifted_footer_hits() {
+    let off_renderer = Renderer::for_main(96, false);
+    assert_eq!(
+        off_renderer.hit_test(MUSIC_SKIP_HIT.0 + 4, MUSIC_SKIP_HIT.1 + 4),
+        Some(Hit::Update)
+    );
+    assert_eq!(
+        off_renderer.hit_test(100, MUSIC_STRIP_TOP + 10),
+        Some(Hit::Info(Info::LogDot))
+    );
+
+    let on_renderer = Renderer::for_main(96, true);
+    assert_eq!(
+        on_renderer.hit_test(MUSIC_SKIP_HIT.0 + 4, MUSIC_SKIP_HIT.1 + 4),
+        Some(Hit::MusicSkip)
+    );
+    assert_eq!(
+        on_renderer.hit_test(100, MUSIC_STRIP_TOP + 10),
+        Some(Hit::Info(Info::MusicTrack))
+    );
+    let shifted_footer = footer_top(true);
+    assert_eq!(
+        on_renderer.hit_test(30, shifted_footer + 10),
+        Some(Hit::Info(Info::Vr))
+    );
+    assert_eq!(
+        on_renderer.hit_test(100, shifted_footer + 10),
+        Some(Hit::Info(Info::LogDot))
+    );
+    assert_eq!(
+        on_renderer.hit_test(160, shifted_footer + 10),
+        Some(Hit::Info(Info::Discord))
+    );
+    assert_eq!(
+        on_renderer.hit_test(315, shifted_footer + 10),
+        Some(Hit::Update)
+    );
+}

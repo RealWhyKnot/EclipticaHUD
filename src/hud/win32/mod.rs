@@ -11,8 +11,8 @@ use crate::hud::app::App;
 use crate::hud::app::{WINDOW_STEPS, fit_scale};
 use crate::hud::flags::Flag;
 use crate::hud::render::{
-    Hit, LOG_HEIGHT, LOG_WIDTH, LOGICAL_HEIGHT, LOGICAL_WIDTH, LogHit, MAX_ALPHA, MAX_SCALE,
-    MIN_ALPHA, MIN_SCALE, PARTY_HEIGHT, PARTY_WIDTH, PartyHit, Renderer,
+    Hit, LOG_HEIGHT, LOG_WIDTH, LOGICAL_WIDTH, LogHit, MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE,
+    PARTY_HEIGHT, PARTY_WIDTH, PartyHit, Renderer,
 };
 use crate::update;
 use std::path::PathBuf;

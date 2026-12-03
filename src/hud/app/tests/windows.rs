@@ -80,7 +80,7 @@ fn scale_stops_where_the_screen_ends() {
     assert!((app.shown_scale() - 1.6).abs() < 0.001);
     assert_eq!(
         app.renderer.height,
-        Renderer::new(154, LOGICAL_WIDTH, LOGICAL_HEIGHT).height
+        Renderer::new(154, LOGICAL_WIDTH, app.logical_height()).height
     );
     assert!(!app.is_hit_enabled(Hit::ScaleUp));
     assert!(!app.activate(Hit::ScaleUp));

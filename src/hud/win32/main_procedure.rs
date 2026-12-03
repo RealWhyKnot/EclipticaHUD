@@ -96,7 +96,7 @@ pub(super) unsafe extern "system" fn wndproc(
                 };
                 ScreenToClient(hwnd, &raw mut cursor);
                 if let Some(app) = app_mut(hwnd)
-                    && app.enabled_hit(cursor.x, cursor.y).is_some()
+                    && app.hover_hit(cursor.x, cursor.y).is_some()
                 {
                     return crate::numeric::to_isize(HTCLIENT);
                 }
@@ -117,7 +117,7 @@ unsafe fn main_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
                     if app.pressed == Some(Hit::MusicVolume) && app.music_volume_at(cursor_x) {
                         repaint(app, hwnd);
                     }
-                    let over = app.enabled_hit(cursor_x, cursor_y);
+                    let over = app.hover_hit(cursor_x, cursor_y);
                     if app.set_hover(over) {
                         repaint(app, hwnd);
                         if over.is_some() {
@@ -218,6 +218,8 @@ unsafe fn main_click(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
                             Hit::Music => {
                                 app.activate(hit);
                                 save_music(app.flags.has(Flag::Music));
+                                fit_windows(app, hwnd);
+                                apply_size(app, hwnd);
                             }
                             Hit::Usage | Hit::UsageYes | Hit::UsageNo => {
                                 app.activate(hit);
@@ -253,7 +255,7 @@ unsafe fn main_click(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
                             }
                         }
                     }
-                    app.hover = app.enabled_hit(cursor_x, cursor_y);
+                    app.hover = app.hover_hit(cursor_x, cursor_y);
                     repaint(app, hwnd);
                 }
                 sync_log(hwnd);

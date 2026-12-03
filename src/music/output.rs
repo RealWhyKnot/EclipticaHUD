@@ -306,11 +306,12 @@ impl Output {
         }
     }
 
-    fn on_track_finished(&mut self, finished_track: Track, library: &Sender<Job>) {
+    fn on_track_finished(&mut self, finished_track: Track, library: &Sender<Job>, status: &Status) {
         if let Some((expected, next_track)) = self.pending_follow_up
             && expected == finished_track
         {
             self.pending_follow_up = None;
+            status.set_follow_up_track(Some(next_track));
             self.start_track(next_track, super::director::FADE_IN_MS, None, library);
         }
     }
@@ -321,9 +322,11 @@ impl Output {
             Command::Want(None, fade_ms, _) => {
                 self.pending = None;
                 self.pending_follow_up = None;
+                status.set_follow_up_track(None);
                 self.mixer.fade_all(fade_ms);
             }
             Command::Want(Some(id), fade_ms, follow_up) => {
+                status.set_follow_up_track(None);
                 self.start_track(id, fade_ms, follow_up, library);
             }
             Command::Loaded(id, clip) => {
@@ -345,7 +348,7 @@ impl Output {
                     .pending_follow_up
                     .is_some_and(|(expected, _)| expected == track)
                 {
-                    self.on_track_finished(track, library);
+                    self.on_track_finished(track, library, status);
                 }
             }
         }
@@ -396,7 +399,7 @@ impl Output {
         }
         if let Some(device) = self.device.as_mut() {
             match device.fill(&mut self.mixer) {
-                Ok(Some(finished_track)) => self.on_track_finished(finished_track, library),
+                Ok(Some(finished_track)) => self.on_track_finished(finished_track, library, status),
                 Ok(None) => {}
                 Err(hresult) => {
                     tracing::info!("music output lost ({hresult}); reopening");
@@ -415,7 +418,7 @@ impl Output {
                 self.has_warned = false;
                 status.set_device_failing(false);
                 if let Some(track) = finished_track {
-                    self.on_track_finished(track, library);
+                    self.on_track_finished(track, library, status);
                 }
             }
             Err(hresult) => {
@@ -530,16 +533,24 @@ mod tests {
         assert!(one_shot_clip.finish_at(0, false, super::super::pcm::Playback::OneShot));
 
         output.handle(Command::Loaded(intro, one_shot_clip), &library, &status);
+        assert_eq!(status.follow_up_track_id(), None);
         let mut buffer = vec![0i16; 5_000 * CHANNELS];
         let finished = output.mixer.render(&mut buffer);
         assert_eq!(finished, Some(intro));
         if let Some(track) = finished {
-            output.on_track_finished(track, &library);
+            output.on_track_finished(track, &library, &status);
         }
+        assert_eq!(status.follow_up_track_id(), Some(tail.id));
         assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == tail));
         assert!(output.pending_follow_up.is_none());
         output.handle(Command::Loaded(tail, clip()), &library, &status);
         assert_eq!(output.mixer.playing(), Some(tail));
+        output.handle(
+            Command::Want(None, super::super::director::LEAVE_FADE_MS, None),
+            &library,
+            &status,
+        );
+        assert_eq!(status.follow_up_track_id(), None);
 
         output.handle(
             Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
@@ -553,7 +564,7 @@ mod tests {
             &status,
         );
         assert!(output.pending_follow_up.is_none());
-        output.on_track_finished(intro, &library);
+        output.on_track_finished(intro, &library, &status);
         assert!(jobs.try_recv().is_err());
 
         output.handle(
@@ -567,9 +578,10 @@ mod tests {
             &library,
             &status,
         );
+        assert_eq!(status.follow_up_track_id(), None);
         assert!(output.pending_follow_up.is_none());
         let _ = jobs.try_iter().count();
-        output.on_track_finished(intro, &library);
+        output.on_track_finished(intro, &library, &status);
         assert!(jobs.try_recv().is_err());
     }
 
@@ -613,7 +625,7 @@ mod tests {
         let finished = output.mixer.render(&mut buffer);
         assert_eq!(finished, Some(intro));
         if let Some(track) = finished {
-            output.on_track_finished(track, &library);
+            output.on_track_finished(track, &library, &status);
         }
         assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == tail));
         assert!(output.pending_follow_up.is_none());

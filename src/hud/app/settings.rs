@@ -1,4 +1,5 @@
 use super::App;
+use crate::discord::{self, Presence};
 use crate::hud::flags::Flag;
 use crate::hud::render::{MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE};
 
@@ -56,9 +57,13 @@ impl App {
     }
 
     pub(crate) fn set_music(&mut self, is_on: bool) {
+        let was_on = self.flags.has(Flag::Music);
         self.flags.set(Flag::Music, is_on);
         self.music.set_enabled(is_on);
         self.drive_music();
+        if was_on != is_on {
+            self.rescale();
+        }
     }
 
     pub(crate) fn set_music_volume(&mut self, volume: u8) -> bool {
@@ -93,9 +98,15 @@ impl App {
             && self.watch.path.is_some();
         let scene = crate::music::Scene::of(&self.game_state, is_wanted);
         self.music.drive(&scene, self.music_volume);
+        let active_track = self.music.active_track().map(|track| track.id);
+        let can_reroll = self.music.can_reroll();
         let is_failing = self.flags.has(Flag::Music) && self.music.is_failing();
-        let has_changed = is_failing != self.flags.has(Flag::MusicFailing);
+        let has_changed = is_failing != self.flags.has(Flag::MusicFailing)
+            || active_track != self.last_music_track
+            || can_reroll != self.could_reroll_music;
         self.flags.set(Flag::MusicFailing, is_failing);
+        self.last_music_track = active_track;
+        self.could_reroll_music = can_reroll;
         has_changed
     }
 
@@ -150,6 +161,53 @@ impl App {
                 true
             }
             None => false,
+        }
+    }
+
+    pub(crate) fn set_usage(&mut self, is_on: bool) {
+        if is_on && let Some(database) = self.archive.database.as_mut() {
+            database.usage_start();
+        }
+        self.store_usage(is_on);
+    }
+
+    pub(crate) fn restore_usage(&mut self, is_on: bool) {
+        if is_on
+            && let Some(database) = self.archive.database.as_mut()
+            && !database.usage_cursors().contains_key("")
+        {
+            database.usage_start();
+        }
+        self.store_usage(is_on);
+    }
+
+    fn store_usage(&mut self, is_on: bool) {
+        self.flags.set(Flag::Usage, is_on);
+        crate::usage::IS_ENABLED.store(is_on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_board(&mut self, is_on: bool) {
+        self.flags.set(Flag::Board, is_on);
+        crate::board::IS_ENABLED.store(is_on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn delete_board(&mut self) {
+        self.flags.set(Flag::BoardDeleting, true);
+        crate::board::forget();
+    }
+
+    pub(crate) fn set_vr_config(&mut self, config: crate::vr::VrConfig) {
+        self.vr.set_config(config);
+    }
+
+    pub(crate) fn set_discord(&mut self, is_on: bool) {
+        self.flags.set(Flag::Discord, is_on);
+        self.presence_at = None;
+        if is_on {
+            discord::register_scheme();
+            self.presence.get_or_insert_with(Presence::new);
+        } else if let Some(presence) = self.presence.as_mut() {
+            presence.off();
         }
     }
 }

@@ -64,11 +64,27 @@ pub(crate) struct Cue {
     pub follow_up: Option<Track>,
 }
 
+impl Cue {
+    pub(crate) const fn new(track: Track, fade_ms: u32) -> Cue {
+        Cue {
+            track: Some(track),
+            fade_ms,
+            follow_up: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tier {
     Early,
     Middle,
     Late,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RerollZone {
+    Intermission,
+    Stage(Tier),
 }
 
 fn normalize_stage(stage: &str) -> String {
@@ -106,13 +122,17 @@ fn pick_from_pool(cursor: &mut Option<usize>, pool: &[Track], seed: u64) -> Trac
 
 #[derive(Default)]
 pub(crate) struct Director {
+    is_enabled: bool,
+    reroll_zone: Option<RerollZone>,
     base: Option<String>,
     phase: u32,
     track: Option<Track>,
+    follow_up: Option<Track>,
     intermission_cursor: usize,
     intermission_track: Option<Track>,
     stage_key: Option<(u64, String)>,
     stage_track: Option<Track>,
+    stage_tier: Option<Tier>,
     early_cursor: Option<usize>,
     middle_cursor: Option<usize>,
     late_cursor: Option<usize>,
@@ -122,22 +142,43 @@ impl Director {
     fn reset_active(&mut self) {
         self.base = None;
         self.phase = 0;
+        self.follow_up = None;
+        self.reroll_zone = None;
         self.intermission_track = None;
         self.stage_key = None;
         self.stage_track = None;
+        self.stage_tier = None;
+    }
+
+    fn next_intermission_track(&mut self) -> Track {
+        let chosen = tracks::INTERMISSION[self.intermission_cursor % tracks::INTERMISSION.len()];
+        self.intermission_cursor = self.intermission_cursor.wrapping_add(1);
+        chosen
+    }
+
+    fn pick_tier_track(&mut self, tier: Tier, seed: u64) -> Track {
+        match tier {
+            Tier::Early => pick_from_pool(&mut self.early_cursor, tracks::STAGE_EARLY, seed),
+            Tier::Middle => pick_from_pool(&mut self.middle_cursor, tracks::STAGE_MIDDLE, seed),
+            Tier::Late => pick_from_pool(&mut self.late_cursor, tracks::STAGE_LATE, seed),
+        }
     }
 
     fn pick_stage_track(&mut self, scene: &Scene) -> Option<Track> {
         let normalized = normalize_stage(scene.stage);
         match normalized.as_str() {
             "" | "gilgamesh" => {
+                self.reroll_zone = None;
                 self.stage_key = None;
                 self.stage_track = None;
+                self.stage_tier = None;
                 None
             }
             "bringer" | "bringersdesert" => {
+                self.reroll_zone = None;
                 self.stage_key = None;
                 self.stage_track = None;
+                self.stage_tier = None;
                 Some(tracks::BRINGER_DESERT)
             }
             _ => {
@@ -148,32 +189,23 @@ impl Director {
                             *start_timestamp == scene.stage_start_timestamp && name == scene.stage
                         });
                 if !is_current_stage || self.stage_track.is_none() {
-                    let chosen = match tier_for(scene.progress, scene.stage_number) {
-                        Tier::Early => pick_from_pool(
-                            &mut self.early_cursor,
-                            tracks::STAGE_EARLY,
-                            scene.stage_start_timestamp,
-                        ),
-                        Tier::Middle => pick_from_pool(
-                            &mut self.middle_cursor,
-                            tracks::STAGE_MIDDLE,
-                            scene.stage_start_timestamp,
-                        ),
-                        Tier::Late => pick_from_pool(
-                            &mut self.late_cursor,
-                            tracks::STAGE_LATE,
-                            scene.stage_start_timestamp,
-                        ),
-                    };
+                    let tier = tier_for(scene.progress, scene.stage_number);
+                    let chosen = self.pick_tier_track(tier, scene.stage_start_timestamp);
                     self.stage_key = Some((scene.stage_start_timestamp, scene.stage.to_string()));
                     self.stage_track = Some(chosen);
+                    self.stage_tier = Some(tier);
                 }
+                let active_tier = self
+                    .stage_tier
+                    .unwrap_or_else(|| tier_for(scene.progress, scene.stage_number));
+                self.reroll_zone = Some(RerollZone::Stage(active_tier));
                 self.stage_track
             }
         }
     }
 
     pub(crate) fn update(&mut self, scene: &Scene) -> Option<Cue> {
+        self.is_enabled = scene.is_wanted;
         let (next, follow_up, is_jim_ending) = if scene.is_wanted {
             match scene.mode {
                 Mode::Idle | Mode::Lobby => {
@@ -185,16 +217,16 @@ impl Director {
                     self.phase = 0;
                     self.stage_key = None;
                     self.stage_track = None;
+                    self.stage_tier = None;
+                    self.reroll_zone = Some(RerollZone::Intermission);
                     if self.intermission_track.is_none() {
-                        let chosen = tracks::INTERMISSION
-                            [self.intermission_cursor % tracks::INTERMISSION.len()];
-                        self.intermission_cursor = self.intermission_cursor.wrapping_add(1);
-                        self.intermission_track = Some(chosen);
+                        self.intermission_track = Some(self.next_intermission_track());
                     }
                     (self.intermission_track, None, false)
                 }
                 Mode::Stage => {
                     if let Some(name) = scene.boss {
+                        self.reroll_zone = None;
                         self.intermission_track = None;
                         let (base, phase) = (base_name(name), phase_number(name));
                         if self.base.as_deref() == Some(base) {
@@ -240,6 +272,7 @@ impl Director {
             }
         };
         self.track = next;
+        self.follow_up = follow_up;
         Some(Cue {
             track: next,
             fade_ms,
@@ -247,9 +280,50 @@ impl Director {
         })
     }
 
+    pub(crate) fn active_track(&self) -> Option<Track> {
+        self.track
+    }
+
+    pub(crate) fn follow_up(&self) -> Option<Track> {
+        self.follow_up
+    }
+
+    pub(crate) fn can_reroll(&self) -> bool {
+        self.is_enabled && self.track.is_some() && self.reroll_zone.is_some()
+    }
+
+    pub(crate) fn reroll(&mut self) -> Option<Cue> {
+        if !self.can_reroll() {
+            return None;
+        }
+        let zone = self.reroll_zone?;
+        let current = self.track;
+        let next = match zone {
+            RerollZone::Intermission => {
+                let mut chosen = self.next_intermission_track();
+                if Some(chosen) == current {
+                    chosen = self.next_intermission_track();
+                }
+                self.intermission_track = Some(chosen);
+                chosen
+            }
+            RerollZone::Stage(tier) => {
+                let mut chosen = self.pick_tier_track(tier, 0);
+                if Some(chosen) == current {
+                    chosen = self.pick_tier_track(tier, 0);
+                }
+                self.stage_track = Some(chosen);
+                chosen
+            }
+        };
+        self.track = Some(next);
+        self.follow_up = None;
+        Some(Cue::new(next, FADE_IN_MS))
+    }
+
     #[cfg(test)]
     pub(crate) fn track(&self) -> Option<Track> {
-        self.track
+        self.active_track()
     }
 }
 
@@ -638,5 +712,130 @@ mod tests {
             director.update(&pre_boss),
             Some(play(initial, CROSSFADE_MS))
         );
+    }
+
+    #[test]
+    fn can_reroll_is_true_only_in_intermission_and_standard_pre_boss_stages() {
+        let mut feed = Feed::new();
+        assert!(!feed.director.can_reroll());
+        assert!(feed.tick(true).is_some());
+        assert!(!feed.director.can_reroll());
+
+        assert!(feed.cue("ECLIPTICA - now in lobby").is_none());
+        assert!(!feed.director.can_reroll());
+
+        assert!(feed.cue("ECLIPTICA - now in intermission").is_some());
+        assert!(feed.director.can_reroll());
+
+        assert!(
+            feed.cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.1 as class: Blade")
+                .is_some()
+        );
+        assert!(feed.director.can_reroll());
+
+        assert!(
+            feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.1")
+                .is_some()
+        );
+        assert!(!feed.director.can_reroll());
+
+        assert!(
+            feed.cue("Boss Corus dead, personal damage dealt: ")
+                .is_some()
+        );
+        assert!(!feed.director.can_reroll());
+
+        assert!(
+            feed.cue("ECLIPTICA - now in stage: Stage_Bringer on phase: 0.9 as class: Blade")
+                .is_some()
+        );
+        assert!(!feed.director.can_reroll());
+
+        assert!(
+            feed.cue("ECLIPTICA - now in stage: Stage_Gilgamesh on phase: 1.0 as class: Blade")
+                .is_some()
+        );
+        assert!(!feed.director.can_reroll());
+
+        assert!(
+            feed.cue("ECLIPTICA - now in stage: Stage_Bringer on phase: 0.9 as class: Blade")
+                .is_some()
+        );
+        assert!(
+            feed.cue("ECLIPTICA - now fighting boss: JimBringerPhase3(Clone) on phase: 0.9")
+                .is_some()
+        );
+        assert!(!feed.director.can_reroll());
+        assert!(
+            feed.cue("Boss JimBringerPhase3 dead, personal damage dealt: ")
+                .is_some()
+        );
+        assert!(!feed.director.can_reroll());
+
+        assert!(feed.cue("ECLIPTICA - now in intermission").is_some());
+        assert!(feed.director.can_reroll());
+        assert!(feed.tick(false).is_some());
+        assert!(!feed.director.can_reroll());
+
+        assert!(feed.tick(true).is_some());
+        assert!(feed.director.can_reroll());
+        assert!(feed.cue("[Behaviour] Entering Room: Elsewhere").is_some());
+        assert!(!feed.director.can_reroll());
+    }
+
+    #[test]
+    fn reroll_cycles_all_intermission_and_stage_tier_tracks_without_repeats() {
+        let mut feed = Feed::new();
+        assert!(feed.tick(true).is_some());
+        assert_eq!(feed.director.reroll(), None);
+
+        let first_intermission = feed
+            .cue("ECLIPTICA - now in intermission")
+            .expect("intermission starts")
+            .track
+            .expect("intermission track");
+        let mut seen_intermission = vec![first_intermission];
+        for _ in 0..tracks::INTERMISSION.len() - 1 {
+            let cue = feed.director.reroll().expect("intermission rerolls");
+            assert_eq!(cue.fade_ms, FADE_IN_MS);
+            assert_eq!(cue.follow_up, None);
+            let next = cue.track.expect("next intermission track");
+            assert!(tracks::INTERMISSION.contains(&next));
+            assert_ne!(Some(&next), seen_intermission.last());
+            assert_eq!(feed.director.active_track(), Some(next));
+            assert_eq!(feed.tick(true), None);
+            seen_intermission.push(next);
+        }
+        assert_eq!(seen_intermission.len(), tracks::INTERMISSION.len());
+        let unique_intermission: std::collections::HashSet<_> =
+            seen_intermission.iter().copied().collect();
+        assert_eq!(unique_intermission.len(), tracks::INTERMISSION.len());
+
+        let first_stage = feed
+            .cue("ECLIPTICA - now in stage: Stage_Mid on phase: 0.4 as class: Blade")
+            .expect("stage starts")
+            .track
+            .expect("mid track");
+        assert!(tracks::STAGE_MIDDLE.contains(&first_stage));
+        let mut seen_stage = vec![first_stage];
+        for _ in 0..tracks::STAGE_MIDDLE.len() - 1 {
+            let cue = feed.director.reroll().expect("stage rerolls");
+            assert_eq!(cue.fade_ms, FADE_IN_MS);
+            let next = cue.track.expect("next stage track");
+            assert!(tracks::STAGE_MIDDLE.contains(&next));
+            assert_ne!(Some(&next), seen_stage.last());
+            assert_eq!(feed.director.active_track(), Some(next));
+            assert_eq!(feed.tick(true), None);
+            seen_stage.push(next);
+        }
+        assert_eq!(seen_stage.len(), tracks::STAGE_MIDDLE.len());
+        let unique_stage: std::collections::HashSet<_> = seen_stage.iter().copied().collect();
+        assert_eq!(unique_stage.len(), tracks::STAGE_MIDDLE.len());
+
+        assert!(
+            feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4")
+                .is_some()
+        );
+        assert_eq!(feed.director.reroll(), None);
     }
 }

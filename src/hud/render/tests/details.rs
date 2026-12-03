@@ -430,6 +430,7 @@ fn write_tooltip_wrap_images() {
 
         board_status: 0,
         board_delete: 0,
+        music_track: None,
     };
     let cases = [
         (96, Hit::Party),
@@ -497,10 +498,10 @@ fn write_tooltip_wrap_images() {
                     FONT_TINY,
                     TEXT,
                     DT_CENTER | DT_VCENTER,
-                    text,
+                    &text,
                 );
             } else {
-                renderer.tooltip(near, text, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+                renderer.tooltip(near, &text, LOGICAL_WIDTH, LOGICAL_HEIGHT);
             }
             // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
             unsafe { GdiFlush() };

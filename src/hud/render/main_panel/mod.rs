@@ -4,8 +4,8 @@ use super::frame::{Frame, RunSync};
 use super::hit::{Hit, TooltipContext};
 use super::layout::{
     BODY_OFFSET_Y, CLOSE_BUTTON, CONTENT_WIDTH, DISCORD_DOT, GRAPH_OFFSET_Y, LOG_BUTTON,
-    LOGICAL_HEIGHT, LOGICAL_WIDTH, MARGIN, PARTY_BUTTON, PIN_BUTTON, SETTINGS_BUTTON,
-    STAGES_BUTTON, UPDATE_HIT,
+    LOGICAL_WIDTH, MARGIN, PARTY_BUTTON, PIN_BUTTON, SETTINGS_BUTTON, STAGES_BUTTON, UPDATE_HIT,
+    footer_top,
 };
 use super::theme::{
     ACCENT, AMBER, BACKGROUND, DANGER, DIM, FONT_BIG, FONT_BODY, FONT_BOSS, FONT_LABEL, FONT_TINY,
@@ -22,6 +22,7 @@ use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT, DT_VCENTER
 
 mod boss;
 mod cards;
+mod music_strip;
 mod settings;
 mod splits;
 mod status;
@@ -209,7 +210,9 @@ impl Renderer {
             .view_run
             .zip(frame.view_group)
             .and_then(|(run_index, group_index)| game_state.runs[run_index].page(group_index));
-        self.fill(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT, BACKGROUND);
+        let is_music_on = frame.flags.has(Flag::Music);
+        self.is_music_on = is_music_on;
+        self.fill(0, 0, LOGICAL_WIDTH, self.logical_height, BACKGROUND);
         self.draw_titlebar(frame);
         self.shifted(BODY_OFFSET_Y, || {
             self.draw_status(frame, game_state);
@@ -235,6 +238,9 @@ impl Renderer {
         if frame.flags.has(Flag::SettingsOpen) {
             self.shifted(BODY_OFFSET_Y, || self.draw_settings(frame));
         }
+        if is_music_on {
+            self.draw_music_strip(frame);
+        }
         self.draw_footer(frame);
         if frame.flags.has(Flag::PromptOpen) {
             self.draw_update_prompt(frame);
@@ -256,15 +262,19 @@ impl Renderer {
                     .with(Flag::UsageFailing, frame.flags.has(Flag::UsageFailing))
                     .with(Flag::Board, frame.flags.has(Flag::Board))
                     .with(Flag::PartyOpen, frame.flags.has(Flag::PartyOpen))
-                    .with(Flag::Stages, frame.flags.has(Flag::Stages)),
+                    .with(Flag::Stages, frame.flags.has(Flag::Stages))
+                    .with(Flag::Music, is_music_on)
+                    .with(Flag::MusicFailing, frame.flags.has(Flag::MusicFailing))
+                    .with(Flag::MusicReroll, frame.flags.has(Flag::MusicReroll)),
                 board_status: frame.board_status,
                 board_delete: frame.board_delete,
+                music_track: frame.music_track,
             };
             self.tooltip(
-                hit.bounds(),
-                hit.tip(context),
+                hit.bounds_for(is_music_on),
+                &hit.tip(context),
                 LOGICAL_WIDTH,
-                LOGICAL_HEIGHT,
+                self.logical_height,
             );
         }
         // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
@@ -337,7 +347,7 @@ impl Renderer {
     }
 
     fn draw_footer(&self, frame: &Frame) {
-        let footer_y = LOGICAL_HEIGHT - 26;
+        let footer_y = footer_top(frame.flags.has(Flag::Music)) + 6;
         let vr_color = match frame.vr {
             VrStatus::On => GOOD,
             VrStatus::Off => DIM,

@@ -251,7 +251,7 @@ fn write_ui_tour() {
         let suffix = if dpi == 96 { "" } else { "@2x" };
         for (name, kind, frame) in main_states() {
             let game_state = stage_game_state(kind);
-            let mut renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+            let mut renderer = Renderer::for_main(dpi, frame.flags.has(Flag::Music));
             renderer.draw_main(&game_state, &frame);
             save(&renderer, &format!("{name}{suffix}"));
         }
