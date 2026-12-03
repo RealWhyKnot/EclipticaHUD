@@ -91,8 +91,13 @@ fn settings_hits_sit_inside_the_settings_card() {
         (Hit::WindowDown.bounds(), Hit::WindowDown),
         (Hit::WindowUp.bounds(), Hit::WindowUp),
         (Hit::Sound.bounds(), Hit::Sound),
+        (Hit::SoundVolume.bounds(), Hit::SoundVolume),
+        (Hit::Music.bounds(), Hit::Music),
+        (Hit::MusicVolume.bounds(), Hit::MusicVolume),
         (Hit::Discord.bounds(), Hit::Discord),
         (Hit::Usage.bounds(), Hit::Usage),
+        (Hit::Board.bounds(), Hit::Board),
+        (Hit::BoardDelete.bounds(), Hit::BoardDelete),
     ] {
         let (point_x, point_y, width, height) = bounds;
         assert!(is_settings_hit(hit));

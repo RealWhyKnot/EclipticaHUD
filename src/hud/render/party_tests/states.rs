@@ -233,8 +233,13 @@ fn settings_rows_fit_their_labels() {
             "OPACITY",
             "STAT WINDOW",
             "AGGRO SOUND",
+            "SOUND VOLUME",
+            "OLD MUSIC",
+            "MUSIC VOLUME",
             "DISCORD STATUS",
             "SHARE FIGHT DATA",
+            "LEADERBOARD",
+            "BOARD KILLS",
         ] {
             assert!(
                 renderer.text_width(FONT_LABEL, label) <= label_width,
@@ -247,6 +252,10 @@ fn settings_rows_fit_their_labels() {
                 "{value} at {dpi}"
             );
         }
+        assert!(
+            renderer.text_width(FONT_BOSS, "100%") <= renderer.device_pixels(VOLUME_VALUE.1),
+            "volume 100% at {dpi}"
+        );
         for word in ["On", "Off"] {
             assert!(
                 renderer.text_width(FONT_LABEL, word) + renderer.device_pixels(16)

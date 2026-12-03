@@ -9,10 +9,29 @@ use super::{
     WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WPARAM, app_mut, apply_alpha, apply_size,
     dpi_changed, drag_window, fit_windows, keep_all_on_screen, point, repaint, save_alpha,
     save_board, save_discord, save_log_position, save_music, save_music_volume,
-    save_party_position, save_position, save_scale, save_skipped, save_sound, save_topmost,
-    save_usage, save_window, sync_log, sync_party, sync_topmost, track_leave, update,
+    save_party_position, save_position, save_scale, save_skipped, save_sound, save_sound_volume,
+    save_topmost, save_usage, save_window, sync_log, sync_party, sync_topmost, track_leave, update,
 };
 use crate::hud::flags::Flag;
+
+fn set_volume_at(app: &mut crate::hud::app::App, hit: Hit, cursor_x: i32) -> bool {
+    match hit {
+        Hit::SoundVolume => app.sound_volume_at(cursor_x),
+        Hit::MusicVolume => app.music_volume_at(cursor_x),
+        _ => false,
+    }
+}
+
+fn save_volume_for(app: &crate::hud::app::App, hit: Hit) {
+    match hit {
+        Hit::SoundVolume => {
+            save_sound_volume(app.sound_volume);
+            app.preview_sound_volume();
+        }
+        Hit::MusicVolume => save_music_volume(app.music_volume),
+        _ => {}
+    }
+}
 
 pub(super) unsafe extern "system" fn wndproc(
     hwnd: HWND,
@@ -114,7 +133,9 @@ unsafe fn main_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
             WM_MOUSEMOVE => {
                 let (cursor_x, cursor_y) = point(lparam);
                 if let Some(app) = app_mut(hwnd) {
-                    if app.pressed == Some(Hit::MusicVolume) && app.music_volume_at(cursor_x) {
+                    if let Some(hit) = app.pressed
+                        && set_volume_at(app, hit, cursor_x)
+                    {
                         repaint(app, hwnd);
                     }
                     let over = app.hover_hit(cursor_x, cursor_y);
@@ -157,9 +178,7 @@ unsafe fn main_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
                     {
                         Some(hit) => {
                             app.pressed = Some(hit);
-                            if hit == Hit::MusicVolume {
-                                app.music_volume_at(cursor_x);
-                            }
+                            set_volume_at(app, hit, cursor_x);
                             SetCapture(hwnd);
                             repaint(app, hwnd);
                         }
@@ -184,9 +203,7 @@ unsafe fn main_click(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
                 if let Some(app) = app_mut(hwnd)
                     && let Some(hit) = pressed
                 {
-                    if hit == Hit::MusicVolume {
-                        save_music_volume(app.music_volume);
-                    }
+                    save_volume_for(app, hit);
                     let is_inside = app.enabled_hit(cursor_x, cursor_y) == Some(hit);
                     if is_inside {
                         match hit {
@@ -266,39 +283,55 @@ unsafe fn main_click(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
     }
 }
 
+unsafe fn main_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    // SAFETY: `main_frame` passes on the live window handle and message Windows gave it, and the user data is null or the App that `run` keeps alive.
+    unsafe {
+        let (cursor_x, cursor_y) = point(lparam);
+        let mut position = POINT {
+            x: cursor_x,
+            y: cursor_y,
+        };
+        ScreenToClient(hwnd, &raw mut position);
+        let delta = i32::from(crate::numeric::to_u16((wparam >> 16) & 0xffff).cast_signed());
+        let Some(app) = app_mut(hwnd) else {
+            return;
+        };
+        let over = app.enabled_hit(position.x, position.y);
+        match over {
+            Some(Hit::SoundVolume) if delta != 0 => {
+                if app.step_sound_volume(delta > 0) {
+                    save_sound_volume(app.sound_volume);
+                    app.preview_sound_volume();
+                    repaint(app, hwnd);
+                }
+            }
+            Some(Hit::MusicVolume) if delta != 0 => {
+                if app.step_music_volume(delta > 0) {
+                    save_music_volume(app.music_volume);
+                    repaint(app, hwnd);
+                }
+            }
+            Some(Hit::Splits) if app.split_wheel(delta) => {
+                repaint(app, hwnd);
+            }
+            _ => {}
+        }
+    }
+}
+
 unsafe fn main_frame(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: `wndproc` passes on the live window handle and message Windows gave it, and the user data is null or the App that `run` keeps alive.
     unsafe {
         match message {
             WM_MOUSEWHEEL => {
-                let (cursor_x, cursor_y) = point(lparam);
-                let mut position = POINT {
-                    x: cursor_x,
-                    y: cursor_y,
-                };
-                ScreenToClient(hwnd, &raw mut position);
-                let delta =
-                    i32::from(crate::numeric::to_u16((wparam >> 16) & 0xffff).cast_signed());
-                if let Some(app) = app_mut(hwnd) {
-                    let over = app.enabled_hit(position.x, position.y);
-                    if over == Some(Hit::MusicVolume) && delta != 0 {
-                        if app.step_music_volume(delta > 0) {
-                            save_music_volume(app.music_volume);
-                            repaint(app, hwnd);
-                        }
-                    } else if over == Some(Hit::Splits) && app.split_wheel(delta) {
-                        repaint(app, hwnd);
-                    }
-                }
+                main_wheel(hwnd, wparam, lparam);
                 0
             }
             WM_CAPTURECHANGED => {
                 if let Some(app) = app_mut(hwnd)
                     && let Some(hit) = app.pressed.take()
                 {
-                    if hit == Hit::MusicVolume {
-                        save_music_volume(app.music_volume);
-                    }
+                    save_volume_for(app, hit);
                     repaint(app, hwnd);
                 }
                 0

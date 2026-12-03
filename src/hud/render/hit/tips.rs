@@ -197,6 +197,9 @@ impl Hit {
             Hit::Mute | Hit::Sound => {
                 Cow::Borrowed("Unmute the sound that plays when the boss targets you")
             }
+            Hit::SoundVolume => {
+                Cow::Borrowed("Alert sound volume; drag, click or scroll to change it")
+            }
             Hit::RunPrevious => Cow::Borrowed("Show the previous run"),
             Hit::RunNext => Cow::Borrowed("Show the next run, or the live run after the newest"),
             Hit::FightPrevious => {

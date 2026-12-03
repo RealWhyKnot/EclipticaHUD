@@ -8,12 +8,12 @@ use super::Renderer;
 use super::layout::{
     ALPHA_DOWN_HIT, ALPHA_UP_HIT, BOARD_DELETE_HIT, BOARD_HIT, BODY_OFFSET_Y, CLOSE_BUTTON,
     CLOSE_HIT, DISCORD_DOT, DISCORD_HIT, FIGHT_NEXT_HIT, FIGHT_PREVIOUS_HIT, GRAPH_OFFSET_Y,
-    LOG_BUTTON, LOG_HIT, LOGICAL_WIDTH, MUSIC_HIT, MUSIC_SKIP_HIT, MUSIC_TRACK, MUSIC_TRACK_BOUNDS,
+    LOG_BUTTON, LOG_HIT, LOGICAL_WIDTH, MUSIC_HIT, MUSIC_SKIP_HIT, MUSIC_TRACK_BOUNDS,
     MUSIC_VOLUME_HIT, MUTE_HIT, PARTY_BUTTON, PARTY_HIT, PIN_BUTTON, PIN_HIT, RUN_NEXT_HIT,
     RUN_PREVIOUS_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT, SETTINGS_BUTTON, SETTINGS_CARD, SETTINGS_HIT,
-    SOUND_HIT, SPLITS_CARD, STAGES_BUTTON, TAKEN_CARD_TOP, UPDATE_HIT, UPDATE_LATER_HIT,
-    UPDATE_NOW_HIT, UPDATE_SKIP_HIT, USAGE_HIT, USAGE_NO_HIT, USAGE_YES_HIT, WINDOW_DOWN_HIT,
-    WINDOW_UP_HIT, footer_top,
+    SOUND_HIT, SOUND_VOLUME_HIT, SPLITS_CARD, STAGES_BUTTON, TAKEN_CARD_TOP, UPDATE_HIT,
+    UPDATE_LATER_HIT, UPDATE_NOW_HIT, UPDATE_SKIP_HIT, USAGE_HIT, USAGE_NO_HIT, USAGE_YES_HIT,
+    VOLUME_TRACK, WINDOW_DOWN_HIT, WINDOW_UP_HIT, footer_top,
 };
 
 const TIP_DELAY_MS: u128 = 450;
@@ -72,6 +72,7 @@ pub(crate) enum Hit {
     UsageNo,
     Mute,
     Sound,
+    SoundVolume,
     RunPrevious,
     RunNext,
     FightPrevious,
@@ -217,7 +218,7 @@ impl Hit {
     }
 }
 
-const CONTROL_BOUNDS: [(Hit, (i32, i32, i32, i32)); 19] = [
+const CONTROL_BOUNDS: [(Hit, (i32, i32, i32, i32)); 20] = [
     (Hit::ScaleDown, body(SCALE_DOWN_HIT)),
     (Hit::ScaleUp, body(SCALE_UP_HIT)),
     (Hit::AlphaDown, body(ALPHA_DOWN_HIT)),
@@ -225,6 +226,7 @@ const CONTROL_BOUNDS: [(Hit, (i32, i32, i32, i32)); 19] = [
     (Hit::WindowDown, body(WINDOW_DOWN_HIT)),
     (Hit::WindowUp, body(WINDOW_UP_HIT)),
     (Hit::Sound, body(SOUND_HIT)),
+    (Hit::SoundVolume, body(SOUND_VOLUME_HIT)),
     (Hit::Music, body(MUSIC_HIT)),
     (Hit::MusicVolume, body(MUSIC_VOLUME_HIT)),
     (Hit::Discord, body(DISCORD_HIT)),
@@ -272,12 +274,20 @@ impl Renderer {
             && point_y < self.device_pixels(bounds.1 + bounds.3)
     }
 
-    pub(crate) fn music_slider(&self) -> (i32, i32) {
-        let (track_x, width) = MUSIC_TRACK;
+    fn slider_track(&self) -> (i32, i32) {
+        let (track_x, width) = VOLUME_TRACK;
         (
             self.device_pixels(track_x),
             self.device_pixels(track_x + width) - self.device_pixels(track_x),
         )
+    }
+
+    pub(crate) fn sound_slider(&self) -> (i32, i32) {
+        self.slider_track()
+    }
+
+    pub(crate) fn music_slider(&self) -> (i32, i32) {
+        self.slider_track()
     }
 
     #[cfg(test)]

@@ -4,11 +4,13 @@ mod log_window;
 mod navigation;
 mod party;
 mod settings;
+mod sound;
 #[cfg(test)]
 mod tests;
 mod tick;
 
 pub(crate) use settings::{WINDOW_STEPS, fit_scale};
+pub(crate) use sound::DEFAULT_SOUND_VOLUME;
 
 use crate::discord::{self, Link, Presence};
 use crate::game::state::GameState;
@@ -114,34 +116,17 @@ pub(crate) struct App {
     timer_ms: u32,
     badge: Badge,
     music: crate::music::Player,
+    pub sound_volume: u8,
     pub music_volume: u8,
     last_music_track: Option<&'static str>,
     could_reroll_music: bool,
-}
-
-static BLIP: &[u8] = include_bytes!("../../../assets/target.wav");
-static TOKENS: &[u8] = include_bytes!("../../../assets/tokens.wav");
-static YOU: &[u8] = include_bytes!("../../../assets/target_you.wav");
-
-fn play(wav: &'static [u8]) {
-    let _ = wav;
-    #[cfg(not(test))]
-    // SAFETY: `wav` is a 'static buffer, which SND_ASYNC with SND_MEMORY needs to stay valid while it plays.
-    unsafe {
-        use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
-        PlaySoundW(
-            wav.as_ptr().cast(),
-            std::ptr::null_mut(),
-            SND_ASYNC | SND_MEMORY | SND_NODEFAULT,
-        );
-    }
 }
 
 fn start_flags() -> Flags {
     Flags::default()
         .with(Flag::Tracking, false)
         .with(Flag::Sound, true)
-        .with(Flag::Music, true)
+        .with(Flag::Music, false)
         .with(Flag::Topmost, true)
         .with(Flag::Discord, false)
         .with(Flag::Usage, false)
@@ -252,6 +237,7 @@ impl App {
             timer_ms: 1000,
             badge: Badge::None,
             music: crate::music::Player::default(),
+            sound_volume: DEFAULT_SOUND_VOLUME,
             music_volume: crate::music::DEFAULT_VOLUME,
             last_music_track: None,
             could_reroll_music: false,
@@ -357,9 +343,13 @@ impl App {
             );
         }
         match hit {
-            Hit::Discord | Hit::Sound | Hit::Music | Hit::MusicVolume | Hit::Usage | Hit::Board => {
-                self.flags.has(Flag::SettingsOpen)
-            }
+            Hit::Discord
+            | Hit::Sound
+            | Hit::SoundVolume
+            | Hit::Music
+            | Hit::MusicVolume
+            | Hit::Usage
+            | Hit::Board => self.flags.has(Flag::SettingsOpen),
             Hit::BoardDelete => {
                 self.flags.has(Flag::SettingsOpen) && !self.flags.has(Flag::BoardDeleting)
             }
@@ -529,6 +519,7 @@ impl App {
             | Hit::UpdateNow
             | Hit::UpdateSkip
             | Hit::Splits
+            | Hit::SoundVolume
             | Hit::MusicVolume
             | Hit::Info(_) => false,
         }

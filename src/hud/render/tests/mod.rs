@@ -36,6 +36,7 @@ pub(super) fn frame() -> Frame {
         scale: 1.0,
         scale_max: MAX_SCALE,
         alpha: 100,
+        sound_volume: 100,
         music_volume: 25,
         window: 10,
         flash_progress: 1.0,
@@ -107,8 +108,13 @@ fn is_settings_hit(hit: Hit) -> bool {
             | Hit::WindowDown
             | Hit::WindowUp
             | Hit::Sound
+            | Hit::SoundVolume
+            | Hit::Music
+            | Hit::MusicVolume
             | Hit::Discord
             | Hit::Usage
+            | Hit::Board
+            | Hit::BoardDelete
     )
 }
 

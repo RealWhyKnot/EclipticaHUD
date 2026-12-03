@@ -154,20 +154,26 @@ pub(super) fn save_window(window: u64) {
     write_data("window.txt", window.to_string());
 }
 
+pub(super) fn is_music_on_in(text: &str) -> bool {
+    text.trim() == "1"
+}
+
 pub(super) fn load_music() -> bool {
-    load_text("music.txt").is_none_or(|text| is_sound_on_in(&text))
+    load_text("music.txt").is_some_and(|text| is_music_on_in(&text))
 }
 
 pub(super) fn save_music(is_on: bool) {
     save_flag("music.txt", is_on);
 }
 
-pub(super) fn volume_from(text: &str) -> u8 {
+pub(super) fn volume_from_with_default(text: &str, default: u8) -> u8 {
     text.trim()
         .parse::<u32>()
-        .map_or(crate::music::DEFAULT_VOLUME, |volume| {
-            crate::numeric::to_u8(volume.min(100))
-        })
+        .map_or(default, |volume| crate::numeric::to_u8(volume.min(100)))
+}
+
+pub(super) fn volume_from(text: &str) -> u8 {
+    volume_from_with_default(text, crate::music::DEFAULT_VOLUME)
 }
 
 fn volume_text(volume: u8) -> String {
@@ -180,6 +186,16 @@ pub(super) fn load_music_volume() -> u8 {
 
 pub(super) fn save_music_volume(volume: u8) {
     write_data("music-volume.txt", volume_text(volume));
+}
+
+pub(super) fn load_sound_volume() -> u8 {
+    load_text("sound-volume.txt").map_or(crate::hud::app::DEFAULT_SOUND_VOLUME, |text| {
+        volume_from_with_default(&text, crate::hud::app::DEFAULT_SOUND_VOLUME)
+    })
+}
+
+pub(super) fn save_sound_volume(volume: u8) {
+    write_data("sound-volume.txt", volume_text(volume));
 }
 
 pub(super) fn skipped_from(text: &str) -> Option<String> {
@@ -271,9 +287,18 @@ mod tests {
     }
 
     #[test]
-    fn music_defaults_on_at_a_low_volume_and_round_trips() {
-        assert!(is_sound_on_in(""));
-        assert!(!is_sound_on_in("0"));
+    fn music_defaults_off_at_a_low_volume_and_round_trips() {
+        assert!(data_file("music.txt").is_some_and(|path| path.ends_with("music.txt")));
+        for (text, is_on) in [
+            ("", false),
+            ("0", false),
+            ("0\n", false),
+            ("garbage", false),
+            ("1", true),
+            (" 1\r\n", true),
+        ] {
+            assert_eq!(is_music_on_in(text), is_on, "{text:?}");
+        }
         assert_eq!(volume_from(""), 25);
         assert_eq!(volume_from("garbage"), 25);
         assert_eq!(volume_from("-3"), 25);
@@ -286,6 +311,21 @@ mod tests {
         assert!(
             data_file("music-volume.txt").is_some_and(|path| path.ends_with("music-volume.txt"))
         );
+    }
+
+    #[test]
+    fn sound_volume_defaults_full_and_round_trips() {
+        let default = crate::hud::app::DEFAULT_SOUND_VOLUME;
+        assert_eq!(default, 100);
+        assert!(
+            data_file("sound-volume.txt").is_some_and(|path| path.ends_with("sound-volume.txt"))
+        );
+        assert_eq!(volume_from_with_default("", default), 100);
+        assert_eq!(volume_from_with_default("abc", default), 100);
+        assert_eq!(volume_from_with_default("40", default), 40);
+        assert_eq!(volume_from_with_default(" 40\r\n", default), 40);
+        assert_eq!(volume_from_with_default("0", default), 0);
+        assert_eq!(volume_from_with_default("250", default), 100);
     }
 
     #[test]

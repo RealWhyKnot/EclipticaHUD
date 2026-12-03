@@ -31,6 +31,7 @@ pub(crate) struct Frame {
     pub scale: f32,
     pub scale_max: f32,
     pub alpha: u8,
+    pub sound_volume: u8,
     pub music_volume: u8,
     pub window: u64,
     pub flash_progress: f32,

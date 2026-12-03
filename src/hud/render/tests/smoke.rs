@@ -304,23 +304,19 @@ fn info_regions_stay_apart() {
         }
     }
     let renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    let closed =
+        |point_x, point_y| renderer.hit_test_where(point_x, point_y, |hit| !is_settings_hit(hit));
     assert!(Hit::Log.is_clickable());
-    assert_eq!(renderer.hit_test(150, 36), Some(Hit::Info(Info::Status)));
-    assert_eq!(renderer.hit_test(200, 30), Some(Hit::Party));
-    assert_eq!(renderer.hit_test(200, 40), Some(Hit::Info(Info::Status)));
-    assert_eq!(renderer.hit_test(150, 295), Some(Hit::Info(Info::LastKill)));
-    assert_eq!(
-        renderer.hit_test(200, 250),
-        Some(Hit::Info(Info::DealtGraph))
-    );
-    assert_eq!(renderer.hit_test(30, 200), Some(Hit::Info(Info::Dealt(0))));
-    assert_eq!(
-        renderer.hit_test(300, 470),
-        Some(Hit::Info(Info::TakenMore(2)))
-    );
-    assert_eq!(renderer.hit_test(320, 200), Some(Hit::Stages));
-    assert_eq!(renderer.hit_test(300, 205), Some(Hit::Info(Info::Dealt(2))));
-    assert_eq!(renderer.hit_test(260, 205), Some(Hit::Info(Info::Dealt(2))));
+    assert_eq!(closed(150, 36), Some(Hit::Info(Info::Status)));
+    assert_eq!(closed(200, 30), Some(Hit::Party));
+    assert_eq!(closed(200, 40), Some(Hit::Info(Info::Status)));
+    assert_eq!(closed(150, 295), Some(Hit::Info(Info::LastKill)));
+    assert_eq!(closed(200, 250), Some(Hit::Info(Info::DealtGraph)));
+    assert_eq!(closed(30, 200), Some(Hit::Info(Info::Dealt(0))));
+    assert_eq!(closed(300, 470), Some(Hit::Info(Info::TakenMore(2))));
+    assert_eq!(closed(320, 200), Some(Hit::Stages));
+    assert_eq!(closed(300, 205), Some(Hit::Info(Info::Dealt(2))));
+    assert_eq!(closed(260, 205), Some(Hit::Info(Info::Dealt(2))));
     let only_splits =
         |left, top| renderer.hit_test_where(left, top, |hit| matches!(hit, Hit::Splits));
     assert_eq!(only_splits(20, 196), Some(Hit::Splits));
@@ -412,6 +408,10 @@ fn board_tooltips_follow_its_state() {
     assert!(Hit::ScaleUp.tip(context).contains("bigger"));
     assert!(Hit::Mute.tip(context).starts_with("Unmute"));
     assert_eq!(Hit::Sound.tip(context), Hit::Mute.tip(context));
+    let sound_volume_tip = Hit::SoundVolume.tip(context);
+    assert!(sound_volume_tip.contains("volume"));
+    assert!(sound_volume_tip.chars().count() <= 70);
+    assert!(!sound_volume_tip.contains(['\u{2013}', '\u{2014}']));
     assert!(Hit::Party.tip(context).starts_with("Open"));
     assert!(
         Hit::Party

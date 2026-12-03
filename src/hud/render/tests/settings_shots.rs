@@ -113,22 +113,22 @@ fn settings_nodes(frame: &Frame) -> Vec<Node> {
         };
         nodes.push(texted("toggle", bounds, (word, FONT_LABEL, ink), is_usable));
     }
-    let volume_y = MUSIC_VOLUME_HIT.1;
-    nodes.push(label(volume_y, "MUSIC VOLUME"));
-    let (track_x, track_width) = MUSIC_TRACK;
-    nodes.push(node(
-        "slider",
-        (track_x, volume_y, track_width, 24),
-        is_usable,
-    ));
-    let (music_x, music_width) = MUSIC_VALUE;
-    let value = format!("{}%", frame.music_volume);
-    nodes.push(texted(
-        "text",
-        (music_x, volume_y, music_width, 24),
-        (&value, FONT_BOSS, TEXT),
-        false,
-    ));
+    let (track_x, track_width) = VOLUME_TRACK;
+    let (value_x, value_width) = VOLUME_VALUE;
+    for (name, row_y, volume) in [
+        ("SOUND VOLUME", SOUND_VOLUME_HIT.1, frame.sound_volume),
+        ("MUSIC VOLUME", MUSIC_VOLUME_HIT.1, frame.music_volume),
+    ] {
+        nodes.push(label(row_y, name));
+        nodes.push(node("slider", (track_x, row_y, track_width, 24), is_usable));
+        let value = format!("{}%", volume.min(100));
+        nodes.push(texted(
+            "text",
+            (value_x, row_y, value_width, 24),
+            (&value, FONT_BOSS, TEXT),
+            false,
+        ));
+    }
     nodes.push(label(BOARD_DELETE_HIT.1, "BOARD KILLS"));
     nodes.push(texted(
         "button",
@@ -179,7 +179,7 @@ fn dump(renderer: &Renderer, frame: &Frame, source: &str) -> String {
             );
             let text_x = match node_item.role {
                 "label" => left,
-                "text" if node_item.bounds.0 == MUSIC_VALUE.0 => left + width - text_width,
+                "text" if node_item.bounds.0 == VOLUME_VALUE.0 => left + width - text_width,
                 _ => left + (width - text_width) / 2,
             };
             let back = if node_item.role == "toggle" && *ink == BACKGROUND {
@@ -233,6 +233,7 @@ fn write_settings_images() {
             "dragging",
             Frame {
                 flags: open_flags,
+                sound_volume: 65,
                 music_volume: 70,
                 hover: Some(Hit::MusicVolume),
                 pressed: Some(Hit::MusicVolume),
@@ -243,6 +244,7 @@ fn write_settings_images() {
             "failing",
             Frame {
                 flags: open_flags.with(Flag::MusicFailing, true),
+                sound_volume: 0,
                 music_volume: 0,
                 ..frame()
             },
@@ -250,7 +252,8 @@ fn write_settings_images() {
         (
             "off",
             Frame {
-                flags: open_flags.with(Flag::Music, false),
+                flags: open_flags.with(Flag::Sound, false).with(Flag::Music, false),
+                sound_volume: 100,
                 music_volume: 100,
                 ..frame()
             },

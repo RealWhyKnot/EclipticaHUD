@@ -463,7 +463,7 @@ fn usage_question_waits_its_turn_and_saves_the_answer() {
 fn boss_music_follows_the_fight_and_respects_the_switch() {
     let mut app = headless();
     app.watch.path = Some(std::path::PathBuf::from("output_log.txt"));
-    assert!(app.flags.has(Flag::Music));
+    assert!(!app.flags.has(Flag::Music));
     assert_eq!(app.music_volume, crate::music::DEFAULT_VOLUME);
     app.game_state.feed(&format!(
         "{LINE_PREFIX}ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade"
@@ -472,6 +472,9 @@ fn boss_music_follows_the_fight_and_respects_the_switch() {
         "{LINE_PREFIX}ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"
     ));
     app.drive_music();
+    assert_eq!(app.music_track(), None);
+    app.set_music(true);
+    assert!(app.flags.has(Flag::Music));
     assert_eq!(app.music_track(), Some("_ysPpT7-f4o"));
     app.game_state.feed(&format!(
         "{LINE_PREFIX}Local controller dead, switching off."
@@ -502,9 +505,47 @@ fn boss_music_follows_the_fight_and_respects_the_switch() {
 }
 
 #[test]
+fn sound_volume_clamps_steps_and_tracks_slider() {
+    let mut app = headless();
+    assert_eq!(app.sound_volume, crate::hud::app::DEFAULT_SOUND_VOLUME);
+    assert_eq!(app.sound_volume, 100);
+    assert!(!app.is_hit_enabled(Hit::SoundVolume));
+    app.activate(Hit::Settings);
+    assert!(app.is_hit_enabled(Hit::SoundVolume));
+    let (track_left, track_width) = app.renderer.sound_slider();
+    let center = crate::hud::render::SOUND_VOLUME_HIT;
+    assert_eq!(
+        app.enabled_hit(
+            center.0 + center.2 / 2,
+            center.1 + BODY_OFFSET_Y + center.3 / 2
+        ),
+        Some(Hit::SoundVolume)
+    );
+    assert!(!app.activate(Hit::SoundVolume));
+    assert!(app.sound_volume_at(track_left + track_width / 2));
+    assert_eq!(app.sound_volume, 50);
+    assert!(app.step_sound_volume(true));
+    assert_eq!(app.sound_volume, 55);
+    assert!(app.step_sound_volume(false));
+    assert_eq!(app.sound_volume, 50);
+    assert!(app.set_sound_volume(140));
+    assert_eq!(app.sound_volume, 100);
+    assert!(!app.step_sound_volume(true));
+    assert!(app.set_sound_volume(0));
+    assert!(!app.step_sound_volume(false));
+}
+
+#[test]
 fn music_strip_resizes_window_and_rerolls_on_skip_click() {
     let mut app = headless();
     app.watch.path = Some(std::path::PathBuf::from("output_log.txt"));
+    assert!(!app.flags.has(Flag::Music));
+    assert_eq!(app.logical_height(), LOGICAL_HEIGHT);
+    assert_eq!(app.renderer.height, LOGICAL_HEIGHT);
+    assert!(!app.is_hit_enabled(Hit::MusicSkip));
+    assert!(!app.is_hit_enabled(Hit::Info(Info::MusicTrack)));
+
+    app.set_music(true);
     assert_eq!(app.logical_height(), main_logical_height(true));
     assert_eq!(app.renderer.height, main_logical_height(true));
 

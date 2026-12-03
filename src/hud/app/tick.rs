@@ -1,8 +1,9 @@
+use super::App;
 use super::animation::{
     ANIMATION_MS, DELETE_ARM, FADE_MS, FLASH_MS, SLIDE_MS, TAKEN_FLASH_MS, THUMB_HOLD_MS, WARN_MS,
     approach, approach_rate, timed,
 };
-use super::{App, BLIP, TOKENS, YOU, play};
+use super::sound::{BLIP, TOKENS, YOU, play};
 use crate::discord;
 use crate::hud::flags::{Flag, Flags};
 use crate::hud::render::{Environment, Frame, LogHit};
@@ -69,6 +70,7 @@ impl App {
             scale: self.shown_scale(),
             scale_max: self.scale_max(),
             alpha: self.alpha,
+            sound_volume: self.sound_volume,
             music_volume: self.music_volume,
             window: self.game_state.effective_window(),
             flash_progress: timed(self.flash_at, FLASH_MS),
@@ -252,11 +254,14 @@ impl App {
             if self.game_state.target.is_some() {
                 self.flash_at = Some(Instant::now());
                 if self.flags.has(Flag::Sound) {
-                    play(if self.game_state.is_targeting_me() {
-                        YOU
-                    } else {
-                        BLIP
-                    });
+                    play(
+                        if self.game_state.is_targeting_me() {
+                            YOU
+                        } else {
+                            BLIP
+                        },
+                        self.sound_volume,
+                    );
                 }
             }
         }
@@ -265,7 +270,7 @@ impl App {
             if self.flags.has(Flag::Primed) {
                 self.warning_at = Some(Instant::now());
                 if self.flags.has(Flag::Sound) {
-                    play(TOKENS);
+                    play(TOKENS, self.sound_volume);
                 }
             }
         }

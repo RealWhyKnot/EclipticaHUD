@@ -58,10 +58,10 @@ use placement::{
 };
 use store::{
     alpha_from, board_forgotten, board_from, board_key, data_file, is_usage_answered, load_board,
-    load_discord, load_music, load_music_volume, load_party, load_skipped, load_sound, load_text,
-    load_topmost, load_usage, save_alpha, save_board, save_discord, save_music, save_music_volume,
-    save_party, save_scale, save_skipped, save_sound, save_topmost, save_usage, save_window,
-    scale_from, window_from, write_data,
+    load_discord, load_music, load_music_volume, load_party, load_skipped, load_sound,
+    load_sound_volume, load_text, load_topmost, load_usage, save_alpha, save_board, save_discord,
+    save_music, save_music_volume, save_party, save_scale, save_skipped, save_sound,
+    save_sound_volume, save_topmost, save_usage, save_window, scale_from, window_from, write_data,
 };
 use window::{
     MOVING, app_mut, apply_alpha, apply_dwm, apply_size, dpi_changed, drag_window, fit_windows,
@@ -102,6 +102,7 @@ pub(crate) fn run() {
         let dpi = GetDpiForSystem();
         let mut app = App::new(dpi);
         app.flags.set(Flag::Sound, load_sound());
+        app.set_sound_volume(load_sound_volume());
         app.flags.set(Flag::Topmost, load_topmost());
         app.set_music(load_music());
         app.set_music_volume(load_music_volume());

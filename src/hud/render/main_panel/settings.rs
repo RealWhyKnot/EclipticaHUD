@@ -3,9 +3,9 @@ use super::super::frame::Frame;
 use super::super::hit::{DELETE_ARMED, DELETE_BUSY, Hit};
 use super::super::layout::{
     ALPHA_DOWN_HIT, ALPHA_UP_HIT, BOARD_DELETE_HIT, BOARD_HIT, DISCORD_HIT, MARGIN, MAX_ALPHA,
-    MAX_WINDOW, MIN_ALPHA, MIN_SCALE, MIN_WINDOW, MUSIC_HIT, MUSIC_TRACK, MUSIC_VALUE,
-    MUSIC_VOLUME_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT, SETTING_VALUE, SETTINGS_CARD, SOUND_HIT,
-    USAGE_HIT, WINDOW_DOWN_HIT, WINDOW_UP_HIT,
+    MAX_WINDOW, MIN_ALPHA, MIN_SCALE, MIN_WINDOW, MUSIC_HIT, MUSIC_VOLUME_HIT, SCALE_DOWN_HIT,
+    SCALE_UP_HIT, SETTING_VALUE, SETTINGS_CARD, SOUND_HIT, SOUND_VOLUME_HIT, USAGE_HIT,
+    VOLUME_TRACK, VOLUME_VALUE, WINDOW_DOWN_HIT, WINDOW_UP_HIT,
 };
 use super::super::theme::{
     ACCENT, AMBER, BACKGROUND, CARD, CARD_HIGHLIGHT, DANGER, DIM, EDGE, FONT_BOSS, FONT_LABEL,
@@ -21,7 +21,20 @@ impl Renderer {
         self.draw_steppers(frame);
         self.draw_toggles(frame);
         self.status_dots(frame);
-        self.volume_slider(frame);
+        self.volume_slider(
+            frame,
+            SOUND_VOLUME_HIT.1,
+            "SOUND VOLUME",
+            Hit::SoundVolume,
+            frame.sound_volume,
+        );
+        self.volume_slider(
+            frame,
+            MUSIC_VOLUME_HIT.1,
+            "MUSIC VOLUME",
+            Hit::MusicVolume,
+            frame.music_volume,
+        );
         self.setting_label(BOARD_DELETE_HIT.1, "BOARD KILLS");
         self.delete_button(frame);
     }
@@ -179,14 +192,12 @@ impl Renderer {
         );
     }
 
-    fn volume_slider(&self, frame: &Frame) {
-        let row_y = MUSIC_VOLUME_HIT.1;
-        self.setting_label(row_y, "MUSIC VOLUME");
-        let (track_x, track_width) = MUSIC_TRACK;
+    fn volume_slider(&self, frame: &Frame, row_y: i32, label: &str, hit: Hit, volume: u8) {
+        self.setting_label(row_y, label);
+        let (track_x, track_width) = VOLUME_TRACK;
         let is_usable = !frame.flags.has(Flag::PromptOpen);
-        let is_active = is_usable
-            && (frame.hover == Some(Hit::MusicVolume) || frame.pressed == Some(Hit::MusicVolume));
-        let fraction = f32::from(frame.music_volume.min(100)) / 100.0;
+        let is_active = is_usable && (frame.hover == Some(hit) || frame.pressed == Some(hit));
+        let fraction = f32::from(volume.min(100)) / 100.0;
         let (fill, knob) = match (is_usable, is_active) {
             (false, _) => (INK_OFF, INK_OFF),
             (true, false) => (ACCENT, TEXT),
@@ -202,14 +213,14 @@ impl Renderer {
             knob_diameter,
             knob,
         );
-        let (value_x, value_width) = MUSIC_VALUE;
+        let (value_x, value_width) = VOLUME_VALUE;
         let ink = if is_usable { TEXT } else { INK_OFF };
         self.text_in_bounds(
             (value_x, row_y, value_width, 24),
             FONT_BOSS,
             ink,
             DT_RIGHT | DT_VCENTER,
-            &format!("{}%", frame.music_volume.min(100)),
+            &format!("{}%", volume.min(100)),
         );
     }
 

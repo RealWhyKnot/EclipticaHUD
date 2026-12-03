@@ -7,7 +7,15 @@ const SCALE_STEP: f32 = 0.1;
 pub(super) const ALPHA_STEP: u8 = 10;
 pub(crate) const WINDOW_STEPS: [u64; 12] = [3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30];
 
-const MUSIC_STEP: u8 = 5;
+const VOLUME_STEP: u8 = 5;
+
+fn step_volume(current: u8, is_up: bool) -> u8 {
+    if is_up {
+        current.saturating_add(VOLUME_STEP)
+    } else {
+        current.saturating_sub(VOLUME_STEP)
+    }
+}
 
 pub(crate) fn volume_at(track: (i32, i32), cursor_x: i32) -> u8 {
     let (left, width) = track;
@@ -66,6 +74,27 @@ impl App {
         }
     }
 
+    pub(crate) fn set_sound_volume(&mut self, volume: u8) -> bool {
+        let volume = volume.min(100);
+        let has_changed = volume != self.sound_volume;
+        self.sound_volume = volume;
+        has_changed
+    }
+
+    pub(crate) fn sound_volume_at(&mut self, left: i32) -> bool {
+        self.set_sound_volume(volume_at(self.renderer.sound_slider(), left))
+    }
+
+    pub(crate) fn step_sound_volume(&mut self, is_up: bool) -> bool {
+        self.set_sound_volume(step_volume(self.sound_volume, is_up))
+    }
+
+    pub(crate) fn preview_sound_volume(&self) {
+        if self.flags.has(Flag::Sound) {
+            super::sound::play(super::sound::BLIP, self.sound_volume);
+        }
+    }
+
     pub(crate) fn set_music_volume(&mut self, volume: u8) -> bool {
         let volume = volume.min(100);
         let has_changed = volume != self.music_volume;
@@ -84,12 +113,7 @@ impl App {
     }
 
     pub(crate) fn step_music_volume(&mut self, is_up: bool) -> bool {
-        let next = if is_up {
-            self.music_volume.saturating_add(MUSIC_STEP)
-        } else {
-            self.music_volume.saturating_sub(MUSIC_STEP)
-        };
-        self.set_music_volume(next)
+        self.set_music_volume(step_volume(self.music_volume, is_up))
     }
 
     pub(super) fn drive_music(&mut self) -> bool {
