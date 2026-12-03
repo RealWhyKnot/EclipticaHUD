@@ -29,7 +29,7 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
     (
         "0-jvmh_lMXI",
         TrackInfo {
-            title: "Oxygene, Pt. 6",
+            title: "Oxygène, Pt. 6",
             artist: "Jean-Michel Jarre",
         },
     ),
@@ -93,7 +93,7 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
         "0OAPf23pw8g",
         TrackInfo {
             title: "Equinoxe, Pt. 7",
-            artist: "Jean-Michel Jarre",
+            artist: "Glenn Main",
         },
     ),
     (
@@ -225,7 +225,7 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
     (
         "MeZ6ECW4tWk",
         TrackInfo {
-            title: "喚呼、我が浪漫の道よ",
+            title: "嗚呼、我が浪漫の道よ",
             artist: "PelleK",
         },
     ),
@@ -258,10 +258,38 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
         },
     ),
     (
+        "L5q4uYj-gyg",
+        TrackInfo {
+            title: "Tenebre Rosso Sangue",
+            artist: "Keygen Church",
+        },
+    ),
+    (
+        "9E0xFvFCUTM",
+        TrackInfo {
+            title: "ORDER",
+            artist: "Heaven Pierce Her",
+        },
+    ),
+    (
+        "opvuEVpl_PM",
+        TrackInfo {
+            title: "Universal Collapse",
+            artist: "DM DOKURO",
+        },
+    ),
+    (
         "eICijnr1k_I",
         TrackInfo {
             title: "Devil Trigger",
             artist: "Casey Edwards",
+        },
+    ),
+    (
+        "8rEw9sCwo8E",
+        TrackInfo {
+            title: "Roar of the Jungle Dragon",
+            artist: "DM DOKURO",
         },
     ),
     (
@@ -426,6 +454,20 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
         },
     ),
     (
+        "FkGcXc4XeIA",
+        TrackInfo {
+            title: "Steel Haze (Rusted Pride)",
+            artist: "Kota Hoshino",
+        },
+    ),
+    (
+        "T928kJvqTlo",
+        TrackInfo {
+            title: "The Only Thing I Know For Real",
+            artist: "Jamie Christopherson",
+        },
+    ),
+    (
         "BQ9KWyufjCU",
         TrackInfo {
             title: "Dawnseeker Battle Theme",
@@ -486,6 +528,13 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
         TrackInfo {
             title: "A Stranger I Remain",
             artist: "Metal Gear Rising OST",
+        },
+    ),
+    (
+        "SYUHaf0BxFo",
+        TrackInfo {
+            title: "The Stains of Time",
+            artist: "Jamie Christopherson",
         },
     ),
 ];

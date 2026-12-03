@@ -76,6 +76,7 @@ fn known_boss(id: &str) -> Option<&'static str> {
         "Obisidus" => "Irides",
         "ManalyteAncient" => "Abaddon",
         "Hakli" => "Ha'Kli",
+        "NXObsidian" => "NX-Obsidian",
         _ => return None,
     })
 }
@@ -133,9 +134,12 @@ pub(crate) fn stage_name(internal: &str) -> &str {
     match internal {
         "BalboaRuins" => "Balboa Ruins",
         "Bringer" => "Bringer's Desert",
+        "CalamityPalaceV2" => "Calamity Palace 2",
         "CopiedCity" => "Copied City",
+        "CrystalMines" => "Crystal Mines",
         "GMBigcity" => "GM_BigCity",
         "GMFuncFlat" => "GM_Func_Flat",
+        "GMFuncFlat3" => "GM_Func_Flat_3",
         "LostElysia" => "Lost Elysia",
         "OuterHeven" => "Outer Heven",
         "ProtoColony" => "Proto Colony",
@@ -165,10 +169,14 @@ mod tests {
         assert_eq!(boss_name("ManalyteAncient"), "Abaddon");
         assert_eq!(boss_name("Kodama"), "Kodama");
         assert_eq!(boss_name("Hakli"), "Ha'Kli");
+        assert_eq!(boss_name("NXObsidian"), "NX-Obsidian");
         assert_eq!(boss_name("Gilgamesh"), "Gilgamesh");
         assert_eq!(stage_name("OuterHeven"), "Outer Heven");
         assert_eq!(stage_name("Hallow"), "Hallow");
         assert_eq!(stage_name("GMBigcity"), "GM_BigCity");
+        assert_eq!(stage_name("CalamityPalaceV2"), "Calamity Palace 2");
+        assert_eq!(stage_name("CrystalMines"), "Crystal Mines");
+        assert_eq!(stage_name("GMFuncFlat3"), "GM_Func_Flat_3");
         assert_eq!(stage_name("Hall of Beginnings"), "Hall of Beginnings");
     }
 

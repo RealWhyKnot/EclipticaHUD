@@ -61,6 +61,8 @@ pub(crate) enum Event {
         updated_at: String,
         label: String,
     },
+    MusicFade(u8),
+    Immobile(bool),
     WorldLine(String),
 }
 
@@ -116,6 +118,8 @@ impl Event {
             Event::PlayerLeft { .. } => "player_left",
             Event::Spectator => "spectator",
             Event::WorldMeta { .. } => "world_meta",
+            Event::MusicFade(_) => "music_fade",
+            Event::Immobile(_) => "immobile",
             Event::WorldLine(_) => "world_line",
         }
     }
@@ -276,6 +280,11 @@ fn parse_mode(message: &str) -> Option<Event> {
             name: name.to_string(),
         });
     }
+    if let Some(rest) = message.strip_prefix("fading out music ") {
+        let trimmed = rest.trim();
+        let channel = trimmed.strip_prefix('#').unwrap_or(trimmed);
+        return Some(Event::MusicFade(channel.parse().ok()?));
+    }
     None
 }
 
@@ -308,6 +317,16 @@ fn parse_room(message: &str) -> Option<Event> {
     }
     if message.trim_end() == "Local controller dead, switching off." {
         return Some(Event::PlayerDead);
+    }
+    if let Some(rest) =
+        message.strip_prefix("[VRCVrIkController] [IK Debug Log] Immobile status changed to: ")
+    {
+        let is_immobile = match rest.trim_end() {
+            "True" => true,
+            "False" => false,
+            _ => return None,
+        };
+        return Some(Event::Immobile(is_immobile));
     }
     None
 }
@@ -791,7 +810,6 @@ mod tests {
             "Backup Active, swapping...",
             "No backup active, creating new.",
             "Advancing Stage Progress to: 5",
-            "fading out music #3",
             "ENEMY Kakarot INTRO SLAP.",
             "ECLIPTICA MASTER Setting SESSION ID to 2505",
             "spawn token, Maybe, 5",
@@ -860,6 +878,43 @@ mod tests {
         );
         assert_eq!(
             parse_message("[LocalizationHandler] Key \"upg_slash\""),
+            None
+        );
+    }
+
+    #[test]
+    fn music_fade_and_immobile() {
+        let hashed = parse_message("fading out music #3").expect("hashed fade");
+        assert_eq!(hashed, Event::MusicFade(3));
+        assert_eq!(hashed.label(), "music_fade");
+        for (line, channel) in [
+            ("fading out music 1", 1),
+            ("fading out music 2", 2),
+            ("fading out music 3", 3),
+            ("fading out music 6\r", 6),
+            ("fading out music 7", 7),
+        ] {
+            assert_eq!(
+                parse_message(line),
+                Some(Event::MusicFade(channel)),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            parse_message("fading out music soon"),
+            Some(Event::WorldLine("fading out music soon".into()))
+        );
+        let locked =
+            parse_message("[VRCVrIkController] [IK Debug Log] Immobile status changed to: True\r")
+                .expect("immobile true");
+        assert_eq!(locked, Event::Immobile(true));
+        assert_eq!(locked.label(), "immobile");
+        assert_eq!(
+            parse_message("[VRCVrIkController] [IK Debug Log] Immobile status changed to: False"),
+            Some(Event::Immobile(false))
+        );
+        assert_eq!(
+            parse_message("[VRCVrIkController] [IK Debug Log] Immobile status changed to: Maybe"),
             None
         );
     }

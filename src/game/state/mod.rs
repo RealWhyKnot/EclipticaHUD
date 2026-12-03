@@ -51,6 +51,7 @@ pub(crate) enum Mode {
 
 pub(crate) const DEFAULT_WINDOW: u64 = 10;
 pub(crate) const TOKEN_ALERT_SECS: u64 = 8;
+pub(super) const FADE_OUT_TIMEOUT_SECS: u64 = 15;
 
 #[derive(Default)]
 struct Seen {
@@ -64,6 +65,24 @@ enum SessionOrigin {
     #[default]
     Fresh,
     Rejoin,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BossCutscene {
+    #[default]
+    None,
+    Intro {
+        since: u64,
+        has_locked: bool,
+    },
+    Death,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MusicCues {
+    pub is_immobile: bool,
+    pub fading_out_since: Option<u64>,
+    pub boss_cutscene: BossCutscene,
 }
 
 #[derive(Default)]
@@ -160,6 +179,7 @@ pub(crate) struct GameState {
     pending_kill: Option<KillSummary>,
     dead_until: u64,
     dying: Dying,
+    pub music_cues: MusicCues,
     last_timestamp: u64,
     sequence: u64,
     pub has_changed: bool,
@@ -276,6 +296,30 @@ impl GameState {
         Some((self.tokens_got.min(total), total))
     }
 
+    pub(crate) fn is_fading_out_at(&self, now: u64) -> bool {
+        self.music_cues
+            .fading_out_since
+            .is_some_and(|since| now <= since.saturating_add(FADE_OUT_TIMEOUT_SECS))
+    }
+
+    pub(crate) fn is_boss_intro_at(&self, now: u64) -> bool {
+        match self.music_cues.boss_cutscene {
+            BossCutscene::Intro { since, has_locked } => {
+                now <= since.saturating_add(if has_locked { 45 } else { 2 })
+            }
+            BossCutscene::None | BossCutscene::Death => false,
+        }
+    }
+
+    pub(crate) fn is_boss_death_cutscene(&self) -> bool {
+        self.music_cues.boss_cutscene == BossCutscene::Death
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_timestamp(&self) -> u64 {
+        self.last_timestamp
+    }
+
     pub(crate) fn is_dead(&self, now: u64) -> bool {
         now < self.dead_until
     }
@@ -334,8 +378,8 @@ impl GameState {
         self.expire_pending(timestamp);
         self.poll_token_alert(timestamp);
         let event = parse_message(message);
-        let mut is_kept = event.is_some();
-        if !matches!(event, Some(Event::PlayerDead))
+        let mut is_kept = event.is_some() && !matches!(event, Some(Event::Immobile(_)));
+        if !matches!(event, Some(Event::PlayerDead | Event::Immobile(_)))
             && self.alive_since.is_none()
             && self.last_death.is_some_and(|death| timestamp > death)
         {

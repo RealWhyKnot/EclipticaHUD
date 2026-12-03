@@ -82,8 +82,14 @@ impl Mixer {
         true
     }
 
-    pub(crate) fn has(&self, track: Track) -> bool {
+    fn has(&self, track: Track) -> bool {
         self.voices.iter().any(|voice| voice.track == track)
+    }
+
+    pub(crate) fn is_active(&self, track: Track) -> bool {
+        self.voices.iter().any(|voice| {
+            voice.track == track && voice.step > 0.0 && !voice.is_failed && !voice.is_finished
+        })
     }
 
     pub(crate) fn play(&mut self, track: Track, clip: Arc<Clip>, fade_ms: u32) {
@@ -377,8 +383,10 @@ mod tests {
         let fading_clip = Arc::new(Clip::default());
         fading_clip.append(&ramp(3_000));
         mixer.play(active_track, Arc::clone(&fading_clip), 0);
+        assert!(mixer.is_active(active_track));
         assert_eq!(mixer.render(&mut out), None);
         mixer.fade_all(1000);
+        assert!(!mixer.is_active(active_track));
         fading_clip.fail();
         assert_eq!(mixer.render(&mut out), None);
         assert!(mixer.is_silent());

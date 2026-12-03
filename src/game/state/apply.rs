@@ -93,8 +93,23 @@ impl GameState {
             Event::EnemySpawn { slot, kind } => self.enemy_spawn(timestamp, slot, kind),
             Event::EnemyRetire(slot) => self.enemy_retire(timestamp, slot),
             Event::EnemyName(name) => self.enemy_name(timestamp, &name),
+            Event::MusicFade(channel) => self.music_fade(timestamp, channel),
+            Event::Immobile(is_immobile) => self.immobile(timestamp, is_immobile),
             Event::PlayerDead | Event::WorldLine(_) => {}
         }
+    }
+
+    fn reset_live_fight(&mut self, timestamp: u64, stage_deaths: u32) {
+        self.dying.is_cursed = stage_deaths >= 2;
+        self.fight_start = timestamp;
+        self.fight_damage = 0;
+        self.fight_taken = 0;
+        self.fight_hits = 0;
+        self.fight_max_hit = 0;
+        self.fight_max_dealt = 0;
+        self.fight_attacks.clear();
+        self.fight_roster = self.roster.len();
+        self.pending_end_totals = None;
     }
 
     fn boss_fight(&mut self, timestamp: u64, name: String, phase: &str) {
@@ -121,6 +136,7 @@ impl GameState {
         if self.boss.as_deref() == Some(&name) || is_echo {
             return;
         }
+        self.start_boss_cutscene(timestamp);
         if let Some(parsed) = boss_progress
             && parsed > 0.0
             && (self.progress == 0.0 || self.stage.is_empty())
@@ -137,16 +153,7 @@ impl GameState {
             }
         }
         if !is_transition {
-            self.dying.is_cursed = stage_deaths >= 2;
-            self.fight_start = timestamp;
-            self.fight_damage = 0;
-            self.fight_taken = 0;
-            self.fight_hits = 0;
-            self.fight_max_hit = 0;
-            self.fight_max_dealt = 0;
-            self.fight_attacks.clear();
-            self.fight_roster = self.roster.len();
-            self.pending_end_totals = None;
+            self.reset_live_fight(timestamp, stage_deaths);
         }
         if let Some(fight) = self.open_fight() {
             fight.end_timestamp = Some(timestamp);
@@ -201,6 +208,7 @@ impl GameState {
         if self.boss.as_deref() == Some(name) {
             self.boss = None;
             self.target = None;
+            self.reset_music_cues();
             if let Some(fight) = self.open_fight().filter(|fight| fight.name == name) {
                 fight.end_timestamp = Some(timestamp);
             }
@@ -209,6 +217,7 @@ impl GameState {
 
     fn dealt(&mut self, timestamp: u64, amount: u64) {
         self.hits.push_back((timestamp, amount));
+        self.clear_boss_intro();
         if self.boss.is_some() {
             let hit = crate::numeric::to_u32(amount);
             self.fight_damage += amount;
@@ -229,6 +238,7 @@ impl GameState {
             return;
         }
         self.taken_hits.push_back((timestamp, amount));
+        self.clear_boss_intro();
         if self.is_pre_boss() {
             let stats = &mut self.stage_stats;
             stats.taken += amount;
@@ -265,6 +275,7 @@ impl GameState {
     fn stage(&mut self, timestamp: u64, name: String, progress: f32, class: String) {
         self.mode = Mode::Stage;
         self.is_spectating = false;
+        self.reset_music_cues();
         if !self.pending_tokens.is_empty() {
             self.level_tokens = std::mem::take(&mut self.pending_tokens);
             self.reset_stage_tokens();
@@ -276,6 +287,11 @@ impl GameState {
             self.stage_stats.start_timestamp == 0 || self.stage != name || self.boss.is_some();
         if fresh {
             self.close_stage(timestamp);
+            self.boss = None;
+            self.target = None;
+            if let Some(fight) = self.open_fight() {
+                fight.end_timestamp = Some(timestamp);
+            }
             self.seen.has_stage_boss = false;
             self.is_pool_known = std::mem::take(&mut self.seen.has_pool_reset);
             self.stage_roster = self.roster.len();
@@ -318,6 +334,7 @@ impl GameState {
         self.is_spectating = false;
         self.boss = None;
         self.target = None;
+        self.reset_music_cues();
         if let Some(fight) = self.open_fight() {
             fight.end_timestamp = Some(timestamp);
         }
@@ -396,6 +413,7 @@ impl GameState {
         self.drop_borrowed();
         self.boss = None;
         self.target = None;
+        self.reset_music_cues();
         self.pending_kill = None;
         self.dead_until = 0;
         self.dying.is_cursed = false;

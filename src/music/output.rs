@@ -1,4 +1,5 @@
 use super::com::{Apartment, Hresult, Ptr, UnknownVt, check, out, wide};
+use super::director::Cue;
 use super::mixer::Mixer;
 use super::pcm::{CHANNELS, Clip, RATE_HZ};
 use super::tracks::Track;
@@ -87,7 +88,7 @@ struct SessionVt {
 }
 
 pub(super) enum Command {
-    Want(Option<Track>, u32, Option<Track>),
+    Want(Cue),
     Gain(f32),
     Loaded(Track, Arc<Clip>),
     Failed(Track),
@@ -319,15 +320,26 @@ impl Output {
     fn handle(&mut self, command: Command, library: &Sender<Job>, status: &Status) {
         match command {
             Command::Gain(gain) => self.mixer.set_gain(gain),
-            Command::Want(None, fade_ms, _) => {
-                self.pending = None;
-                self.pending_follow_up = None;
-                status.set_follow_up_track(None);
-                self.mixer.fade_all(fade_ms);
-            }
-            Command::Want(Some(id), fade_ms, follow_up) => {
-                status.set_follow_up_track(None);
-                self.start_track(id, fade_ms, follow_up, library);
+            Command::Want(cue) => {
+                status.set_track_failing(false);
+                match cue.track {
+                    None => {
+                        self.pending = None;
+                        self.pending_follow_up = None;
+                        status.set_follow_up_track(None);
+                        self.mixer.fade_all(cue.fade_ms);
+                        if let Some(warm_track) = cue.warm {
+                            let _ = library.send(Job::Warm(warm_track));
+                        }
+                    }
+                    Some(id) => {
+                        status.set_follow_up_track(None);
+                        if let Some(warm_track) = cue.warm {
+                            let _ = library.send(Job::Warm(warm_track));
+                        }
+                        self.start_track(id, cue.fade_ms, cue.follow_up, library);
+                    }
+                }
             }
             Command::Loaded(id, clip) => {
                 if let Some((want, fade_ms)) = self.pending.filter(|pending| pending.0 == id) {
@@ -341,7 +353,7 @@ impl Output {
                 if self.pending.is_some_and(|pending| pending.0 == track) {
                     self.pending = None;
                     status.set_track_failing(true);
-                } else if self.mixer.has(track) {
+                } else if self.mixer.is_active(track) {
                     status.set_track_failing(true);
                 }
                 if self
@@ -477,13 +489,22 @@ mod tests {
         output
     }
 
+    fn want(track: Option<Track>, fade_ms: u32, follow_up: Option<Track>) -> Command {
+        Command::Want(Cue {
+            track,
+            fade_ms,
+            follow_up,
+            warm: None,
+        })
+    }
+
     #[test]
     fn without_a_device_a_fade_out_ends_at_once_and_the_thread_sleeps() {
         let (library, _jobs) = channel();
         let status = Status::default();
         let mut output = offline();
         let track = Track::from("a");
-        output.handle(Command::Want(Some(track), 1000, None), &library, &status);
+        output.handle(want(Some(track), 1000, None), &library, &status);
         output.handle(Command::Loaded(track, clip()), &library, &status);
         output.pump(&status, &library);
         assert!(output.device.is_none());
@@ -491,7 +512,7 @@ mod tests {
             .wait()
             .expect("a playing voice waits for the device retry");
         assert!(wait > Duration::from_mins(59));
-        output.handle(Command::Want(None, 1000, None), &library, &status);
+        output.handle(want(None, 1000, None), &library, &status);
         output.pump(&status, &library);
         assert!(output.mixer.is_silent());
         assert_eq!(output.wait(), None);
@@ -499,16 +520,41 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_track_that_is_playing_marks_the_music_as_failing() {
+    fn a_failed_track_that_is_playing_marks_the_music_as_failing_but_a_fading_voice_does_not() {
         let (library, _jobs) = channel();
         let status = Status::default();
         let mut output = offline();
         let track = Track::from("a");
-        output.handle(Command::Want(Some(track), 0, None), &library, &status);
+        output.handle(want(Some(track), 0, None), &library, &status);
         output.handle(Command::Loaded(track, clip()), &library, &status);
         assert!(!status.is_failing());
         output.handle(Command::Failed(track), &library, &status);
         assert!(status.is_failing());
+
+        status.set_track_failing(false);
+        output.handle(want(None, 1000, None), &library, &status);
+        output.handle(Command::Failed(track), &library, &status);
+        assert!(!status.is_failing());
+    }
+
+    #[test]
+    fn silent_warm_cue_fades_out_and_warms_upcoming_track() {
+        let (library, jobs) = channel();
+        let status = Status::default();
+        let mut output = offline();
+        let boss_track = Track::from("L5q4uYj-gyg");
+        output.handle(
+            Command::Want(Cue {
+                track: None,
+                fade_ms: super::super::director::CUTSCENE_FADE_OUT_MS,
+                follow_up: None,
+                warm: Some(boss_track),
+            }),
+            &library,
+            &status,
+        );
+        assert!(matches!(jobs.try_recv(), Ok(Job::Warm(warm)) if warm == boss_track));
+        assert!(output.pending.is_none());
     }
 
     #[test]
@@ -520,7 +566,7 @@ mod tests {
         let tail = Track::from("1Yl9jtK8fc4");
 
         output.handle(
-            Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
+            want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
             &library,
             &status,
         );
@@ -546,20 +592,20 @@ mod tests {
         output.handle(Command::Loaded(tail, clip()), &library, &status);
         assert_eq!(output.mixer.playing(), Some(tail));
         output.handle(
-            Command::Want(None, super::super::director::LEAVE_FADE_MS, None),
+            want(None, super::super::director::LEAVE_FADE_MS, None),
             &library,
             &status,
         );
         assert_eq!(status.follow_up_track_id(), None);
 
         output.handle(
-            Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
+            want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
             &library,
             &status,
         );
         let _ = jobs.try_iter().count();
         output.handle(
-            Command::Want(None, super::super::director::LEAVE_FADE_MS, None),
+            want(None, super::super::director::LEAVE_FADE_MS, None),
             &library,
             &status,
         );
@@ -568,13 +614,13 @@ mod tests {
         assert!(jobs.try_recv().is_err());
 
         output.handle(
-            Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
+            want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
             &library,
             &status,
         );
         let _ = jobs.try_iter().count();
         output.handle(
-            Command::Want(Some(Track::from("C6Ir95oKIzg")), 1500, None),
+            want(Some(Track::from("C6Ir95oKIzg")), 1500, None),
             &library,
             &status,
         );
@@ -594,7 +640,7 @@ mod tests {
         let tail = Track::from("1Yl9jtK8fc4");
 
         output.handle(
-            Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
+            want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
             &library,
             &status,
         );
@@ -607,7 +653,7 @@ mod tests {
         assert!(!status.is_failing());
 
         output.handle(
-            Command::Want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
+            want(Some(intro), super::super::director::FADE_IN_MS, Some(tail)),
             &library,
             &status,
         );
@@ -629,5 +675,32 @@ mod tests {
         }
         assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == tail));
         assert!(output.pending_follow_up.is_none());
+    }
+
+    #[test]
+    fn want_clears_failure_when_failed_arrives_ahead_of_stop_or_resume() {
+        let (library, jobs) = channel();
+        let status = Status::default();
+        let mut output = offline();
+        let old = Track::from("old");
+        let resumed = Track::from("resumed");
+
+        output.handle(want(Some(old), 0, None), &library, &status);
+        output.handle(Command::Failed(old), &library, &status);
+        assert!(status.is_failing());
+        output.handle(want(None, 1000, None), &library, &status);
+        assert!(!status.is_failing());
+
+        output.handle(want(Some(resumed), 0, None), &library, &status);
+        output.handle(Command::Loaded(resumed, clip()), &library, &status);
+        output.handle(want(Some(old), 1000, None), &library, &status);
+        let _ = jobs.try_iter().count();
+        output.handle(Command::Failed(old), &library, &status);
+        assert!(status.is_failing());
+        output.handle(want(Some(resumed), 1000, None), &library, &status);
+        assert!(!status.is_failing());
+        assert!(output.pending.is_none());
+        assert_eq!(output.mixer.playing(), Some(resumed));
+        assert!(jobs.try_recv().is_err());
     }
 }

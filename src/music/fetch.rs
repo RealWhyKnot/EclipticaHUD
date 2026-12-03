@@ -1,7 +1,7 @@
 use super::resolve::{ResolveError, Resolved, host, resolve};
 use super::tracks::{VideoId, all};
 use crate::update::system_command;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -15,6 +15,9 @@ const CONNECT_TIMEOUT_SECS: &str = "15";
 const DOWNLOAD_TIMEOUT_SECS: &str = "180";
 const DOWNLOAD_POLL: Duration = Duration::from_millis(100);
 const STALE_PART: Duration = Duration::from_mins(10);
+const MAX_TOP_BOXES: usize = 256;
+const MAX_MOOV_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_MP4_DEPTH: usize = 8;
 
 static NEXT_PART: AtomicU64 = AtomicU64::new(0);
 
@@ -108,6 +111,146 @@ pub(crate) fn sweep_parts(directory: &Path) {
     }
 }
 
+struct Mp4TopBox {
+    box_type: [u8; 4],
+    payload_len: u64,
+    next: u64,
+}
+
+fn read_top_mp4_box(file: &mut std::fs::File, offset: u64, file_len: u64) -> Option<Mp4TopBox> {
+    let remaining = file_len.checked_sub(offset)?;
+    if remaining < 8 {
+        return None;
+    }
+    let mut header = [0_u8; 8];
+    file.read_exact(&mut header).ok()?;
+    let size32 = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+    let box_type = [header[4], header[5], header[6], header[7]];
+    let (header_len, total_size) = match size32 {
+        0 => (8_u64, remaining),
+        1 => {
+            if remaining < 16 {
+                return None;
+            }
+            let mut extended = [0_u8; 8];
+            file.read_exact(&mut extended).ok()?;
+            let large = u64::from_be_bytes(extended);
+            if large < 16 {
+                return None;
+            }
+            (16_u64, large)
+        }
+        2..=7 => return None,
+        size => (8_u64, u64::from(size)),
+    };
+    let next = offset.checked_add(total_size)?;
+    if next > file_len {
+        return None;
+    }
+    let payload_len = total_size.checked_sub(header_len)?;
+    Some(Mp4TopBox {
+        box_type,
+        payload_len,
+        next,
+    })
+}
+
+fn next_mp4_box(data: &[u8]) -> Option<([u8; 4], &[u8], &[u8])> {
+    let header: [u8; 8] = data.get(..8)?.try_into().ok()?;
+    let size32 = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+    let box_type = [header[4], header[5], header[6], header[7]];
+    let (header_len, total_size) = match size32 {
+        0 => (8_usize, data.len()),
+        1 => {
+            let extended: [u8; 8] = data.get(8..16)?.try_into().ok()?;
+            let large = usize::try_from(u64::from_be_bytes(extended)).ok()?;
+            if large < 16 {
+                return None;
+            }
+            (16_usize, large)
+        }
+        2..=7 => return None,
+        size => (8_usize, usize::try_from(size).ok()?),
+    };
+    let (box_bytes, rest) = data.split_at_checked(total_size)?;
+    let payload = box_bytes.get(header_len..)?;
+    Some((box_type, payload, rest))
+}
+
+fn scan_mp4_boxes(mut data: &[u8], containers: &[[u8; 4]], depth: usize) -> bool {
+    if depth >= MAX_MP4_DEPTH {
+        return false;
+    }
+    while let Some((box_type, payload, rest)) = next_mp4_box(data) {
+        if let Some((expected, nested)) = containers.split_first() {
+            if &box_type == expected && scan_mp4_boxes(payload, nested, depth + 1) {
+                return true;
+            }
+        } else if &box_type == b"hdlr" && payload.get(8..12) == Some(b"vide".as_slice()) {
+            return true;
+        }
+        data = rest;
+    }
+    false
+}
+
+fn has_video_track(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(metadata) = file.metadata() else {
+        return false;
+    };
+    let file_len = metadata.len();
+    let mut offset = 0_u64;
+    for _ in 0..MAX_TOP_BOXES {
+        let Some(top_box) = read_top_mp4_box(&mut file, offset, file_len) else {
+            return false;
+        };
+        if &top_box.box_type == b"moov" {
+            if top_box.payload_len > MAX_MOOV_BYTES {
+                return false;
+            }
+            let Ok(moov_len) = usize::try_from(top_box.payload_len) else {
+                return false;
+            };
+            let mut moov = vec![0_u8; moov_len];
+            if file.read_exact(&mut moov).is_err() {
+                return false;
+            }
+            return scan_mp4_boxes(&moov, &[*b"trak", *b"mdia"], 0);
+        }
+        offset = top_box.next;
+        if offset >= file_len || file.seek(SeekFrom::Start(offset)).is_err() {
+            return false;
+        }
+    }
+    false
+}
+
+fn should_prune_cache_file(path: &Path, name: &str, active: &[VideoId]) -> bool {
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if !is_youtube_id(stem) {
+        return false;
+    }
+    match extension {
+        "m4a" => {
+            if !active.contains(&stem) {
+                return true;
+            }
+            if has_video_track(path) {
+                debug!("{stem} cache file has a video track, pruning for re-fetch");
+                return true;
+            }
+            false
+        }
+        "mp4" | "webm" | "opus" | "ogg" => true,
+        _ => false,
+    }
+}
+
 pub(crate) fn prune_unused(directory: &Path) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
@@ -121,10 +264,7 @@ pub(crate) fn prune_unused(directory: &Path) {
         let Some(name) = path.file_name().and_then(|file_name| file_name.to_str()) else {
             continue;
         };
-        let unused_m4a = name
-            .strip_suffix(".m4a")
-            .is_some_and(|stem| is_youtube_id(stem) && !active.contains(&stem));
-        if unused_m4a {
+        if should_prune_cache_file(&path, name, &active) {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -581,5 +721,182 @@ mod tests {
         assert!(!directory.has_parts());
 
         server.join().expect("loopback server exits cleanly");
+    }
+
+    fn mp4_box(box_type: [u8; 4], payload: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(8 + payload.len()).expect("test box fits in u32");
+        let mut out = Vec::with_capacity(8 + payload.len());
+        out.extend_from_slice(&size.to_be_bytes());
+        out.extend_from_slice(&box_type);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn mp4_extended_box(box_type: [u8; 4], payload: &[u8]) -> Vec<u8> {
+        let size = u64::try_from(16 + payload.len()).expect("test box fits in u64");
+        let mut out = Vec::with_capacity(16 + payload.len());
+        out.extend_from_slice(&1_u32.to_be_bytes());
+        out.extend_from_slice(&box_type);
+        out.extend_from_slice(&size.to_be_bytes());
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn mp4_hdlr_box(handler: [u8; 4]) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(25);
+        payload.extend_from_slice(&[0_u8; 8]);
+        payload.extend_from_slice(&handler);
+        payload.extend_from_slice(&[0_u8; 13]);
+        mp4_box(*b"hdlr", &payload)
+    }
+
+    fn mp4_track_box(handler: [u8; 4]) -> Vec<u8> {
+        let mut mdia_payload = mp4_box(*b"mdhd", &[0_u8; 16]);
+        mdia_payload.extend_from_slice(&mp4_hdlr_box(handler));
+        let mut track_box_payload = mp4_box(*b"tkhd", &[0_u8; 16]);
+        track_box_payload.extend_from_slice(&mp4_box(*b"mdia", &mdia_payload));
+        mp4_box(*b"trak", &track_box_payload)
+    }
+
+    #[test]
+    fn prune_unused_keeps_valid_audio_only_active_m4a_with_moov_after_mdat() {
+        let directory = TestDir::new("prune-audio-only");
+        let moov = mp4_box(*b"moov", &mp4_track_box(*b"soun"));
+        let mut moov_after_mdat = mp4_box(*b"ftyp", b"M4A \0\0\0\0M4A isom");
+        moov_after_mdat.extend_from_slice(&mp4_box(*b"mdat", &[0xAB_u8; 256]));
+        moov_after_mdat.extend_from_slice(&moov);
+
+        let mut moov_before_mdat = mp4_box(*b"ftyp", b"M4A \0\0\0\0M4A isom");
+        moov_before_mdat.extend_from_slice(&moov);
+        moov_before_mdat.extend_from_slice(&mp4_box(*b"mdat", &[0xCD_u8; 128]));
+
+        let after_path = directory.0.join("_ysPpT7-f4o.m4a");
+        let before_path = directory.0.join("VKfyq_hOL0c.m4a");
+        std::fs::write(&after_path, &moov_after_mdat).expect("temp file is writable");
+        std::fs::write(&before_path, &moov_before_mdat).expect("temp file is writable");
+
+        assert!(!has_video_track(&after_path));
+        assert!(!has_video_track(&before_path));
+        prune_unused(&directory.0);
+        assert!(after_path.exists());
+        assert!(before_path.exists());
+    }
+
+    #[test]
+    fn prune_unused_deletes_active_m4a_with_video_track_including_extended_mdat() {
+        let directory = TestDir::new("prune-muxed-video");
+        let mut moov_payload = mp4_box(*b"mvhd", &[0_u8; 24]);
+        moov_payload.extend_from_slice(&mp4_track_box(*b"soun"));
+        moov_payload.extend_from_slice(&mp4_track_box(*b"vide"));
+        let moov = mp4_box(*b"moov", &moov_payload);
+
+        let mut standard = mp4_box(*b"ftyp", b"isom\0\0\x02\0isommp41");
+        standard.extend_from_slice(&mp4_box(*b"mdat", &[0x11_u8; 128]));
+        standard.extend_from_slice(&moov);
+
+        let mut extended = mp4_box(*b"ftyp", b"isom\0\0\x02\0isommp41");
+        extended.extend_from_slice(&mp4_extended_box(*b"mdat", &[0x22_u8; 128]));
+        extended.extend_from_slice(&moov);
+
+        let standard_path = directory.0.join("_ysPpT7-f4o.m4a");
+        let extended_path = directory.0.join("VKfyq_hOL0c.m4a");
+        std::fs::write(&standard_path, &standard).expect("temp file is writable");
+        std::fs::write(&extended_path, &extended).expect("temp file is writable");
+
+        assert!(has_video_track(&standard_path));
+        assert!(has_video_track(&extended_path));
+        prune_unused(&directory.0);
+        assert!(!standard_path.exists());
+        assert!(!extended_path.exists());
+    }
+
+    #[test]
+    fn prune_unused_deletes_legacy_youtube_formats_and_preserves_unrelated_files() {
+        let directory = TestDir::new("prune-legacy-formats");
+        let legacy = [
+            directory.0.join("_ysPpT7-f4o.mp4"),
+            directory.0.join("VKfyq_hOL0c.webm"),
+            directory.0.join("Sqhi0qWnftk.opus"),
+            directory.0.join("lhuJa0xypYc.ogg"),
+        ];
+        let unrelated = [
+            directory.0.join("notes.txt"),
+            directory.0.join("custom.mp4"),
+            directory.0.join("short.webm"),
+            directory.0.join("too_long_id_123.ogg"),
+            directory.0.join("_ysPpT7-f4o.txt"),
+        ];
+        for path in legacy.iter().chain(&unrelated) {
+            std::fs::write(path, b"placeholder").expect("temp file is writable");
+        }
+
+        prune_unused(&directory.0);
+
+        for path in &legacy {
+            assert!(!path.exists(), "{} should be pruned", path.display());
+        }
+        for path in &unrelated {
+            assert!(path.exists(), "{} should remain", path.display());
+        }
+    }
+
+    #[test]
+    fn has_video_track_returns_false_on_malformed_truncated_and_looping_boxes() {
+        let directory = TestDir::new("mp4-malformed");
+        assert!(!has_video_track(&directory.0.join("missing.m4a")));
+
+        let valid_moov_payload = mp4_track_box(*b"vide");
+        let mut truncated_moov = u32::try_from(8 + valid_moov_payload.len() + 64)
+            .expect("test size fits in u32")
+            .to_be_bytes()
+            .to_vec();
+        truncated_moov.extend_from_slice(b"moov");
+        truncated_moov.extend_from_slice(&valid_moov_payload);
+
+        let truncated_hdlr = mp4_box(
+            *b"moov",
+            &mp4_box(
+                *b"trak",
+                &mp4_box(*b"mdia", &mp4_box(*b"hdlr", &[0_u8; 10])),
+            ),
+        );
+        let misplaced_in_moov = mp4_box(*b"moov", &mp4_hdlr_box(*b"vide"));
+        let misplaced_in_track_box = mp4_box(*b"moov", &mp4_box(*b"trak", &mp4_hdlr_box(*b"vide")));
+        let looping_ext = [0, 0, 0, 1, b'f', b'r', b'e', b'e', 0, 0, 0, 0, 0, 0, 0, 0];
+        let small_ext = [0, 0, 0, 1, b'f', b'r', b'e', b'e', 0, 0, 0, 0, 0, 0, 0, 8];
+        let overflow_ext = [
+            0, 0, 0, 1, b'f', b'r', b'e', b'e', 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        ];
+        let nested_looping_ext = mp4_box(*b"moov", &looping_ext);
+        let mut too_many_top_boxes = Vec::new();
+        for _ in 0..=MAX_TOP_BOXES {
+            too_many_top_boxes.extend_from_slice(&mp4_box(*b"free", &[]));
+        }
+        too_many_top_boxes.extend_from_slice(&mp4_box(*b"moov", &valid_moov_payload));
+
+        let cases: &[(&str, &[u8])] = &[
+            ("empty", b""),
+            ("short-header", b"\0\0\0\x10fty"),
+            ("truncated-top", b"\0\0\0\x40ftypisom"),
+            ("zero-size-mdat", b"\0\0\0\0mdatpayload"),
+            ("all-zeros", &[0_u8; 64]),
+            ("size-smaller-than-header", b"\0\0\0\x04free1234"),
+            ("truncated-ext", b"\0\0\0\x01free1234"),
+            ("looping-ext", &looping_ext),
+            ("small-ext", &small_ext),
+            ("overflow-ext", &overflow_ext),
+            ("nested-looping-ext", &nested_looping_ext),
+            ("truncated-moov", &truncated_moov),
+            ("truncated-hdlr", &truncated_hdlr),
+            ("misplaced-in-moov", &misplaced_in_moov),
+            ("misplaced-in-trak", &misplaced_in_track_box),
+            ("too-many-top-boxes", &too_many_top_boxes),
+        ];
+
+        for &(name, bytes) in cases {
+            let path = directory.0.join(format!("{name}.m4a"));
+            std::fs::write(&path, bytes).expect("temp file is writable");
+            assert!(!has_video_track(&path), "case {name} should return false");
+        }
     }
 }

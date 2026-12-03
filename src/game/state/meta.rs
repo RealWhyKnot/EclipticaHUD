@@ -1,4 +1,4 @@
-use super::{GameState, Mode, SessionOrigin};
+use super::{BossCutscene, GameState, Mode, SessionOrigin};
 use crate::game::names::{class_id, has_next_phase};
 use crate::game::run::{Run, RunEnd, TargetEntry};
 use crate::relay::proto::{
@@ -178,6 +178,7 @@ impl GameState {
         self.world_version = 0;
         self.world_updated.clear();
         self.world_label.clear();
+        self.music_cues.is_immobile = false;
     }
 
     pub(crate) fn log_rotated(&mut self) {
@@ -236,5 +237,72 @@ impl GameState {
 
     pub(crate) fn take_pending_end_totals(&mut self) -> Option<Totals> {
         self.pending_end_totals.take()
+    }
+
+    pub(super) fn immobile(&mut self, timestamp: u64, is_immobile: bool) {
+        self.music_cues.is_immobile = is_immobile;
+        if let BossCutscene::Intro { since, has_locked } = self.music_cues.boss_cutscene {
+            if is_immobile {
+                self.music_cues.boss_cutscene = BossCutscene::Intro {
+                    since,
+                    has_locked: true,
+                };
+            } else if has_locked || timestamp > since.saturating_add(1) {
+                self.music_cues.boss_cutscene = BossCutscene::None;
+            }
+        }
+    }
+
+    pub(super) fn music_fade(&mut self, timestamp: u64, channel: u8) {
+        match channel {
+            6 => self.music_cues.fading_out_since = Some(timestamp),
+            1 if self.boss.is_some() => {
+                self.music_cues.boss_cutscene = BossCutscene::Death;
+            }
+            3 | 7 if self.boss.is_some() => match self.music_cues.boss_cutscene {
+                BossCutscene::None => {
+                    self.music_cues.boss_cutscene = BossCutscene::Intro {
+                        since: timestamp,
+                        has_locked: self.music_cues.is_immobile,
+                    };
+                }
+                BossCutscene::Intro {
+                    since,
+                    has_locked: false,
+                } if self.music_cues.is_immobile => {
+                    self.music_cues.boss_cutscene = BossCutscene::Intro {
+                        since,
+                        has_locked: true,
+                    };
+                }
+                BossCutscene::Intro { .. } | BossCutscene::Death => {}
+            },
+            _ => {}
+        }
+    }
+
+    pub(super) fn start_boss_cutscene(&mut self, timestamp: u64) {
+        let has_intro_cue = self.is_fading_out_at(timestamp) || self.music_cues.is_immobile;
+        self.music_cues.fading_out_since = None;
+        self.music_cues.boss_cutscene = if has_intro_cue {
+            BossCutscene::Intro {
+                since: timestamp,
+                has_locked: false,
+            }
+        } else {
+            BossCutscene::None
+        };
+    }
+
+    pub(super) fn clear_boss_intro(&mut self) {
+        self.music_cues.fading_out_since = None;
+        if matches!(self.music_cues.boss_cutscene, BossCutscene::Intro { .. }) {
+            self.music_cues.boss_cutscene = BossCutscene::None;
+        }
+    }
+
+    pub(super) fn reset_music_cues(&mut self) {
+        self.music_cues.fading_out_since = None;
+        self.music_cues.boss_cutscene = BossCutscene::None;
     }
 }

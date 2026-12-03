@@ -212,7 +212,7 @@ fn world_lines_are_kept_and_retires_packed() {
         "{text}"
     );
     assert_eq!(lines[5], "1\tworld_line\tRemoved player P1");
-    assert_eq!(lines[6], "1\tworld_line\tfading out music #2");
+    assert_eq!(lines[6], "1\tmusic_fade\t2");
     let all: Vec<String> = (0..200).map(|index| index.to_string()).collect();
     assert_eq!(lines[7], format!("5\tenemy_retire\t{}", all.join(",")));
     assert_eq!(lines[8], "0\tenemy_retire\t200");

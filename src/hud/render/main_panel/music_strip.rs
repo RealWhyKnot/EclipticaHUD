@@ -39,7 +39,9 @@ impl Renderer {
             DT_LEFT | DT_VCENTER,
             label,
         );
-        let can_reroll = frame.flags.has(Flag::MusicReroll) && !frame.flags.has(Flag::PromptOpen);
+        let can_reroll = frame.flags.has(Flag::MusicReroll)
+            && !frame.flags.has(Flag::PromptOpen)
+            && !frame.flags.has(Flag::UsageAsk);
         self.glyph_button(
             MUSIC_SKIP_HIT,
             frame.control(Hit::MusicSkip).usable(can_reroll),

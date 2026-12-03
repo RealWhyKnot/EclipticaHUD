@@ -4,8 +4,17 @@ use crate::game::state::{GameState, Mode};
 
 pub(crate) const FADE_IN_MS: u32 = 1000;
 pub(crate) const CROSSFADE_MS: u32 = 1500;
+pub(crate) const CUTSCENE_FADE_OUT_MS: u32 = 1500;
+pub(crate) const DEATH_CUTSCENE_FADE_MS: u32 = 2000;
 pub(crate) const BOSS_DOWN_FADE_MS: u32 = 3000;
 pub(crate) const LEAVE_FADE_MS: u32 = 1500;
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SceneCues {
+    pub is_fading_out: bool,
+    pub is_boss_intro: bool,
+    pub is_boss_death: bool,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Scene<'a> {
@@ -18,12 +27,23 @@ pub(crate) struct Scene<'a> {
     pub boss: Option<&'a str>,
     pub is_pre_boss: bool,
     pub is_jim_phase_three_killed: bool,
+    pub cues: SceneCues,
 }
 
 impl<'a> Scene<'a> {
+    #[cfg(test)]
     pub(crate) fn of(state: &'a GameState, is_wanted: bool) -> Scene<'a> {
+        Self::of_at(state, is_wanted, state.last_timestamp())
+    }
+
+    pub(crate) fn of_at(state: &'a GameState, is_wanted: bool, now: u64) -> Scene<'a> {
+        let mode = if state.mode == Mode::Idle && state.fight_start > 0 {
+            Mode::Stage
+        } else {
+            state.mode.clone()
+        };
         let boss = state.boss.as_deref().filter(|_| {
-            state.mode == Mode::Stage && state.fight_start >= state.stage_stats.start_timestamp
+            mode == Mode::Stage && state.fight_start >= state.stage_stats.start_timestamp
         });
         let is_killed_in_last = state.last_kill.as_ref().is_some_and(|kill| {
             kill.timestamp >= state.stage_stats.start_timestamp
@@ -41,18 +61,23 @@ impl<'a> Scene<'a> {
                     && base_name(&fight.name) == "JimBringer"
                     && phase_number(&fight.name) == 3
             });
+        let is_jim_phase_three_killed =
+            mode == Mode::Stage && boss.is_none() && (is_killed_in_last || is_killed_in_fight);
         Scene {
             is_wanted: is_wanted && state.is_in_ecliptica(),
-            mode: state.mode.clone(),
+            mode,
             stage: &state.stage,
             stage_start_timestamp: state.stage_stats.start_timestamp,
             progress: state.progress,
             stage_number: state.stage_number,
             boss,
             is_pre_boss: state.is_pre_boss(),
-            is_jim_phase_three_killed: state.mode == Mode::Stage
-                && boss.is_none()
-                && (is_killed_in_last || is_killed_in_fight),
+            is_jim_phase_three_killed,
+            cues: SceneCues {
+                is_fading_out: state.is_fading_out_at(now),
+                is_boss_intro: boss.is_some() && state.is_boss_intro_at(now),
+                is_boss_death: boss.is_some() && state.is_boss_death_cutscene(),
+            },
         }
     }
 }
@@ -62,6 +87,7 @@ pub(crate) struct Cue {
     pub track: Option<Track>,
     pub fade_ms: u32,
     pub follow_up: Option<Track>,
+    pub warm: Option<Track>,
 }
 
 impl Cue {
@@ -70,6 +96,34 @@ impl Cue {
             track: Some(track),
             fade_ms,
             follow_up: None,
+            warm: None,
+        }
+    }
+}
+
+struct DesiredCue {
+    track: Option<Track>,
+    follow_up: Option<Track>,
+    warm: Option<Track>,
+    fade_override_ms: Option<u32>,
+}
+
+impl DesiredCue {
+    const fn silent(fade_override_ms: Option<u32>) -> DesiredCue {
+        DesiredCue {
+            track: None,
+            follow_up: None,
+            warm: None,
+            fade_override_ms,
+        }
+    }
+
+    const fn play(track: Option<Track>) -> DesiredCue {
+        DesiredCue {
+            track,
+            follow_up: None,
+            warm: None,
+            fade_override_ms: None,
         }
     }
 }
@@ -97,9 +151,9 @@ fn normalize_stage(stage: &str) -> String {
         .collect()
 }
 
-fn tier_for(progress: f32, stage_no: Option<u32>) -> Tier {
-    if progress <= 0.0 {
-        match stage_no.unwrap_or(1) {
+fn tier_for(progress: f32, stage_number: Option<u32>) -> Tier {
+    if let Some(number) = stage_number {
+        match number {
             0..=4 => Tier::Early,
             5..=8 => Tier::Middle,
             _ => Tier::Late,
@@ -128,6 +182,7 @@ pub(crate) struct Director {
     phase: u32,
     track: Option<Track>,
     follow_up: Option<Track>,
+    warmed: Option<Track>,
     intermission_cursor: usize,
     intermission_track: Option<Track>,
     stage_key: Option<(u64, String)>,
@@ -143,6 +198,7 @@ impl Director {
         self.base = None;
         self.phase = 0;
         self.follow_up = None;
+        self.warmed = None;
         self.reroll_zone = None;
         self.intermission_track = None;
         self.stage_key = None;
@@ -204,79 +260,115 @@ impl Director {
         }
     }
 
-    pub(crate) fn update(&mut self, scene: &Scene) -> Option<Cue> {
-        self.is_enabled = scene.is_wanted;
-        let (next, follow_up, is_jim_ending) = if scene.is_wanted {
-            match scene.mode {
-                Mode::Idle | Mode::Lobby => {
-                    self.reset_active();
-                    (Some(tracks::LOBBY), None, false)
+    fn resolve_boss(&mut self, name: &str, cues: SceneCues) -> DesiredCue {
+        self.reroll_zone = None;
+        self.intermission_track = None;
+        let (base, phase) = (base_name(name), phase_number(name));
+        if self.base.as_deref() == Some(base) {
+            self.phase = self.phase.max(phase);
+        } else {
+            self.base = Some(base.to_string());
+            self.phase = phase;
+        }
+        let boss_track = track_for(base, self.phase);
+        if cues.is_boss_intro {
+            DesiredCue {
+                track: None,
+                follow_up: None,
+                warm: boss_track,
+                fade_override_ms: Some(CUTSCENE_FADE_OUT_MS),
+            }
+        } else if cues.is_boss_death {
+            DesiredCue::silent(Some(DEATH_CUTSCENE_FADE_MS))
+        } else {
+            DesiredCue::play(boss_track)
+        }
+    }
+
+    fn resolve_scene(&mut self, scene: &Scene) -> DesiredCue {
+        if !scene.is_wanted {
+            self.reset_active();
+            return DesiredCue::silent(None);
+        }
+        if scene.cues.is_fading_out {
+            self.warmed = None;
+            return DesiredCue::silent(Some(CUTSCENE_FADE_OUT_MS));
+        }
+        match scene.mode {
+            Mode::Idle | Mode::Lobby => {
+                self.reset_active();
+                DesiredCue::play(Some(tracks::LOBBY))
+            }
+            Mode::Intermission => {
+                self.base = None;
+                self.phase = 0;
+                self.stage_key = None;
+                self.stage_track = None;
+                self.stage_tier = None;
+                self.reroll_zone = Some(RerollZone::Intermission);
+                if self.intermission_track.is_none() {
+                    self.intermission_track = Some(self.next_intermission_track());
                 }
-                Mode::Intermission => {
+                DesiredCue::play(self.intermission_track)
+            }
+            Mode::Stage => {
+                if let Some(name) = scene.boss {
+                    self.resolve_boss(name, scene.cues)
+                } else if scene.is_jim_phase_three_killed {
+                    self.reset_active();
+                    DesiredCue {
+                        track: Some(tracks::JIM_ENDING),
+                        follow_up: Some(tracks::END_OF_TIME),
+                        warm: None,
+                        fade_override_ms: Some(FADE_IN_MS),
+                    }
+                } else if scene.is_pre_boss {
                     self.base = None;
                     self.phase = 0;
-                    self.stage_key = None;
-                    self.stage_track = None;
-                    self.stage_tier = None;
-                    self.reroll_zone = Some(RerollZone::Intermission);
-                    if self.intermission_track.is_none() {
-                        self.intermission_track = Some(self.next_intermission_track());
-                    }
-                    (self.intermission_track, None, false)
-                }
-                Mode::Stage => {
-                    if let Some(name) = scene.boss {
-                        self.reroll_zone = None;
-                        self.intermission_track = None;
-                        let (base, phase) = (base_name(name), phase_number(name));
-                        if self.base.as_deref() == Some(base) {
-                            self.phase = self.phase.max(phase);
-                        } else {
-                            self.base = Some(base.to_string());
-                            self.phase = phase;
-                        }
-                        (track_for(base, self.phase), None, false)
-                    } else if scene.is_jim_phase_three_killed {
-                        self.reset_active();
-                        (Some(tracks::JIM_ENDING), Some(tracks::END_OF_TIME), true)
-                    } else if scene.is_pre_boss {
-                        self.base = None;
-                        self.phase = 0;
-                        self.intermission_track = None;
-                        (self.pick_stage_track(scene), None, false)
-                    } else {
-                        self.reset_active();
-                        (None, None, false)
-                    }
+                    self.intermission_track = None;
+                    DesiredCue::play(self.pick_stage_track(scene))
+                } else {
+                    self.reset_active();
+                    DesiredCue::silent(None)
                 }
             }
-        } else {
-            self.reset_active();
-            (None, None, false)
-        };
-        if next == self.track {
+        }
+    }
+
+    pub(crate) fn update(&mut self, scene: &Scene) -> Option<Cue> {
+        self.is_enabled = scene.is_wanted;
+        let desired = self.resolve_scene(scene);
+        let should_warm = desired.warm.is_some() && desired.warm != self.warmed;
+        if desired.track == self.track && !should_warm {
+            if desired.warm.is_none() {
+                self.warmed = None;
+            }
             return None;
         }
-        let fade_ms = if is_jim_ending {
-            FADE_IN_MS
-        } else {
-            match (self.track, next) {
-                (None, _) => FADE_IN_MS,
-                (Some(_), Some(_)) => CROSSFADE_MS,
-                (Some(_), None)
-                    if scene.is_wanted && scene.mode == Mode::Stage && !scene.is_pre_boss =>
-                {
-                    BOSS_DOWN_FADE_MS
-                }
-                (Some(_), None) => LEAVE_FADE_MS,
-            }
-        };
-        self.track = next;
-        self.follow_up = follow_up;
+        let fade_ms =
+            desired
+                .fade_override_ms
+                .unwrap_or_else(|| match (self.track, desired.track) {
+                    (None, _) => FADE_IN_MS,
+                    (Some(_), Some(_)) => CROSSFADE_MS,
+                    (Some(_), None)
+                        if scene.is_wanted
+                            && scene.mode == Mode::Stage
+                            && !scene.is_pre_boss
+                            && scene.boss.is_none() =>
+                    {
+                        BOSS_DOWN_FADE_MS
+                    }
+                    (Some(_), None) => LEAVE_FADE_MS,
+                });
+        self.track = desired.track;
+        self.follow_up = desired.follow_up;
+        self.warmed = desired.warm;
         Some(Cue {
-            track: next,
+            track: desired.track,
             fade_ms,
-            follow_up,
+            follow_up: desired.follow_up,
+            warm: desired.warm,
         })
     }
 
@@ -318,7 +410,8 @@ impl Director {
         };
         self.track = Some(next);
         self.follow_up = None;
-        Some(Cue::new(next, FADE_IN_MS))
+        self.warmed = None;
+        Some(Cue::new(next, CROSSFADE_MS))
     }
 
     #[cfg(test)]
@@ -383,6 +476,11 @@ mod tests {
         fn tick(&mut self, is_wanted: bool) -> Option<Cue> {
             self.director.update(&Scene::of(&self.state, is_wanted))
         }
+
+        fn tick_at(&mut self, is_wanted: bool, now: u64) -> Option<Cue> {
+            self.director
+                .update(&Scene::of_at(&self.state, is_wanted, now))
+        }
     }
 
     fn play(track: Track, fade_ms: u32) -> Cue {
@@ -390,6 +488,7 @@ mod tests {
             track: Some(track),
             fade_ms,
             follow_up: None,
+            warm: None,
         }
     }
 
@@ -398,6 +497,7 @@ mod tests {
             track: Some(track),
             fade_ms,
             follow_up: Some(follow_up),
+            warm: None,
         }
     }
 
@@ -406,11 +506,21 @@ mod tests {
             track: None,
             fade_ms,
             follow_up: None,
+            warm: None,
+        }
+    }
+
+    fn warm_stop(track: Track, fade_ms: u32) -> Cue {
+        Cue {
+            track: None,
+            fade_ms,
+            follow_up: None,
+            warm: Some(track),
         }
     }
 
     #[test]
-    fn corus_fades_in_crossfades_at_phase_two_and_fades_out_when_dead() {
+    fn corus_fades_in_warms_phase_two_intro_and_fades_out_when_dead() {
         let mut feed = Feed::new();
         let stage_cue = feed
             .cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade")
@@ -426,8 +536,13 @@ mod tests {
             feed.cue("Boss Corus dead, personal damage dealt: "),
             Some(stop(BOSS_DOWN_FADE_MS))
         );
+        feed.line("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4");
         assert_eq!(
-            feed.cue("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4"),
+            feed.cue("fading out music 3"),
+            Some(warm_stop(corus_phase_two(), CUTSCENE_FADE_OUT_MS))
+        );
+        assert_eq!(
+            feed.cue("Dealing 50 STRIKE damage"),
             Some(play(corus_phase_two(), FADE_IN_MS))
         );
         assert_eq!(
@@ -473,6 +588,7 @@ mod tests {
             boss: Some("CorusPhase2"),
             is_pre_boss: false,
             is_jim_phase_three_killed: false,
+            cues: SceneCues::default(),
         };
         let phase_one = Scene {
             boss: Some("Corus"),
@@ -535,10 +651,10 @@ mod tests {
         let mut feed = Feed::new();
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade");
         assert_eq!(
-            feed.cue("ECLIPTICA - now fighting boss: Gilgamesh(Clone) on phase: 0.4"),
+            feed.cue("ECLIPTICA - now fighting boss: UnknownBoss(Clone) on phase: 0.4"),
             None
         );
-        feed.line("Boss Gilgamesh dead, personal damage dealt: ");
+        feed.line("Boss UnknownBoss dead, personal damage dealt: ");
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.5 as class: Blade");
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Yuki(Clone) on phase: 0.5"),
@@ -551,17 +667,18 @@ mod tests {
     }
 
     #[test]
-    fn a_new_stage_line_ends_the_boss_music() {
+    fn a_new_stage_line_clears_stale_boss_and_starts_stage_music() {
         let mut feed = Feed::new();
         feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade");
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
             Some(play(corus_phase_one(), FADE_IN_MS))
         );
-        assert_eq!(
-            feed.cue("ECLIPTICA - now in stage: Stage_Garden on phase: 0.5 as class: Blade"),
-            Some(stop(BOSS_DOWN_FADE_MS))
-        );
+        let stage_cue = feed
+            .cue("ECLIPTICA - now in stage: Stage_Garden on phase: 0.5 as class: Blade")
+            .expect("new stage starts music instead of going silent");
+        assert_eq!(stage_cue.fade_ms, CROSSFADE_MS);
+        assert!(tracks::STAGE_MIDDLE.contains(&stage_cue.track.expect("stage track")));
     }
 
     #[test]
@@ -574,6 +691,45 @@ mod tests {
             feed.cue("[Behaviour] Entering Room: Somewhere Else"),
             Some(stop(LEAVE_FADE_MS))
         );
+    }
+
+    #[test]
+    fn mid_run_boss_join_plays_boss_music_instead_of_lobby() {
+        let mut feed = Feed::new();
+        assert_eq!(feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
+        assert_eq!(
+            feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
+            Some(play(corus_phase_one(), CROSSFADE_MS))
+        );
+        assert_eq!(feed.state.mode, Mode::Idle);
+        assert_eq!(
+            feed.cue("Boss Corus dead, personal damage dealt: "),
+            Some(stop(BOSS_DOWN_FADE_MS))
+        );
+        assert_eq!(feed.state.mode, Mode::Idle);
+        assert_eq!(
+            feed.cue("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4"),
+            Some(play(corus_phase_two(), FADE_IN_MS))
+        );
+        assert_eq!(feed.state.mode, Mode::Idle);
+
+        let mut jim_feed = Feed::new();
+        let jim_three = track_for("JimBringer", 3).expect("Jim P3");
+        assert_eq!(jim_feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
+        assert_eq!(
+            jim_feed.cue("ECLIPTICA - now fighting boss: JimBringerPhase3(Clone) on phase: 0.9"),
+            Some(play(jim_three, CROSSFADE_MS))
+        );
+        assert_eq!(jim_feed.state.mode, Mode::Idle);
+        assert_eq!(
+            jim_feed.cue("Boss JimBringerPhase3 dead, personal damage dealt: "),
+            Some(play_chain(
+                tracks::JIM_ENDING,
+                FADE_IN_MS,
+                tracks::END_OF_TIME
+            ))
+        );
+        assert_eq!(jim_feed.state.mode, Mode::Idle);
     }
 
     #[test]
@@ -601,36 +757,56 @@ mod tests {
     }
 
     #[test]
-    fn stage_tiers_pick_early_middle_late_and_avoid_repeats_within_tier() {
+    fn stage_tiers_follow_stage_number_when_known_and_fall_back_to_progress() {
+        assert_eq!(tier_for(0.31, Some(5)), Tier::Middle);
+        assert_eq!(tier_for(0.698, Some(8)), Tier::Middle);
+        assert_eq!(tier_for(0.65, Some(9)), Tier::Late);
+        assert_eq!(tier_for(0.50, Some(4)), Tier::Early);
+        assert_eq!(tier_for(0.0, None), Tier::Early);
+        assert_eq!(tier_for(0.32, None), Tier::Early);
+        assert_eq!(tier_for(0.33, None), Tier::Middle);
+        assert_eq!(tier_for(0.66, None), Tier::Middle);
+        assert_eq!(tier_for(0.67, None), Tier::Late);
+
         let mut feed = Feed::new();
         assert_eq!(feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
         let early_one = feed
-            .cue("ECLIPTICA - now in stage: Stage_A on phase: 0 as class: Blade")
+            .cue("ECLIPTICA - now in stage: Stage_S1 on phase: 0 as class: Blade")
             .expect("stage 1 starts")
             .track
             .expect("early track");
         assert!(tracks::STAGE_EARLY.contains(&early_one));
         assert_eq!(
-            feed.cue("ECLIPTICA - now in stage: Stage_A on phase: 0.1 as class: Blade"),
+            feed.cue("ECLIPTICA - now in stage: Stage_S1 on phase: 0.1 as class: Blade"),
             None
         );
 
         let early_two = feed
-            .cue("ECLIPTICA - now in stage: Stage_B on phase: 0.2 as class: Blade")
+            .cue("ECLIPTICA - now in stage: Stage_S2 on phase: 0.2 as class: Blade")
             .expect("stage 2 starts")
             .track
             .expect("early track 2");
         assert!(tracks::STAGE_EARLY.contains(&early_two));
         assert_ne!(early_one, early_two);
 
+        let _ = feed.cue("ECLIPTICA - now in stage: Stage_S3 on phase: 0.25 as class: Blade");
+        let _ = feed.cue("ECLIPTICA - now in stage: Stage_S4 on phase: 0.30 as class: Blade");
+
         let middle_cue = feed
-            .cue("ECLIPTICA - now in stage: Stage_C on phase: 0.4 as class: Blade")
+            .cue("ECLIPTICA - now in stage: Stage_S5 on phase: 0.31 as class: Blade")
             .expect("stage 5 starts");
         assert_eq!(middle_cue.fade_ms, CROSSFADE_MS);
         assert!(tracks::STAGE_MIDDLE.contains(&middle_cue.track.expect("mid track")));
 
+        let _ = feed.cue("ECLIPTICA - now in stage: Stage_S6 on phase: 0.45 as class: Blade");
+        let _ = feed.cue("ECLIPTICA - now in stage: Stage_S7 on phase: 0.55 as class: Blade");
+        let stage_eight = feed
+            .cue("ECLIPTICA - now in stage: Stage_S8 on phase: 0.698 as class: Blade")
+            .expect("stage 8 starts");
+        assert!(tracks::STAGE_MIDDLE.contains(&stage_eight.track.expect("stage 8 mid track")));
+
         let late_cue = feed
-            .cue("ECLIPTICA - now in stage: Stage_D on phase: 0.8 as class: Blade")
+            .cue("ECLIPTICA - now in stage: Stage_S9 on phase: 0.65 as class: Blade")
             .expect("stage 9 starts");
         assert_eq!(late_cue.fade_ms, CROSSFADE_MS);
         assert!(tracks::STAGE_LATE.contains(&late_cue.track.expect("late track")));
@@ -681,6 +857,150 @@ mod tests {
     }
 
     #[test]
+    fn boss_intro_and_death_cutscenes_fade_warm_and_blend_in() {
+        let mut feed = Feed::new();
+        assert!(
+            feed.cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade")
+                .is_some()
+        );
+        assert_eq!(
+            feed.cue("fading out music 6"),
+            Some(stop(CUTSCENE_FADE_OUT_MS))
+        );
+        assert_eq!(
+            feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
+            Some(warm_stop(corus_phase_one(), CUTSCENE_FADE_OUT_MS))
+        );
+        assert_eq!(
+            feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: False"),
+            None
+        );
+        assert_eq!(
+            feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: True"),
+            None
+        );
+        assert_eq!(
+            feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: False"),
+            Some(play(corus_phase_one(), FADE_IN_MS))
+        );
+        assert_eq!(
+            feed.cue("fading out music 1"),
+            Some(stop(DEATH_CUTSCENE_FADE_MS))
+        );
+        assert_eq!(feed.cue("Boss Corus dead, personal damage dealt: "), None);
+        assert_eq!(
+            feed.cue("ECLIPTICA - now in intermission"),
+            Some(play(tracks::INTERMISSION[0], FADE_IN_MS))
+        );
+    }
+
+    #[test]
+    fn non_immobilizing_boss_intro_expires_after_two_seconds() {
+        let mut feed = Feed::new();
+        assert!(
+            feed.cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade")
+                .is_some()
+        );
+        assert_eq!(
+            feed.cue("fading out music 6"),
+            Some(stop(CUTSCENE_FADE_OUT_MS))
+        );
+        assert_eq!(
+            feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
+            Some(warm_stop(corus_phase_one(), CUTSCENE_FADE_OUT_MS))
+        );
+        let spawned_at = feed.state.last_timestamp();
+        assert_eq!(feed.tick_at(true, spawned_at + 2), None);
+        assert_eq!(
+            feed.tick_at(true, spawned_at + 3),
+            Some(play(corus_phase_one(), FADE_IN_MS))
+        );
+    }
+
+    #[test]
+    fn immobile_before_phase_two_or_gilgamesh_fade_stays_locked_past_two_seconds() {
+        let mut phase_feed = Feed::new();
+        assert!(
+            phase_feed
+                .cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade")
+                .is_some()
+        );
+        assert_eq!(
+            phase_feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
+            Some(play(corus_phase_one(), CROSSFADE_MS))
+        );
+        assert_eq!(
+            phase_feed.cue("Boss Corus dead, personal damage dealt: "),
+            Some(stop(BOSS_DOWN_FADE_MS))
+        );
+        assert_eq!(
+            phase_feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: True"),
+            None
+        );
+        assert_eq!(
+            phase_feed.cue("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4"),
+            Some(warm_stop(corus_phase_two(), CUTSCENE_FADE_OUT_MS))
+        );
+        assert_eq!(phase_feed.cue("fading out music 3"), None);
+        let phase_locked_at = phase_feed.state.last_timestamp();
+        assert_eq!(phase_feed.tick_at(true, phase_locked_at + 5), None);
+        assert_eq!(
+            phase_feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: False"),
+            Some(play(corus_phase_two(), FADE_IN_MS))
+        );
+
+        let gilgamesh = track_for("Gilgamesh", 1).expect("Gilgamesh P1");
+        let mut gilgamesh_feed = Feed::new();
+        assert_eq!(
+            gilgamesh_feed
+                .cue("ECLIPTICA - now in stage: Stage_Gilgamesh on phase: 1.0 as class: Blade"),
+            None
+        );
+        gilgamesh_feed.line("ECLIPTICA - now fighting boss: Gilgamesh(Clone) on phase: 1.0");
+        gilgamesh_feed.line("[VRCVrIkController] [IK Debug Log] Immobile status changed to: True");
+        assert_eq!(
+            gilgamesh_feed.cue("fading out music 7"),
+            Some(warm_stop(gilgamesh, CUTSCENE_FADE_OUT_MS))
+        );
+        let gilgamesh_locked_at = gilgamesh_feed.state.last_timestamp();
+        assert_eq!(gilgamesh_feed.tick_at(true, gilgamesh_locked_at + 5), None);
+        assert_eq!(
+            gilgamesh_feed
+                .cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: False"),
+            Some(play(gilgamesh, FADE_IN_MS))
+        );
+    }
+
+    #[test]
+    fn stray_fading_out_music_six_expires_after_timeout_or_combat_damage() {
+        let mut feed = Feed::new();
+        let stage_track = feed
+            .cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade")
+            .expect("stage starts")
+            .track
+            .expect("stage track");
+        assert_eq!(
+            feed.cue("fading out music 6"),
+            Some(stop(CUTSCENE_FADE_OUT_MS))
+        );
+        let faded_at = feed.state.last_timestamp();
+        assert_eq!(feed.tick_at(true, faded_at + 15), None);
+        assert_eq!(
+            feed.tick_at(true, faded_at + 16),
+            Some(play(stage_track, FADE_IN_MS))
+        );
+
+        assert_eq!(
+            feed.cue("fading out music 6"),
+            Some(stop(CUTSCENE_FADE_OUT_MS))
+        );
+        assert_eq!(
+            feed.cue("Dealing 100 STRIKE damage"),
+            Some(play(stage_track, FADE_IN_MS))
+        );
+    }
+
+    #[test]
     fn returning_to_pre_boss_on_the_same_stage_keeps_the_stage_track() {
         let mut director = Director::default();
         let pre_boss = Scene {
@@ -693,6 +1013,7 @@ mod tests {
             boss: None,
             is_pre_boss: true,
             is_jim_phase_three_killed: false,
+            cues: SceneCues::default(),
         };
         let boss_fight = Scene {
             boss: Some("Corus"),
@@ -797,7 +1118,7 @@ mod tests {
         let mut seen_intermission = vec![first_intermission];
         for _ in 0..tracks::INTERMISSION.len() - 1 {
             let cue = feed.director.reroll().expect("intermission rerolls");
-            assert_eq!(cue.fade_ms, FADE_IN_MS);
+            assert_eq!(cue.fade_ms, CROSSFADE_MS);
             assert_eq!(cue.follow_up, None);
             let next = cue.track.expect("next intermission track");
             assert!(tracks::INTERMISSION.contains(&next));
@@ -820,7 +1141,7 @@ mod tests {
         let mut seen_stage = vec![first_stage];
         for _ in 0..tracks::STAGE_MIDDLE.len() - 1 {
             let cue = feed.director.reroll().expect("stage rerolls");
-            assert_eq!(cue.fade_ms, FADE_IN_MS);
+            assert_eq!(cue.fade_ms, CROSSFADE_MS);
             let next = cue.track.expect("next stage track");
             assert!(tracks::STAGE_MIDDLE.contains(&next));
             assert_ne!(Some(&next), seen_stage.last());

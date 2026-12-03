@@ -176,9 +176,18 @@ const TRACKS: &[(&str, &[Track])] = &[
         ],
     ),
     (
+        "Gilgamesh",
+        &[
+            Track::from_start("L5q4uYj-gyg", 385),
+            Track::looped("9E0xFvFCUTM", 0, 0, 418_390),
+            Track::looped("opvuEVpl_PM", 125, 125, 283_600),
+        ],
+    ),
+    (
         "Golden Grouch",
         &[Track::looped("eICijnr1k_I", 48_230, 39_930, 390_890)],
     ),
+    ("Ha'Kli", &[Track::from("8rEw9sCwo8E")]),
     (
         "Irides",
         &[
@@ -256,6 +265,13 @@ const TRACKS: &[(&str, &[Track])] = &[
         ],
     ),
     (
+        "Onyx Pilot",
+        &[
+            Track::looped("FkGcXc4XeIA", 750, 750, 212_660),
+            Track::looped("T928kJvqTlo", 260, 260, 142_490),
+        ],
+    ),
+    (
         "Pandora",
         &[
             Track::looped("BQ9KWyufjCU", 8_200, 8_200, 0),
@@ -280,6 +296,7 @@ const TRACKS: &[(&str, &[Track])] = &[
             Track::looped("h-rj8HVW3PQ", 3_430, 3_150, 259_710),
         ],
     ),
+    ("Zaveah", &[Track::looped("SYUHaf0BxFo", 270, 270, 128_580)]),
 ];
 
 fn key(name: &str) -> String {
@@ -289,9 +306,18 @@ fn key(name: &str) -> String {
         .collect()
 }
 
+fn canonical_boss_key(normalized: &str) -> &str {
+    match normalized {
+        "queenvolt" => "zaveah",
+        _ => normalized,
+    }
+}
+
 fn phases(base: &str) -> Option<&'static [Track]> {
     let wanted = key(&boss_name(base));
     let raw = key(base);
+    let wanted = canonical_boss_key(&wanted);
+    let raw = canonical_boss_key(&raw);
     TRACKS
         .iter()
         .find(|(name, _)| {
@@ -354,6 +380,25 @@ pub(crate) fn all() -> Vec<VideoId> {
         .iter()
         .flat_map(|(_, phases)| phases.iter().copied())
         .chain(non_boss_tracks())
+        .map(|track| track.id)
+    {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+pub(crate) fn prefetch_order() -> Vec<VideoId> {
+    let mut out: Vec<VideoId> = Vec::new();
+    for id in std::iter::once(LOBBY)
+        .chain(STAGE_EARLY.iter().copied())
+        .chain(INTERMISSION.iter().copied())
+        .chain(STAGE_MIDDLE.iter().copied())
+        .chain(STAGE_LATE.iter().copied())
+        .chain(std::iter::once(BRINGER_DESERT))
+        .chain(TRACKS.iter().flat_map(|(_, phases)| phases.iter().copied()))
+        .chain([JIM_ENDING, END_OF_TIME])
         .map(|track| track.id)
     {
         if !out.contains(&id) {
@@ -445,11 +490,19 @@ mod tests {
         ),
         ("Despair", 1, Track::looped("oLhpO7cxEyI", 2_670, 2_670, 0)),
         ("Despair", 2, Track::looped("tSSSxEuwvE4", 920, 920, 0)),
+        ("Gilgamesh", 1, Track::from_start("L5q4uYj-gyg", 385)),
+        ("Gilgamesh", 2, Track::looped("9E0xFvFCUTM", 0, 0, 418_390)),
+        (
+            "Gilgamesh",
+            3,
+            Track::looped("opvuEVpl_PM", 125, 125, 283_600),
+        ),
         (
             "GoldenGrouch",
             1,
             Track::looped("eICijnr1k_I", 48_230, 39_930, 390_890),
         ),
+        ("Hakli", 1, Track::from("8rEw9sCwo8E")),
         ("Obisidus", 1, Track::looped("6EMGkxH2PcY", 1_220, 1_220, 0)),
         ("Obisidus", 2, Track::looped("qtqRVmMvgps", 400, 400, 0)),
         (
@@ -529,6 +582,16 @@ mod tests {
             Track::looped("VKfyq_hOL0c", 240, 31_050, 103_070),
         ),
         ("Oone", 2, Track::looped("_D0YiIzjzyg", 38_030, 38_030, 0)),
+        (
+            "OnyxPilot",
+            1,
+            Track::looped("FkGcXc4XeIA", 750, 750, 212_660),
+        ),
+        (
+            "OnyxPilot",
+            2,
+            Track::looped("T928kJvqTlo", 260, 260, 142_490),
+        ),
         ("Pandora", 1, Track::looped("BQ9KWyufjCU", 8_200, 8_200, 0)),
         (
             "Pandora",
@@ -558,11 +621,18 @@ mod tests {
             2,
             Track::looped("h-rj8HVW3PQ", 3_430, 3_150, 259_710),
         ),
+        ("Zaveah", 1, Track::looped("SYUHaf0BxFo", 270, 270, 128_580)),
+        (
+            "QueenVolt",
+            1,
+            Track::looped("SYUHaf0BxFo", 270, 270, 128_580),
+        ),
     ];
 
     #[test]
-    fn all_32_bosses_and_phases_resolve_to_expected_tracks() {
-        assert_eq!(TRACKS.len(), 32);
+    fn all_36_bosses_and_phases_resolve_to_expected_tracks() {
+        assert_eq!(TRACKS.len(), 36);
+        assert!(TRACKS.windows(2).all(|pair| pair[0].0 < pair[1].0));
         for &(boss, phase, expected) in EXPECTED {
             assert_eq!(
                 track_for(boss, phase),
@@ -597,6 +667,21 @@ mod tests {
     }
 
     #[test]
+    fn gilgamesh_and_onyx_pilot_warm_next_phases() {
+        let gilgamesh_one = boss_track("Gilgamesh").expect("Gilgamesh P1");
+        let gilgamesh_two = boss_track("GilgameshPhase2").expect("Gilgamesh P2");
+        let gilgamesh_three = boss_track("GilgameshPhase3").expect("Gilgamesh P3");
+        assert_eq!(next_phase(gilgamesh_one), Some(gilgamesh_two));
+        assert_eq!(next_phase(gilgamesh_two), Some(gilgamesh_three));
+        assert_eq!(next_phase(gilgamesh_three), None);
+
+        let onyx_one = boss_track("OnyxPilot").expect("Onyx Pilot P1");
+        let onyx_two = boss_track("OnyxPilotPhase2").expect("Onyx Pilot P2");
+        assert_eq!(next_phase(onyx_one), Some(onyx_two));
+        assert_eq!(next_phase(onyx_two), None);
+    }
+
+    #[test]
     fn a_missing_phase_falls_back_to_the_last_known_track() {
         assert_eq!(boss_id("ConeHeadPhase3"), Some("MeZ6ECW4tWk"));
         assert_eq!(boss_id("AntKingPhase3"), Some("E-ioB0f0Ot0"));
@@ -605,28 +690,30 @@ mod tests {
     }
 
     #[test]
-    fn v06_only_bosses_stay_silent() {
-        for boss in [
-            "Gilgamesh",
-            "Zaveah",
-            "QueenVolt",
-            "Hakli",
-            "OnyxPilot",
-            "SomeNewBoss",
-        ] {
-            assert_eq!(boss_track(boss), None, "{boss}");
-        }
+    fn unknown_bosses_stay_silent() {
+        assert_eq!(boss_track("SomeNewBoss"), None);
     }
 
     #[test]
     fn every_id_is_a_youtube_id_and_safe_as_a_file_name() {
         let track_ids = all();
-        assert_eq!(track_ids.len(), 69);
+        assert_eq!(track_ids.len(), 76);
         assert!(track_ids.iter().all(|id| is_youtube_id(id)));
         let mut folded: Vec<String> = track_ids.iter().map(|id| id.to_ascii_lowercase()).collect();
         folded.sort();
         folded.dedup();
         assert_eq!(folded.len(), track_ids.len());
+
+        let ordered = prefetch_order();
+        assert_eq!(ordered.len(), track_ids.len());
+        assert_eq!(ordered[0], LOBBY.id);
+        assert_eq!(ordered[1], STAGE_EARLY[0].id);
+        assert_eq!(ordered[1 + STAGE_EARLY.len()], INTERMISSION[0].id);
+        let mut sorted_ordered = ordered;
+        sorted_ordered.sort_unstable();
+        let mut sorted_all = track_ids;
+        sorted_all.sort_unstable();
+        assert_eq!(sorted_ordered, sorted_all);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
-const PREFETCH_GAP: Duration = Duration::from_secs(3);
+const PREFETCH_GAP: Duration = Duration::from_millis(200);
 const RATE_LIMIT_PAUSE: Duration = Duration::from_secs(60);
 const PREFETCH_RETRY: Duration = Duration::from_mins(10);
 const NEED_RETRY: Duration = Duration::from_secs(30);
@@ -233,6 +233,10 @@ impl Library {
         self.loads
             .iter()
             .any(|load| load.track == track && load.cancel.is_cancelled())
+            && !self
+                .loads
+                .iter()
+                .any(|load| load.track == track && !load.cancel.is_cancelled())
     }
 
     fn warm(&mut self, track: Track) -> Option<Start> {
@@ -275,12 +279,35 @@ impl Library {
     }
 
     fn load(&mut self, track: Track, is_demanded: bool) -> Start {
-        if !self.is_cached(track.id)
-            && let Some((busy, cancel)) = &self.prefetching
-        {
-            cancel.cancel();
-            if *busy != track.id && !self.queue.contains(busy) {
-                self.queue.push_front(*busy);
+        if !self.is_cached(track.id) {
+            if let Some((busy, cancel)) = &self.prefetching {
+                cancel.cancel();
+                if *busy != track.id && !self.queue.contains(busy) {
+                    self.queue.push_front(*busy);
+                }
+            }
+            if is_demanded {
+                let mut cancelled = Vec::new();
+                for load in &self.loads {
+                    if !load.is_demanded
+                        && !load.cancel.is_cancelled()
+                        && load.track != track
+                        && !self.is_cached(load.track.id)
+                    {
+                        load.cancel.cancel();
+                        cancelled.push(load.track);
+                    }
+                }
+                for stale in cancelled {
+                    if !self
+                        .loads
+                        .iter()
+                        .any(|load| load.track == stale && !load.cancel.is_cancelled())
+                    {
+                        self.ready
+                            .retain(|(have, clip)| *have != stale || clip.read().has_audio());
+                    }
+                }
             }
         }
         let (clip, cancel) = (Arc::new(Clip::default()), Cancel::default());
@@ -391,7 +418,7 @@ impl Library {
             prune_unused(directory);
         }
         let busy = self.prefetching.as_ref().map(|prefetch| prefetch.0);
-        self.queue = tracks::all()
+        self.queue = tracks::prefetch_order()
             .into_iter()
             .filter(|id| Some(*id) != busy && !is_media(&cached(directory, id)))
             .collect();
@@ -570,8 +597,62 @@ mod tests {
         assert_eq!(library.wait(), None);
         let (busy, _) = library.prefetching.clone().expect("a prefetch is running");
         library.fetched(busy, Err(FetchError::Download(Some(22))));
-        assert!(library.wait().expect("more tracks are queued") > Duration::from_secs(1));
+        let wait = library.wait().expect("more tracks are queued");
+        assert!(wait > Duration::ZERO && wait <= PREFETCH_GAP);
         assert!(library.next_prefetch().is_none());
+    }
+
+    #[test]
+    fn resume_queues_tracks_in_encounter_priority_order() {
+        let directory = TestDirectory::new("priority");
+        let queued_library = library(&directory);
+        let expected = tracks::prefetch_order();
+        let actual: Vec<VideoId> = queued_library.queue.iter().copied().collect();
+        assert_eq!(actual, expected);
+        assert_eq!(actual.first().copied(), Some(tracks::LOBBY.id));
+    }
+
+    #[test]
+    fn demanded_uncached_load_preempts_uncached_warm_load() {
+        let directory = TestDirectory::new("preempt_warm");
+        let mut uncached_library = library(&directory);
+        let (audio, _commands) = channel();
+        let (live_serial, live_track, live_clip, live_cancel) =
+            start_load(uncached_library.need(SECOND, &audio));
+        loaded(&live_clip);
+        assert!(live_clip.finish());
+        assert!(
+            uncached_library
+                .finished(live_serial, live_track, Ok(()), &audio)
+                .is_none()
+        );
+        let (_, _, warm_clip, warm_cancel) = start_load(uncached_library.warm(FIRST));
+        assert_eq!(uncached_library.ready.len(), READY_CLIPS);
+        let (_, track, _, _) = start_load(uncached_library.need(OTHER, &audio));
+        assert_eq!(track, OTHER);
+        assert!(warm_cancel.is_cancelled());
+        assert_eq!(Arc::strong_count(&warm_clip), 1);
+        assert!(
+            !uncached_library
+                .ready
+                .iter()
+                .any(|(have, _)| *have == FIRST)
+        );
+        assert!(
+            uncached_library
+                .ready
+                .iter()
+                .any(|(have, _)| *have == SECOND)
+        );
+        assert!(!live_cancel.is_cancelled());
+        assert_eq!(uncached_library.ready.len(), READY_CLIPS);
+
+        let cached_directory = TestDirectory::new("keep_cached_warm");
+        cached_directory.cache(FIRST.id);
+        let mut cached_library = library(&cached_directory);
+        let (_, _, _, cached_warm_cancel) = start_load(cached_library.warm(FIRST));
+        start_load(cached_library.need(OTHER, &audio));
+        assert!(!cached_warm_cancel.is_cancelled());
     }
 
     #[test]
@@ -726,10 +807,14 @@ mod tests {
         library.pause();
         library.resume();
         assert!(cancel.is_cancelled());
-        let (fresh, track, _, _) = start_load(library.need(OTHER, &audio));
+        let (fresh, track, fresh_clip, _) = start_load(library.need(OTHER, &audio));
         assert_eq!(track, OTHER);
         assert_ne!(fresh, old);
         assert_eq!(library.ready.len(), 1);
+        assert!(!library.is_load_cancelled(OTHER));
+        assert!(library.need(OTHER, &audio).is_none());
+        assert_eq!(library.ready.len(), 1);
+        assert_eq!(Arc::strong_count(&fresh_clip), 2);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 mod boss;
 mod catchup;
+mod cutscene;
 mod deaths;
 mod enemies;
 mod kills;

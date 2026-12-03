@@ -149,23 +149,27 @@ impl Player {
     }
 
     pub(crate) fn set_enabled(&mut self, is_enabled: bool) {
-        if let Some(engine) = &self.engine
-            && self.is_enabled != is_enabled
+        if is_enabled {
+            let _ = self.engine();
+            if let Some(engine) = &self.engine
+                && !self.is_enabled
+            {
+                self.is_enabled = true;
+                let _ = engine.library.send(Job::Resume);
+            }
+        } else if let Some(engine) = &self.engine
+            && self.is_enabled
         {
-            self.is_enabled = is_enabled;
-            let _ = engine
-                .library
-                .send(if is_enabled { Job::Resume } else { Job::Pause });
+            self.is_enabled = false;
+            let _ = engine.library.send(Job::Pause);
         }
     }
 
     pub(crate) fn drive(&mut self, scene: &Scene, volume: u8) {
         let cue = self.director.update(scene);
-        if let Some(cue) = cue {
+        if cue.is_some() {
             self.status.set_follow_up_track(None);
-            if cue.track.is_none() {
-                self.status.set_track_failing(false);
-            }
+            self.status.set_track_failing(false);
         }
         if !scene.is_wanted && !self.has_started {
             return;
@@ -175,7 +179,7 @@ impl Player {
         };
         self.set_volume(volume);
         if let Some(cue) = cue {
-            let _ = audio.send(Command::Want(cue.track, cue.fade_ms, cue.follow_up));
+            let _ = audio.send(Command::Want(cue));
         }
     }
 
@@ -209,7 +213,7 @@ impl Player {
         self.status.set_follow_up_track(None);
         self.status.set_track_failing(false);
         if let Some(audio) = self.engine().map(|engine| engine.audio.clone()) {
-            let _ = audio.send(Command::Want(cue.track, cue.fade_ms, cue.follow_up));
+            let _ = audio.send(Command::Want(cue));
         }
         true
     }
@@ -276,9 +280,10 @@ fn check_start(track: tracks::Track) {
     };
     let _ = engine.audio.send(Command::Gain(0.0));
     let asked = Instant::now();
-    let _ = engine
-        .audio
-        .send(Command::Want(Some(track), director::FADE_IN_MS, None));
+    let _ = engine.audio.send(Command::Want(director::Cue::new(
+        track,
+        director::FADE_IN_MS,
+    )));
     while !status.has_played() && !status.is_failing() && asked.elapsed() < CHECK_START_LIMIT {
         std::thread::sleep(CHECK_POLL);
     }
@@ -451,8 +456,12 @@ mod tests {
         assert_eq!(player.active_track(), Some(tracks::LOBBY));
         assert!(!player.can_reroll());
 
+        player.status.set_track_failing(true);
+        assert!(player.is_failing());
+
         feed(&mut state, &mut seconds, "ECLIPTICA - now in intermission");
         player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        assert!(!player.is_failing());
         let first = player.active_track().expect("intermission track");
         assert!(player.can_reroll());
         assert!(player.reroll());

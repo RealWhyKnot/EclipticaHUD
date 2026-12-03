@@ -120,7 +120,7 @@ impl App {
         let is_wanted = self.flags.has(Flag::Music)
             && self.flags.has(Flag::VrcRunning)
             && self.watch.path.is_some();
-        let scene = crate::music::Scene::of(&self.game_state, is_wanted);
+        let scene = crate::music::Scene::of_at(&self.game_state, is_wanted, self.now());
         self.music.drive(&scene, self.music_volume);
         let active_track = self.music.active_track().map(|track| track.id);
         let can_reroll = self.music.can_reroll();
