@@ -1,7 +1,7 @@
 use super::com::Apartment;
 use super::decode::{DecodeError, DecodeOutcome, MediaFoundation, decode_track};
 use super::fetch::{
-    Cancel, FetchError, cache_dir, cached, fetch, is_media, prune_unused, sweep_parts,
+    Cancel, FetchError, cache_directory, cached, fetch, is_media, prune_unused, sweep_parts,
 };
 use super::output::Command;
 use super::pcm::{Clip, Fill};
@@ -95,14 +95,14 @@ pub(crate) fn fill(
 }
 
 fn load(
-    dir: Option<&Path>,
+    directory: Option<&Path>,
     track: Track,
     clip: &Arc<Clip>,
     cancel: &Cancel,
     jobs: &Sender<Job>,
 ) -> Result<(), LoadError> {
-    let dir = dir.ok_or(LoadError::Fetch(FetchError::NoFolder))?;
-    let path = fetch(dir, track.id, cancel).map_err(LoadError::Fetch)?;
+    let directory = directory.ok_or(LoadError::Fetch(FetchError::NoFolder))?;
+    let path = fetch(directory, track.id, cancel).map_err(LoadError::Fetch)?;
     let _apartment = Apartment::enter();
     let _media = MediaFoundation::start().map_err(LoadError::Decode)?;
     fill(
@@ -116,7 +116,7 @@ fn load(
     )
 }
 
-fn spawn(start: Start, dir: Option<PathBuf>, jobs: &Sender<Job>) {
+fn spawn(start: Start, directory: Option<PathBuf>, jobs: &Sender<Job>) {
     let sender = jobs.clone();
     let failed = match start {
         Start::Load(serial, track, clip, cancel) => {
@@ -124,7 +124,7 @@ fn spawn(start: Start, dir: Option<PathBuf>, jobs: &Sender<Job>) {
             std::thread::Builder::new()
                 .name("ehud-music-load".into())
                 .spawn(move || {
-                    let result = load(dir.as_deref(), track, &clip, &cancel, &sender);
+                    let result = load(directory.as_deref(), track, &clip, &cancel, &sender);
                     if result.is_err() {
                         clip.fail();
                     }
@@ -140,7 +140,7 @@ fn spawn(start: Start, dir: Option<PathBuf>, jobs: &Sender<Job>) {
         Start::Prefetch(id, cancel) => std::thread::Builder::new()
             .name("ehud-music-fetch".into())
             .spawn(move || {
-                let result = dir
+                let result = directory
                     .as_deref()
                     .ok_or(FetchError::NoFolder)
                     .and_then(|folder| fetch(folder, id, &cancel))
@@ -163,7 +163,7 @@ struct ActiveLoad {
 }
 
 struct Library {
-    dir: Option<PathBuf>,
+    directory: Option<PathBuf>,
     queue: VecDeque<VideoId>,
     is_paused: bool,
     has_pruned: bool,
@@ -177,9 +177,9 @@ struct Library {
 }
 
 impl Library {
-    fn new(dir: Option<PathBuf>) -> Library {
+    fn new(directory: Option<PathBuf>) -> Library {
         Library {
-            dir,
+            directory,
             queue: VecDeque::new(),
             is_paused: true,
             has_pruned: false,
@@ -210,7 +210,7 @@ impl Library {
     }
 
     fn is_cached(&self, id: VideoId) -> bool {
-        self.dir
+        self.directory
             .as_deref()
             .is_some_and(|folder| is_media(&cached(folder, id)))
     }
@@ -382,18 +382,18 @@ impl Library {
 
     fn resume(&mut self) {
         self.is_paused = false;
-        let Some(dir) = self.dir.as_deref() else {
+        let Some(directory) = self.directory.as_deref() else {
             return;
         };
-        sweep_parts(dir);
+        sweep_parts(directory);
         if !self.has_pruned {
             self.has_pruned = true;
-            prune_unused(dir);
+            prune_unused(directory);
         }
         let busy = self.prefetching.as_ref().map(|prefetch| prefetch.0);
         self.queue = tracks::all()
             .into_iter()
-            .filter(|id| Some(*id) != busy && !is_media(&cached(dir, id)))
+            .filter(|id| Some(*id) != busy && !is_media(&cached(directory, id)))
             .collect();
         if !self.queue.is_empty() {
             info!(
@@ -453,7 +453,7 @@ pub(super) fn run(receiver: &Receiver<Job>, jobs: &Sender<Job>, audio: &Sender<C
     if let Err(error) = &media {
         warn!("old music can't decode audio: {error}");
     }
-    let mut library = Library::new(cache_dir());
+    let mut library = Library::new(cache_directory());
     loop {
         let job = match library.wait() {
             Some(limit) => match receiver.recv_timeout(limit) {
@@ -469,7 +469,7 @@ pub(super) fn run(receiver: &Receiver<Job>, jobs: &Sender<Job>, audio: &Sender<C
         }
         let started = job.and_then(|job| library.handle(job, audio));
         for start in started.into_iter().chain(library.next_prefetch()) {
-            spawn(start, library.dir.clone(), jobs);
+            spawn(start, library.directory.clone(), jobs);
         }
     }
 }
@@ -483,14 +483,14 @@ mod tests {
     const SECOND: Track = Track::looped("_ysPpT7-f4o", 254_500, 234_590, 411_530);
     const OTHER: Track = Track::looped("-3rqQ2FshHE", 4_390, 60, 189_870);
 
-    struct Dir(PathBuf);
+    struct TestDirectory(PathBuf);
 
-    impl Dir {
-        fn new(name: &str) -> Dir {
+    impl TestDirectory {
+        fn new(name: &str) -> TestDirectory {
             let path =
                 std::env::temp_dir().join(format!("ehud-library-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&path).expect("temp dir is writable");
-            Dir(path)
+            TestDirectory(path)
         }
 
         fn cache(&self, id: VideoId) {
@@ -499,14 +499,14 @@ mod tests {
         }
     }
 
-    impl Drop for Dir {
+    impl Drop for TestDirectory {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
-    fn library(dir: &Dir) -> Library {
-        let mut library = Library::new(Some(dir.0.clone()));
+    fn library(directory: &TestDirectory) -> Library {
+        let mut library = Library::new(Some(directory.0.clone()));
         library.resume();
         library
     }
@@ -531,8 +531,8 @@ mod tests {
 
     #[test]
     fn a_need_starts_loading_at_once_while_a_prefetch_downloads() {
-        let dir = Dir::new("need");
-        let mut library = library(&dir);
+        let directory = TestDirectory::new("need");
+        let mut library = library(&directory);
         let (audio, _commands) = channel();
         let (busy, prefetch) = start_prefetch(&mut library);
         assert_ne!(busy, OTHER.id);
@@ -545,9 +545,9 @@ mod tests {
 
     #[test]
     fn a_cached_need_leaves_the_prefetch_running() {
-        let dir = Dir::new("cached");
-        dir.cache(OTHER.id);
-        let mut library = library(&dir);
+        let directory = TestDirectory::new("cached");
+        directory.cache(OTHER.id);
+        let mut library = library(&directory);
         let (audio, _commands) = channel();
         let (_, prefetch) = start_prefetch(&mut library);
         start_load(library.need(OTHER, &audio));
@@ -556,8 +556,8 @@ mod tests {
 
     #[test]
     fn prefetching_waits_for_running_loads_and_the_gap() {
-        let dir = Dir::new("wait");
-        let mut library = library(&dir);
+        let directory = TestDirectory::new("wait");
+        let mut library = library(&directory);
         let (audio, _commands) = channel();
         let (serial, track, clip, _) = start_load(library.need(OTHER, &audio));
         assert_eq!(library.wait(), None);
@@ -576,8 +576,8 @@ mod tests {
 
     #[test]
     fn audio_is_handed_over_once_the_first_chunk_is_decoded() {
-        let dir = Dir::new("started");
-        let mut library = library(&dir);
+        let directory = TestDirectory::new("started");
+        let mut library = library(&directory);
         let (audio, commands) = channel();
         let (_, _, clip, _) = start_load(library.need(FIRST, &audio));
         assert!(library.need(FIRST, &audio).is_none());
@@ -591,8 +591,8 @@ mod tests {
 
     #[test]
     fn a_finished_load_warms_the_next_phase_even_when_sharing_an_id() {
-        let dir = Dir::new("warm");
-        let mut library = library(&dir);
+        let directory = TestDirectory::new("warm");
+        let mut library = library(&directory);
         let (audio, _commands) = channel();
         let (serial, track, clip, _) = start_load(library.need(FIRST, &audio));
         loaded(&clip);
@@ -604,8 +604,8 @@ mod tests {
 
     #[test]
     fn a_warm_load_does_not_recursively_warm_the_next_phase() {
-        let dir = Dir::new("no_recursive_warm");
-        let mut warm_library = library(&dir);
+        let directory = TestDirectory::new("no_recursive_warm");
+        let mut warm_library = library(&directory);
         let (audio, commands) = channel();
         let jim_phase_one = tracks::track_for("JimBringer", 1).expect("Jim P1");
         let jim_phase_two = tracks::track_for("JimBringer", 2).expect("Jim P2");
@@ -623,29 +623,35 @@ mod tests {
         );
         assert_eq!(warm_library.ready.len(), 1);
 
-        let dir_chain = Dir::new("jim_chain");
-        let mut chain_library = library(&dir_chain);
-        let (p1_serial, p1_track, p1_clip, _) =
+        let chain_directory = TestDirectory::new("jim_chain");
+        let mut chain_library = library(&chain_directory);
+        let (phase_one_serial, phase_one_track, phase_one_clip, _) =
             start_load(chain_library.handle(Job::Need(jim_phase_one), &audio));
-        loaded(&p1_clip);
-        assert!(p1_clip.finish());
-        let (p2_serial, p2_track, p2_clip, _) =
-            start_load(chain_library.handle(Job::Finished(p1_serial, p1_track, Ok(())), &audio));
-        assert_eq!(p2_track, jim_phase_two);
-        loaded(&p2_clip);
-        assert!(p2_clip.finish());
+        loaded(&phase_one_clip);
+        assert!(phase_one_clip.finish());
+        let (phase_two_serial, phase_two_track, phase_two_clip, _) =
+            start_load(chain_library.handle(
+                Job::Finished(phase_one_serial, phase_one_track, Ok(())),
+                &audio,
+            ));
+        assert_eq!(phase_two_track, jim_phase_two);
+        loaded(&phase_two_clip);
+        assert!(phase_two_clip.finish());
         assert!(
             chain_library
-                .handle(Job::Finished(p2_serial, p2_track, Ok(())), &audio)
+                .handle(
+                    Job::Finished(phase_two_serial, phase_two_track, Ok(())),
+                    &audio
+                )
                 .is_none()
         );
         assert_eq!(chain_library.ready.len(), 2);
         assert_eq!(chain_library.ready[0].0, jim_phase_one);
         assert_eq!(chain_library.ready[1].0, jim_phase_two);
 
-        let (_, p3_track, _, _) =
+        let (_, phase_three_track, _, _) =
             start_load(chain_library.handle(Job::Need(jim_phase_two), &audio));
-        assert_eq!(p3_track, jim_phase_three);
+        assert_eq!(phase_three_track, jim_phase_three);
         assert!(matches!(
             commands.try_recv(),
             Ok(Command::Loaded(track, _)) if track == jim_phase_two
@@ -654,8 +660,8 @@ mod tests {
 
     #[test]
     fn a_failed_load_is_reported_and_not_retried_at_once() {
-        let dir = Dir::new("failed");
-        let mut library = library(&dir);
+        let directory = TestDirectory::new("failed");
+        let mut library = library(&directory);
         let (audio, commands) = channel();
         let (serial, track, clip, _) = start_load(library.need(OTHER, &audio));
         clip.fail();
@@ -672,8 +678,8 @@ mod tests {
 
     #[test]
     fn pausing_cancels_downloads_and_resuming_queues_them_again() {
-        let dir = Dir::new("pause");
-        let mut library = library(&dir);
+        let directory = TestDirectory::new("pause");
+        let mut library = library(&directory);
         let (audio, commands) = channel();
         let queued = library.queue.len();
         let (busy, prefetch) = start_prefetch(&mut library);
@@ -700,8 +706,8 @@ mod tests {
 
     #[test]
     fn the_oldest_ready_clip_is_dropped_and_its_download_cancelled() {
-        let dir = Dir::new("evict");
-        let mut library = library(&dir);
+        let directory = TestDirectory::new("evict");
+        let mut library = library(&directory);
         let (audio, _commands) = channel();
         let (_, _, first, cancel) = start_load(library.need(FIRST, &audio));
         start_load(library.need(SECOND, &audio));
@@ -713,8 +719,8 @@ mod tests {
 
     #[test]
     fn a_need_after_a_quick_toggle_replaces_the_cancelled_load() {
-        let dir = Dir::new("reneed");
-        let mut library = library(&dir);
+        let directory = TestDirectory::new("reneed");
+        let mut library = library(&directory);
         let (audio, _commands) = channel();
         let (old, _, _, cancel) = start_load(library.need(OTHER, &audio));
         library.pause();
@@ -728,8 +734,8 @@ mod tests {
 
     #[test]
     fn a_prefetch_cancelled_by_a_quick_toggle_is_queued_again() {
-        let dir = Dir::new("toggle");
-        let mut library = library(&dir);
+        let directory = TestDirectory::new("toggle");
+        let mut library = library(&directory);
         let (busy, prefetch) = start_prefetch(&mut library);
         library.pause();
         library.resume();

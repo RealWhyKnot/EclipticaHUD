@@ -72,7 +72,7 @@ impl Body {
     }
 
     pub(crate) fn secs(&self) -> f32 {
-        crate::num::to_f32(self.frames) / crate::num::to_f32(RATE_HZ)
+        crate::numeric::to_f32(self.frames) / crate::numeric::to_f32(RATE_HZ)
     }
 
     pub(crate) fn loop_start(&self) -> usize {
@@ -80,7 +80,7 @@ impl Body {
     }
 
     pub(crate) fn loop_start_secs(&self) -> f32 {
-        crate::num::to_f32(self.loop_start) / crate::num::to_f32(RATE_HZ)
+        crate::numeric::to_f32(self.loop_start) / crate::numeric::to_f32(RATE_HZ)
     }
 
     pub(crate) fn fill(&self) -> Fill {
@@ -165,7 +165,7 @@ impl Clip {
         let start = if body.frames == 0 && body.should_trim_start {
             frames
                 .iter()
-                .position(|frame| loud(frame))
+                .position(|frame| is_loud(frame))
                 .unwrap_or(frames.len())
         } else {
             0
@@ -193,7 +193,7 @@ impl Clip {
         let end = if should_trim_end {
             (0..body.frames)
                 .rev()
-                .find(|&index| loud(&body.at(index)))
+                .find(|&index| is_loud(&body.at(index)))
                 .map_or(0, |index| index + 1)
         } else {
             body.frames
@@ -409,7 +409,7 @@ fn crossfade_slices(tail: &mut [i16], head: &[i16]) {
         return;
     }
     for frame_index in 0..frame_count {
-        let weight = crate::num::to_f32(frame_index + 1) / crate::num::to_f32(frame_count);
+        let weight = crate::numeric::to_f32(frame_index + 1) / crate::numeric::to_f32(frame_count);
         for channel in 0..CHANNELS {
             let sample_index = frame_index * CHANNELS + channel;
             let from = f32::from(tail[sample_index]);
@@ -418,7 +418,7 @@ fn crossfade_slices(tail: &mut [i16], head: &[i16]) {
     }
 }
 
-fn loud(frame: &[i16]) -> bool {
+fn is_loud(frame: &[i16]) -> bool {
     frame
         .iter()
         .any(|sample| sample.unsigned_abs() > SILENCE.unsigned_abs())
@@ -437,7 +437,7 @@ fn seam(body: &mut Body, base: usize) -> usize {
     }
     let tail = body.frames - SEAM_FRAMES;
     for frame_index in 0..SEAM_FRAMES {
-        let weight = crate::num::to_f32(frame_index + 1) / crate::num::to_f32(SEAM_FRAMES);
+        let weight = crate::numeric::to_f32(frame_index + 1) / crate::numeric::to_f32(SEAM_FRAMES);
         let (old, head) = (body.at(tail + frame_index), body.at(base + frame_index));
         let mixed = std::array::from_fn(|channel| {
             let from = f32::from(old[channel]);
@@ -449,7 +449,7 @@ fn seam(body: &mut Body, base: usize) -> usize {
 }
 
 pub(crate) fn to_sample(value: f32) -> i16 {
-    crate::num::to_i16(value.round())
+    crate::numeric::to_i16(value.round())
 }
 
 pub(crate) fn gain(volume: u8) -> f32 {
@@ -466,7 +466,8 @@ mod tests {
     fn tone(frames: usize, period: usize, amplitude: f32) -> Vec<i16> {
         (0..frames)
             .flat_map(|frame_index| {
-                let phase = crate::num::to_f32(frame_index % period) / crate::num::to_f32(period);
+                let phase =
+                    crate::numeric::to_f32(frame_index % period) / crate::numeric::to_f32(period);
                 let value = to_sample((phase * std::f32::consts::TAU).sin() * amplitude);
                 [value, value]
             })
@@ -476,7 +477,7 @@ mod tests {
     fn ramp(start: i16, frames: usize) -> Vec<i16> {
         (0..frames)
             .flat_map(|frame_index| {
-                let value = start.saturating_add(crate::num::to_i16(frame_index));
+                let value = start.saturating_add(crate::numeric::to_i16(frame_index));
                 [value, value]
             })
             .collect()
@@ -523,8 +524,8 @@ mod tests {
         raw.extend(quiet(3_000));
         let clip = Clip::new(&raw).expect("a one second tone should make a clip");
         let body = clip.read();
-        assert!(loud(&body.at(0)));
-        assert!(loud(&body.at(body.frames() - 1)));
+        assert!(is_loud(&body.at(0)));
+        assert!(is_loud(&body.at(body.frames() - 1)));
         assert!(body.frames() <= 48_000);
         assert!(body.frames() >= 48_000 - 2 * 480);
         assert!((body.secs() - 1.0).abs() < 0.03);
@@ -541,7 +542,7 @@ mod tests {
         clip.append(&first);
         let body = clip.read();
         assert_eq!(body.frames(), 99);
-        assert!(loud(&body.frame(0).expect("audio arrived").0));
+        assert!(is_loud(&body.frame(0).expect("audio arrived").0));
         drop(body);
     }
 
@@ -626,11 +627,11 @@ mod tests {
 
     #[test]
     fn splicer_removes_skip_segment_and_preserves_continuity() {
-        let pre = ramp(100, 4_000);
+        let ramp_samples = ramp(100, 4_000);
         let post = ramp(5_000, 4_000);
         let clip = Clip::default();
         let mut splicer = ClipSplicer::new(&clip, false, 0, || {});
-        for chunk in pre.chunks(512 * CHANNELS) {
+        for chunk in ramp_samples.chunks(512 * CHANNELS) {
             splicer.push(chunk);
         }
         splicer.begin_splice();
@@ -646,10 +647,10 @@ mod tests {
         assert_eq!(body.at(0), [100, 100]);
         assert_eq!(
             body.at(4_000 - SEAM_FRAMES - 1),
-            [crate::num::to_i16(4_000 - SEAM_FRAMES) + 99; 2]
+            [crate::numeric::to_i16(4_000 - SEAM_FRAMES) + 99; 2]
         );
         let post_start = 4_000;
-        let seam_i16 = crate::num::to_i16(SEAM_FRAMES);
+        let seam_i16 = crate::numeric::to_i16(SEAM_FRAMES);
         assert_eq!(body.at(post_start), [5_000 + seam_i16, 5_000 + seam_i16]);
         let splice_end = body.at(4_000 - 1);
         drop(body);

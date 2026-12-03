@@ -14,7 +14,7 @@ use scrub::Scrub;
 
 pub(crate) const MAX_TEXT: usize = 2 * 1024 * 1024;
 pub(crate) const MAX_BODY: usize = 240 * 1024;
-const MAX_STR: usize = 1000;
+const MAX_STRING: usize = 1000;
 const MAX_ROWS: usize = 82;
 const MAX_PACK: usize = 200;
 const MAX_PARTY: usize = 500;
@@ -23,19 +23,19 @@ const FIRST_WAIT: Duration = Duration::from_secs(90);
 const EVERY: Duration = Duration::from_secs(600);
 const PARTY: &str = "#party";
 const PARTY_AT: &str = "";
-const MIN_TS: u64 = 86_400 * 366 * 1000;
+const MIN_TIMESTAMP: u64 = 86_400 * 366 * 1000;
 const UNIX_DAYS: u64 = 719_590;
 
-pub(crate) static ON: AtomicBool = AtomicBool::new(false);
-pub(crate) static FAILING: AtomicBool = AtomicBool::new(false);
+pub(crate) static IS_ENABLED: AtomicBool = AtomicBool::new(false);
+pub(crate) static IS_FAILING: AtomicBool = AtomicBool::new(false);
 
 pub(crate) struct Batch {
     pub text: String,
     pub cursors: Vec<(String, u64)>,
 }
 
-pub(crate) fn utc_unix(ts: u64) -> u64 {
-    (unix(ts).cast_signed() - utc_offset_at(ts) * 60)
+pub(crate) fn utc_unix(timestamp: u64) -> u64 {
+    (unix(timestamp).cast_signed() - utc_offset_at(timestamp) * 60)
         .max(0)
         .cast_unsigned()
 }
@@ -58,46 +58,46 @@ fn sha256(data: &[u8]) -> Option<[u8; 32]> {
     (status == 0).then_some(out)
 }
 
-pub(crate) fn hash(parts: &[&str], n: usize) -> String {
+pub(crate) fn hash(parts: &[&str], word_count: usize) -> String {
     let mut data = Vec::new();
-    for p in parts {
-        data.extend_from_slice(&crate::num::to_u64(p.len()).to_le_bytes());
-        data.extend_from_slice(p.as_bytes());
+    for part in parts {
+        data.extend_from_slice(&crate::numeric::to_u64(part.len()).to_le_bytes());
+        data.extend_from_slice(part.as_bytes());
     }
     let digest = sha256(&data).unwrap_or_else(|| {
-        let mut h = DefaultHasher::new();
-        parts.hash(&mut h);
+        let mut hasher = DefaultHasher::new();
+        parts.hash(&mut hasher);
         let mut out = [0u8; 32];
-        for (i, chunk) in out.chunks_mut(8).enumerate() {
-            let mut h = h.clone();
-            i.hash(&mut h);
-            chunk.copy_from_slice(&h.finish().to_le_bytes());
+        for (index, chunk) in out.chunks_mut(8).enumerate() {
+            let mut hasher = hasher.clone();
+            index.hash(&mut hasher);
+            chunk.copy_from_slice(&hasher.finish().to_le_bytes());
         }
         out
     });
     let mut out = String::new();
-    for b in &digest[..(n * 8).min(32)] {
-        let _ = write!(out, "{b:02x}");
+    for byte in &digest[..(word_count * 8).min(32)] {
+        let _ = write!(out, "{byte:02x}");
     }
     out
 }
 
-pub(crate) fn utc_offset_at(ts: u64) -> i64 {
+pub(crate) fn utc_offset_at(timestamp: u64) -> i64 {
     use windows_sys::Win32::Foundation::SYSTEMTIME;
     use windows_sys::Win32::System::Time::TzSpecificLocalTimeToSystemTime;
-    if ts < MIN_TS {
+    if timestamp < MIN_TIMESTAMP {
         return 0;
     }
-    let (y, m, d) = civil(ts);
-    let secs = ts % 86_400;
+    let (year, month, day_of_month) = civil(timestamp);
+    let secs = timestamp % 86_400;
     let local = SYSTEMTIME {
-        wYear: crate::num::to_u16(y),
-        wMonth: crate::num::to_u16(m),
+        wYear: crate::numeric::to_u16(year),
+        wMonth: crate::numeric::to_u16(month),
         wDayOfWeek: 0,
-        wDay: crate::num::to_u16(d),
-        wHour: crate::num::to_u16(secs / 3600),
-        wMinute: crate::num::to_u16(secs / 60 % 60),
-        wSecond: crate::num::to_u16(secs % 60),
+        wDay: crate::numeric::to_u16(day_of_month),
+        wHour: crate::numeric::to_u16(secs / 3600),
+        wMinute: crate::numeric::to_u16(secs / 60 % 60),
+        wSecond: crate::numeric::to_u16(secs % 60),
         wMilliseconds: 0,
     };
     let mut utc = SYSTEMTIME::default();
@@ -107,8 +107,8 @@ pub(crate) fn utc_offset_at(ts: u64) -> i64 {
     {
         return 0;
     }
-    let minutes = |t: &SYSTEMTIME| i64::from(t.wHour) * 60 + i64::from(t.wMinute);
-    let date = |t: &SYSTEMTIME| (t.wYear, t.wMonth, t.wDay);
+    let minutes = |time: &SYSTEMTIME| i64::from(time.wHour) * 60 + i64::from(time.wMinute);
+    let date = |time: &SYSTEMTIME| (time.wYear, time.wMonth, time.wDay);
     let day = match date(&local).cmp(&date(&utc)) {
         std::cmp::Ordering::Less => -1440,
         std::cmp::Ordering::Equal => 0,
@@ -117,41 +117,41 @@ pub(crate) fn utc_offset_at(ts: u64) -> i64 {
     minutes(&local) - minutes(&utc) + day
 }
 
-pub(crate) fn build(db: &History, version: &str, limit: usize) -> Option<Batch> {
-    let salt = db.salt();
-    db.snapshot(|| build_from(db, version, limit, &salt))
+pub(crate) fn build(database: &History, version: &str, limit: usize) -> Option<Batch> {
+    let salt = database.salt();
+    database.snapshot(|| build_from(database, version, limit, &salt))
 }
 
-fn build_from(db: &History, version: &str, limit: usize, salt: &str) -> Option<Batch> {
-    let cursors = db.usage_cursors();
-    let floors = db.usage_floors();
+fn build_from(database: &History, version: &str, limit: usize, salt: &str) -> Option<Batch> {
+    let cursors = database.usage_cursors();
+    let floors = database.usage_floors();
     if !cursors.contains_key(PARTY) {
         return None;
     }
     let newest_known = cursors
         .keys()
-        .filter(|k| k.as_str() != PARTY && k.as_str() != PARTY_AT)
+        .filter(|key| key.as_str() != PARTY && key.as_str() != PARTY_AT)
         .max()
         .cloned();
-    let ends = db.log_ends();
-    let newest = ends.last().map(|(n, _)| n.clone());
-    let (me, others) = db.known_names();
-    let mut scrub = Scrub::new(&me, &others);
+    let ends = database.log_ends();
+    let newest = ends.last().map(|(log_name, _)| log_name.clone());
+    let (own_names, others) = database.known_names();
+    let mut scrub = Scrub::new(&own_names, &others);
     salt.clone_into(&mut scrub.salt);
     let mut out = Out {
         text: String::new(),
-        prev: None,
+        previous: None,
         first: None,
         limit,
         retire: None,
     };
     let mut moved = Vec::new();
     for (name, end) in ends {
-        let closed = newest.as_ref() != Some(&name);
-        let end = end + u64::from(closed);
+        let is_closed = newest.as_ref() != Some(&name);
+        let end = end + u64::from(is_closed);
         let from = match cursors.get(&name) {
-            Some(&n) => n,
-            None if newest_known.as_ref().is_some_and(|k| name < *k) => end,
+            Some(&log_name) => log_name,
+            None if newest_known.as_ref().is_some_and(|key| name < *key) => end,
             None => 0,
         };
         if from >= end {
@@ -160,26 +160,34 @@ fn build_from(db: &History, version: &str, limit: usize, salt: &str) -> Option<B
             }
             continue;
         }
-        if out.full() {
+        if out.is_full() {
             break;
         }
         let floor = floors.get(&name).copied().unwrap_or(0);
-        let to = log_lines(db, &name, (from, floor), closed, salt, &mut out, &mut scrub);
+        let to = log_lines(
+            database,
+            &name,
+            (from, floor),
+            is_closed,
+            salt,
+            &mut out,
+            &mut scrub,
+        );
         moved.push((name, to));
     }
     let party_from = cursors[PARTY];
     let mut party_to = party_from;
     let mut party_at = 0;
     let mut party = String::new();
-    if !out.full() {
-        for (seq, rec) in db.party_saved_after(party_from, MAX_PARTY) {
+    if !out.is_full() {
+        for (sequence, record) in database.party_saved_after(party_from, MAX_PARTY) {
             if out.text.len() + party.len() >= limit {
                 break;
             }
-            party_to = seq;
-            party_at = party_at.max(rec.at);
-            out.first.get_or_insert(rec.at);
-            if let Some(line) = party_line(seq, &rec, &mut scrub) {
+            party_to = sequence;
+            party_at = party_at.max(record.at);
+            out.first.get_or_insert(record.at);
+            if let Some(line) = party_line(sequence, &record, &mut scrub) {
                 party.push_str(&line);
                 party.push('\n');
             }
@@ -230,10 +238,10 @@ pub(crate) fn compress(text: &str) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(text.as_bytes(), 6)
 }
 
-pub(crate) fn next(db: &History, version: &str) -> Option<(Batch, Vec<u8>)> {
+pub(crate) fn next(database: &History, version: &str) -> Option<(Batch, Vec<u8>)> {
     let mut limit = MAX_TEXT;
     loop {
-        let batch = build(db, version, limit)?;
+        let batch = build(database, version, limit)?;
         let body = if batch.text.is_empty() {
             Vec::new()
         } else {
@@ -262,19 +270,19 @@ pub(crate) fn outcome(status: Option<u32>) -> Sent {
 }
 
 pub(crate) fn pass(
-    db: &mut History,
+    database: &mut History,
     version: &str,
-    on: &AtomicBool,
+    is_on: &AtomicBool,
     pending: &mut Option<(Batch, Vec<u8>)>,
     mut post: impl FnMut(&[u8]) -> Option<u32>,
 ) {
     for _ in 0..MAX_BATCHES {
-        if !on.load(Ordering::Relaxed) {
+        if !is_on.load(Ordering::Relaxed) {
             *pending = None;
             return;
         }
         if pending.is_none() {
-            *pending = next(db, version);
+            *pending = next(database, version);
         }
         let Some((batch, body)) = pending.as_ref() else {
             return;
@@ -287,7 +295,7 @@ pub(crate) fn pass(
         if sent == Sent::Retry {
             return;
         }
-        if !on.load(Ordering::Relaxed) || !db.usage_commit(&batch.cursors) {
+        if !is_on.load(Ordering::Relaxed) || !database.usage_commit(&batch.cursors) {
             *pending = None;
             return;
         }
@@ -303,25 +311,34 @@ pub(crate) fn spawn(path: Option<PathBuf>) {
         .name("usage".into())
         .spawn(move || {
             std::thread::sleep(FIRST_WAIT);
-            let mut db = None;
+            let mut database = None;
             let mut pending = None;
             loop {
-                if ON.load(Ordering::Relaxed) {
-                    if db.is_none() {
-                        db = History::open(&path);
+                if IS_ENABLED.load(Ordering::Relaxed) {
+                    if database.is_none() {
+                        database = History::open(&path);
                     }
-                    let mut failed = db.is_none();
-                    if let Some(db) = db.as_mut() {
-                        pass(db, crate::update::VERSION, &ON, &mut pending, |body| {
-                            let status = crate::relay::post_usage(body);
-                            failed = outcome(status) == Sent::Retry;
-                            status
-                        });
+                    let mut has_failed = database.is_none();
+                    if let Some(database) = database.as_mut() {
+                        pass(
+                            database,
+                            crate::update::VERSION,
+                            &IS_ENABLED,
+                            &mut pending,
+                            |body| {
+                                let status = crate::relay::post_usage(body);
+                                has_failed = outcome(status) == Sent::Retry;
+                                status
+                            },
+                        );
                     }
-                    FAILING.store(failed && ON.load(Ordering::Relaxed), Ordering::Relaxed);
+                    IS_FAILING.store(
+                        has_failed && IS_ENABLED.load(Ordering::Relaxed),
+                        Ordering::Relaxed,
+                    );
                 } else {
                     pending = None;
-                    FAILING.store(false, Ordering::Relaxed);
+                    IS_FAILING.store(false, Ordering::Relaxed);
                 }
                 std::thread::sleep(EVERY);
             }

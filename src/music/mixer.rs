@@ -18,7 +18,8 @@ struct Voice {
 impl Voice {
     fn ramp(&mut self, is_rising: bool, fade_ms: u32) {
         let frames =
-            crate::num::to_f32(u64::from(fade_ms) * u64::from(super::pcm::RATE_HZ) / 1000).max(1.0);
+            crate::numeric::to_f32(u64::from(fade_ms) * u64::from(super::pcm::RATE_HZ) / 1000)
+                .max(1.0);
         self.step = if is_rising {
             1.0 / frames
         } else {
@@ -173,7 +174,7 @@ mod tests {
     fn ramp(frames: usize) -> Vec<i16> {
         (0..frames)
             .flat_map(|frame_index| {
-                let value = crate::num::to_i16(1000 + (frame_index % 7000));
+                let value = crate::numeric::to_i16(1000 + (frame_index % 7000));
                 [value, value]
             })
             .collect()
@@ -317,9 +318,9 @@ mod tests {
             mixer.play(test_track(id), ramp_clip(48_000), 1000);
             rendered(&mut mixer, frames);
         }
-        let ids: Vec<Track> = mixer.voices.iter().map(|voice| voice.track).collect();
+        let playing: Vec<Track> = mixer.voices.iter().map(|voice| voice.track).collect();
         assert_eq!(mixer.voices.len(), MAX_VOICES);
-        assert!(!ids.contains(&test_track("c")), "{ids:?}");
+        assert!(!playing.contains(&test_track("c")), "{playing:?}");
         assert_eq!(mixer.playing(), Some(test_track("d")));
     }
 
@@ -361,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn active_voice_failing_mid_play_reports_track_and_fading_voice_does_not() {
+    fn active_voice_failing_during_play_reports_track_and_fading_voice_does_not() {
         let active_track = Track::one_shot("6lCwwTUl2d0", 0, 1_000);
         let active_clip = Arc::new(Clip::default());
         active_clip.append(&ramp(3_000));

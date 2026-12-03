@@ -1,4 +1,4 @@
-use super::Ctl;
+use super::Control;
 use super::hit::{Hit, LogHit, PartyHit};
 use crate::discord::Link;
 use crate::hud::flags::{Flag, Flags};
@@ -16,7 +16,7 @@ pub(crate) enum RunSync {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Env {
+pub(crate) enum Environment {
     NoVrchat,
     NotInWorld,
     InWorld,
@@ -25,7 +25,7 @@ pub(crate) enum Env {
 pub(crate) struct Frame {
     pub flags: Flags,
     pub now: u64,
-    pub env: Env,
+    pub environment: Environment,
     pub pages: usize,
     pub view_page: usize,
     pub scale: f32,
@@ -33,9 +33,9 @@ pub(crate) struct Frame {
     pub alpha: u8,
     pub music_volume: u8,
     pub window: u64,
-    pub flash_t: f32,
-    pub taken_flash_t: f32,
-    pub warn_t: f32,
+    pub flash_progress: f32,
+    pub taken_flash_progress: f32,
+    pub warning_progress: f32,
     pub dead_pulse: f32,
     pub hover: Option<Hit>,
     pub pressed: Option<Hit>,
@@ -58,24 +58,24 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    pub(super) fn live(&self) -> bool {
+    pub(super) fn is_live(&self) -> bool {
         !self.flags.has(Flag::RunSelected) && !self.flags.has(Flag::GroupSelected)
     }
 
-    pub(super) fn hov(&self, h: Hit) -> bool {
-        self.hover == Some(h)
+    pub(super) fn is_hovered(&self, hit: Hit) -> bool {
+        self.hover == Some(hit)
     }
 
-    pub(super) fn prs(&self, h: Hit) -> bool {
-        self.pressed == Some(h)
+    pub(super) fn is_pressed(&self, hit: Hit) -> bool {
+        self.pressed == Some(hit)
     }
 
-    pub(super) fn ctl(&self, h: Hit) -> Ctl {
-        Ctl::rest(self.hov(h)).held(self.prs(h))
+    pub(super) fn control(&self, hit: Hit) -> Control {
+        Control::rest(self.is_hovered(hit)).held(self.is_pressed(hit))
     }
 
-    pub(super) fn empty(&self) -> bool {
-        self.live() && (self.env != Env::InWorld || self.view_run.is_none())
+    pub(super) fn is_empty(&self) -> bool {
+        self.is_live() && (self.environment != Environment::InWorld || self.view_run.is_none())
     }
 }
 
@@ -83,8 +83,8 @@ pub(crate) struct LogView {
     pub scroll: f32,
     pub filter: Filter,
     pub hover: Option<LogHit>,
-    pub dragging: bool,
-    pub thumb_t: f32,
+    pub is_dragging: bool,
+    pub thumb_progress: f32,
     pub slide: f32,
     pub tip: Option<LogHit>,
     pub thumb: Option<(i32, i32)>,
@@ -94,16 +94,16 @@ pub(crate) struct LogView {
 pub(crate) struct PartyFight {
     pub name: String,
     pub secs: u64,
-    pub live: bool,
-    pub down: bool,
+    pub is_live: bool,
+    pub is_down: bool,
 }
 
 #[derive(Default, Clone, PartialEq, Eq, Debug)]
 pub(crate) struct PartyPane {
-    pub on: bool,
-    pub ready: bool,
+    pub is_enabled: bool,
+    pub is_ready: bool,
     pub link: crate::relay::Link,
-    pub here: usize,
+    pub present_count: usize,
     pub fight: Option<PartyFight>,
     pub rows: Vec<PartyRow>,
     pub saved: Option<u64>,
@@ -112,8 +112,8 @@ pub(crate) struct PartyPane {
 }
 
 impl PartyPane {
-    pub(crate) fn you(&self) -> Option<usize> {
-        self.rows.iter().position(|r| r.you)
+    pub(crate) fn local_player_index(&self) -> Option<usize> {
+        self.rows.iter().position(|row| row.is_local_player)
     }
 }
 
@@ -122,19 +122,19 @@ pub(crate) struct PartyView<'a> {
     pub hover: Option<PartyHit>,
     pub pressed: Option<PartyHit>,
     pub tip: Option<PartyHit>,
-    pub vr: bool,
+    pub is_vr: bool,
 }
 
 impl PartyView<'_> {
-    pub(super) fn ctl(&self, h: PartyHit, on: bool) -> Ctl {
-        Ctl::rest(self.hover == Some(h))
-            .lit(on)
-            .held(self.pressed == Some(h))
+    pub(super) fn control(&self, hit: PartyHit, is_on: bool) -> Control {
+        Control::rest(self.hover == Some(hit))
+            .lit(is_on)
+            .held(self.pressed == Some(hit))
     }
 
-    pub(super) fn ctl_if(&self, h: PartyHit, enabled: bool) -> Ctl {
-        Ctl::rest(self.hover == Some(h))
-            .held(self.pressed == Some(h))
-            .usable(enabled)
+    pub(super) fn control_if(&self, hit: PartyHit, is_enabled: bool) -> Control {
+        Control::rest(self.hover == Some(hit))
+            .held(self.pressed == Some(hit))
+            .usable(is_enabled)
     }
 }

@@ -8,24 +8,24 @@ fn turning_sharing_off_clears_the_table() {
         "09:13:00",
         "ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.1",
     );
-    let t0 = Instant::now();
+    let start = Instant::now();
     app.party_step(
-        t0,
+        start,
         Some(&want),
         Some(poll(
             Link::Connected,
             1,
-            vec![snap(t0, &want, &[("usr_a", 300)])],
+            vec![party_snapshot(start, &want, &[("usr_a", 300)])],
         )),
     );
     assert_ne!(app.party.pane().rows.len(), 0);
     app.set_party(false);
-    assert!(app.party_step(t0, None, None));
+    assert!(app.party_step(start, None, None));
     assert_eq!(rows(&app).len(), 0);
-    assert!(!app.party.pane().on);
+    assert!(!app.party.pane().is_enabled);
     assert_eq!(app.party.pane().status().0, "off");
     app.set_party(true);
-    app.party_step(t0, Some(&want), None);
+    app.party_step(start, Some(&want), None);
     assert_eq!(rows(&app), [mine(0)]);
     assert_eq!(app.party.pane().status().0, "connecting");
 }
@@ -36,7 +36,7 @@ fn sharing_off_never_touches_the_relay() {
     let fake = fake_relay(&mut app);
     app.flags.set(Flag::VrcRunning, true);
     feed(&mut app, "09:12:29", "User Authenticated: Me (usr_me)");
-    feed(&mut app, "09:12:30", W1);
+    feed(&mut app, "09:12:30", FIRST_WORLD);
     feed(
         &mut app,
         "09:13:00",
@@ -47,7 +47,7 @@ fn sharing_off_never_touches_the_relay() {
         assert!(!app.poll_party());
     }
     assert_eq!(fake.take().len(), 0);
-    assert!(!app.party.pane().on);
+    assert!(!app.party.pane().is_enabled);
 }
 
 #[test]
@@ -114,22 +114,26 @@ fn a_late_joiner_syncs_from_the_party_until_sharing_stops() {
         "09:13:00",
         "ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.1",
     );
-    let t0 = Instant::now();
+    let start = Instant::now();
     app.party_step(
-        t0,
+        start,
         Some(&want),
         Some(poll(
             Link::Connected,
             1,
-            vec![snap(t0, &want, &[("usr_me", 0), ("usr_a", 300)])],
+            vec![party_snapshot(
+                start,
+                &want,
+                &[("usr_me", 0), ("usr_a", 300)],
+            )],
         )),
     );
-    let ts = |t: &str| {
-        crate::game::event::split_line(&format!("2026.09.07 {t} Debug      -  x"))
+    let timestamp = |time: &str| {
+        crate::game::event::split_line(&format!("2026.09.07 {time} Debug      -  x"))
             .unwrap()
-            .ts
+            .timestamp
     };
-    let now = ts("09:13:05");
+    let now = timestamp("09:13:05");
     app.catch_up(Some(&want), &[], now);
     assert_eq!(app.run_sync(Instant::now()), RunSync::Waiting);
     assert_eq!(
@@ -137,7 +141,7 @@ fn a_late_joiner_syncs_from_the_party_until_sharing_stops() {
         RunSync::Idle
     );
     let mut peer = GameState::default();
-    for (t, m) in [
+    for (time, message) in [
         (
             "09:00:00",
             "ECLIPTICA - now in stage: Stage_Hall of Beginnings on phase: 0 as class: Spellhammer",
@@ -156,7 +160,7 @@ fn a_late_joiner_syncs_from_the_party_until_sharing_stops() {
             "ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.1",
         ),
     ] {
-        peer.feed(&format!("2026.09.07 {t} Debug      -  {m}"));
+        peer.feed(&format!("2026.09.07 {time} Debug      -  {message}"));
     }
     let run = crate::relay::PeerRun {
         at: Instant::now(),
@@ -170,18 +174,23 @@ fn a_late_joiner_syncs_from_the_party_until_sharing_stops() {
         app.run_sync(Instant::now() + Duration::from_secs(9)),
         RunSync::Idle
     );
-    assert_eq!(app.gs.stage_no, Some(2));
-    let names: Vec<&str> = app.gs.runs[0]
+    assert_eq!(app.game_state.stage_number, Some(2));
+    let names: Vec<&str> = app.game_state.runs[0]
         .fights
         .iter()
-        .map(|f| f.name.as_str())
+        .map(|fight| fight.name.as_str())
         .collect();
     assert_eq!(names, ["Nan", "Kakarot"]);
-    assert!(app.gs.runs[0].fights[0].missed);
+    assert!(app.game_state.runs[0].fights[0].is_missed);
     app.set_party(false);
-    assert!(app.gs.runs[0].fights.iter().all(|f| !f.missed));
-    assert!(app.gs.runs[0].stages.is_empty());
-    assert_eq!(app.gs.stage_no, None);
+    assert!(
+        app.game_state.runs[0]
+            .fights
+            .iter()
+            .all(|fight| !fight.is_missed)
+    );
+    assert!(app.game_state.runs[0].stages.is_empty());
+    assert_eq!(app.game_state.stage_number, None);
     assert_eq!(app.run_sync(Instant::now()), RunSync::Idle);
 }
 
@@ -207,23 +216,23 @@ fn snaps_from_a_dropped_link_are_never_applied() {
     );
     let hub = relay::tests::hub();
     let id = relay::tests::connect(hub);
-    let t0 = Instant::now();
-    relay::tests::push(hub, id, snap(t0, &want, &[("usr_a", 300)]));
-    app.party_step(t0, Some(&want), Some(hub.poll()));
+    let start = Instant::now();
+    relay::tests::push(hub, id, party_snapshot(start, &want, &[("usr_a", 300)]));
+    app.party_step(start, Some(&want), Some(hub.poll()));
     assert_eq!(rows(&app)[0], there("Alice", 300));
-    let t1 = t0 + Duration::from_secs(1);
-    relay::tests::push(hub, id, snap(t1, &want, &[("usr_a", 900)]));
+    let later = start + Duration::from_secs(1);
+    relay::tests::push(hub, id, party_snapshot(later, &want, &[("usr_a", 900)]));
     relay::tests::drop_link(hub);
-    app.party_step(t1, Some(&want), Some(hub.poll()));
+    app.party_step(later, Some(&want), Some(hub.poll()));
     assert_eq!(rows(&app)[0], gone("Alice", 300));
-    relay::tests::push(hub, id, snap(t1, &want, &[("usr_a", 950)]));
-    let p = hub.poll();
-    assert!(p.snaps.is_empty());
-    app.party_step(t1, Some(&want), Some(p));
-    let stale = snap(t1, &want, &[("usr_a", 999)]);
+    relay::tests::push(hub, id, party_snapshot(later, &want, &[("usr_a", 950)]));
+    let polled = hub.poll();
+    assert!(polled.snapshots.is_empty());
+    app.party_step(later, Some(&want), Some(polled));
+    let stale = party_snapshot(later, &want, &[("usr_a", 999)]);
     let session = hub.poll().session;
     app.party_step(
-        t1,
+        later,
         Some(&want),
         Some(poll(Link::Retrying, session, vec![stale])),
     );
@@ -236,14 +245,14 @@ fn want_follows_the_toggle_and_the_world() {
     app.flags.set(Flag::VrcRunning, true);
     assert!(
         relay::want(
-            app.flags.has(Flag::Party) && app.gs.in_ecliptica(),
-            app.gs.location.as_deref(),
-            app.gs.me_usr.as_deref()
+            app.flags.has(Flag::Party) && app.game_state.is_in_ecliptica(),
+            app.game_state.location.as_deref(),
+            app.game_state.me_user_id.as_deref()
         )
         .is_some()
     );
     feed(&mut app, "09:15:00", "[Behaviour] OnLeftRoom");
-    assert_eq!(app.gs.location, None);
+    assert_eq!(app.game_state.location, None);
     app.poll_party();
     assert_eq!(app.party.pane().rows.len(), 0);
 }

@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS meta (
 ) WITHOUT ROWID;
 ";
 
-pub(super) const TO_V2: &str = "
+pub(super) const TO_VERSION_2: &str = "
 INSERT OR REPLACE INTO meta (key, value) SELECT 'party_floor', n FROM usage_cursor WHERE name = '';
 INSERT INTO party_saves (at) SELECT at FROM party_fights ORDER BY at;
 UPDATE usage_cursor SET n = COALESCE((SELECT MAX(seq) FROM party_saves WHERE at <= usage_cursor.n), 0)
@@ -59,7 +59,7 @@ UPDATE usage_cursor SET n = n + 1
     AND n >= COALESCE((SELECT upto FROM log_ends WHERE log_ends.name = usage_cursor.name), 0);
 ";
 
-pub(super) const TO_V3: &str = "
+pub(super) const TO_VERSION_3: &str = "
 ALTER TABLE logs ADD COLUMN skew INTEGER;
 CREATE TABLE IF NOT EXISTS usage_floor (
     name TEXT PRIMARY KEY,

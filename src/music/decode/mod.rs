@@ -1,7 +1,7 @@
 mod plan;
 mod reader;
 
-use super::com::Hr;
+use super::com::Hresult;
 use super::pcm::{Clip, ClipSplicer, MIN_FRAMES, Playback, SpliceOutcome};
 use super::tracks::Track;
 use plan::{FinishMode, finish_splicer, loop_frame_offset, ms_to_frames, post_skip_start_frame};
@@ -13,10 +13,10 @@ pub(crate) use reader::MediaFoundation;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DecodeError {
-    Startup(Hr),
-    Open(Hr),
-    Format(Hr),
-    Read(Hr),
+    Startup(Hresult),
+    Open(Hresult),
+    Format(Hresult),
+    Read(Hresult),
     Unsupported { rate_hz: u32, channels: u32 },
     TooLong,
 }
@@ -24,12 +24,14 @@ pub(crate) enum DecodeError {
 impl std::fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DecodeError::Startup(hr) => {
-                write!(formatter, "Media Foundation didn't start ({hr})")
+            DecodeError::Startup(hresult) => {
+                write!(formatter, "Media Foundation didn't start ({hresult})")
             }
-            DecodeError::Open(hr) => write!(formatter, "couldn't open the file ({hr})"),
-            DecodeError::Format(hr) => write!(formatter, "couldn't convert to PCM ({hr})"),
-            DecodeError::Read(hr) => write!(formatter, "couldn't read audio ({hr})"),
+            DecodeError::Open(hresult) => write!(formatter, "couldn't open the file ({hresult})"),
+            DecodeError::Format(hresult) => {
+                write!(formatter, "couldn't convert to PCM ({hresult})")
+            }
+            DecodeError::Read(hresult) => write!(formatter, "couldn't read audio ({hresult})"),
             DecodeError::Unsupported { rate_hz, channels } => {
                 write!(
                     formatter,

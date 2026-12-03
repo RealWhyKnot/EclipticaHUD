@@ -2,68 +2,43 @@ use super::*;
 
 #[test]
 fn stage_table_never_leaves_its_card() {
-    use super::super::fmt::compact;
-    use super::super::main_panel::{COL, SPLIT_COLS, fmt_split};
+    use super::super::main_panel::SPLIT_COLUMNS;
     use crate::game::run::{BossFight, Run};
-    let stage = |i: u64| BossFight {
-        name: if i.is_multiple_of(3) {
+    let stage = |index: u64| BossFight {
+        name: if index.is_multiple_of(3) {
             "Stage_BringersDesert".into()
         } else {
-            format!("Stage_SomeUnlistedPlaceWithAVeryLongName{i}")
+            format!("Stage_SomeUnlistedPlaceWithAVeryLongName{index}")
         },
-        start_ts: 1000 + i * 600,
-        end_ts: Some(1000 + i * 600 + 599),
-        dmg: 987_654_321_987 - i,
-        taken: 98_765_432_198 + i,
-        deaths: crate::num::to_u32(i % 4) * 33,
+        start_timestamp: 1000 + index * 600,
+        end_timestamp: Some(1000 + index * 600 + 599),
+        damage: 987_654_321_987 - index,
+        taken: 98_765_432_198 + index,
+        deaths: crate::numeric::to_u32(index % 4) * 33,
         ..Default::default()
     };
-    let mut gs = GameState::default();
-    gs.runs.push(Run {
-        start_ts: 1000,
-        end_ts: Some(1000 + 30 * 600),
+    let mut game_state = GameState::default();
+    game_state.runs.push(Run {
+        start_timestamp: 1000,
+        end_timestamp: Some(1000 + 30 * 600),
         stages: (0..30).map(stage).collect(),
         ..Default::default()
     });
-    let (cx, cy, cw, ch) = SPLITS_CARD;
-    let (top, bottom) = (cy + BODY_DY, cy + BODY_DY + ch);
-    let used = 26 + 18 + crate::num::to_i32(SPLIT_ROWS) * SPLIT_ROW_H + 20 + 6 + SPLIT_ROW_H;
-    assert!(cy + used <= cy + ch - 6);
-    assert_eq!(STAGES_BTN.0 + STAGES_BTN.2, cx + cw - 12);
-    assert_eq!(SPLIT_COLS[4].0 + SPLIT_COLS[4].1, cx + cw - 12);
+    let (card_x, card_y, card_width, card_height) = SPLITS_CARD;
+    let (top, bottom) = (card_y + BODY_OFFSET_Y, card_y + BODY_OFFSET_Y + card_height);
+    let used =
+        26 + 18 + crate::numeric::to_i32(SPLIT_ROWS) * SPLIT_ROW_HEIGHT + 20 + 6 + SPLIT_ROW_HEIGHT;
+    assert!(card_y + used <= card_y + card_height - 6);
+    assert_eq!(STAGES_BUTTON.0 + STAGES_BUTTON.2, card_x + card_width - 12);
+    assert_eq!(
+        SPLIT_COLUMNS[4].0 + SPLIT_COLUMNS[4].1,
+        card_x + card_width - 12
+    );
     for dpi in [96, 120, 144, 192] {
-        let mut r = Renderer::new(dpi, LOGICAL_W, LOGICAL_H);
-        let fits = |font, s: &str, w: i32| r.text_w(font, s) <= r.px(w);
-        for (_, w, _, h) in SPLIT_COLS {
-            assert!(fits(F_TINY, h, w), "{h} at {dpi}");
-        }
-        assert!(
-            fits(F_BODY, &fmt_split(999 * 60 + 59), SPLIT_COLS[1].1),
-            "{dpi}"
-        );
-        assert!(
-            fits(F_BODY, &compact(u64::MAX / 2), SPLIT_COLS[2].1),
-            "{dpi}"
-        );
-        assert!(
-            fits(F_BODY, &compact(u64::MAX / 2), SPLIT_COLS[3].1),
-            "{dpi}"
-        );
-        assert!(fits(F_BODY, "999", SPLIT_COLS[4].1), "{dpi}");
-        let hint = "999 to 999 of 999 stages, scroll for the rest";
-        assert!(fits(F_TINY, hint, W - 24), "{dpi}");
-        for label in ["FIGHT DMG", "STAGE DMG", "BOSSES", "TIME"] {
-            assert!(
-                fits(F_LABEL, label, STAGES_BTN.0 - (M + 12 + 2 * COL) - 4),
-                "{label} at {dpi}"
-            );
-        }
-        assert!(
-            fits(F_LABEL, "THIS RUN BY STAGE", STAGES_BTN.0 - M - 20),
-            "{dpi}"
-        );
+        let mut renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        assert_stage_labels_fit(&renderer, dpi);
         for split_top in [0, 7, 999] {
-            let f = Frame {
+            let shown_frame = Frame {
                 flags: frame()
                     .flags
                     .with(Flag::RunSelected, true)
@@ -79,44 +54,111 @@ fn stage_table_never_leaves_its_card() {
                 hover: None,
                 ..frame()
             };
-            r.draw_main(&gs, &f);
-            for y in r.px(top)..r.px(bottom) {
-                for x in (0..r.px(cx)).chain(r.px(cx + cw)..r.width) {
-                    assert_eq!(pix(&r, x, y), BG, "margin {x},{y} at {dpi} top {split_top}");
+            renderer.draw_main(&game_state, &shown_frame);
+            for pixel_y in renderer.device_pixels(top)..renderer.device_pixels(bottom) {
+                for pixel_x in (0..renderer.device_pixels(card_x))
+                    .chain(renderer.device_pixels(card_x + card_width)..renderer.width)
+                {
+                    assert_eq!(
+                        pixel_at(&renderer, pixel_x, pixel_y),
+                        BACKGROUND,
+                        "margin {pixel_x},{pixel_y} at {dpi} top {split_top}"
+                    );
                 }
             }
-            for y in r.px(bottom)..r.px(LOGICAL_H - 30) {
-                for x in 0..r.width {
-                    assert_eq!(pix(&r, x, y), BG, "below {x},{y} at {dpi} top {split_top}");
+            for pixel_y in
+                renderer.device_pixels(bottom)..renderer.device_pixels(LOGICAL_HEIGHT - 30)
+            {
+                for pixel_x in 0..renderer.width {
+                    assert_eq!(
+                        pixel_at(&renderer, pixel_x, pixel_y),
+                        BACKGROUND,
+                        "below {pixel_x},{pixel_y} at {dpi} top {split_top}"
+                    );
                 }
             }
             let lit = mix(CARD, ACCENT, 0.18);
-            let row_y = |i: i32| r.px(cy + BODY_DY + 44 + i * SPLIT_ROW_H + SPLIT_ROW_H / 2);
-            let lit_at = (0..crate::num::to_i32(SPLIT_ROWS))
-                .find(|&i| pix(&r, r.px(M + 8), row_y(i)) == lit);
+            let row_y = |index: i32| {
+                renderer.device_pixels(
+                    card_y + BODY_OFFSET_Y + 44 + index * SPLIT_ROW_HEIGHT + SPLIT_ROW_HEIGHT / 2,
+                )
+            };
+            let lit_at = (0..crate::numeric::to_i32(SPLIT_ROWS)).find(|&index| {
+                pixel_at(&renderer, renderer.device_pixels(MARGIN + 8), row_y(index)) == lit
+            });
             let shown = split_top.min(30 - SPLIT_ROWS);
             let want = (shown..shown + SPLIT_ROWS)
                 .contains(&20)
-                .then(|| crate::num::to_i32(20 - shown));
+                .then(|| crate::numeric::to_i32(20 - shown));
             assert_eq!(lit_at, want, "lit row at {dpi} top {split_top}");
         }
     }
+}
+
+fn assert_stage_labels_fit(renderer: &Renderer, dpi: u32) {
+    use super::super::format::compact;
+    use super::super::main_panel::{COLUMN_WIDTH, SPLIT_COLUMNS, format_split};
+    let does_fit = |font, text: &str, width: i32| {
+        renderer.text_width(font, text) <= renderer.device_pixels(width)
+    };
+    for (_, width, _, head) in SPLIT_COLUMNS {
+        assert!(does_fit(FONT_TINY, head, width), "{head} at {dpi}");
+    }
+    assert!(
+        does_fit(FONT_BODY, &format_split(999 * 60 + 59), SPLIT_COLUMNS[1].1),
+        "{dpi}"
+    );
+    assert!(
+        does_fit(FONT_BODY, &compact(u64::MAX / 2), SPLIT_COLUMNS[2].1),
+        "{dpi}"
+    );
+    assert!(
+        does_fit(FONT_BODY, &compact(u64::MAX / 2), SPLIT_COLUMNS[3].1),
+        "{dpi}"
+    );
+    assert!(does_fit(FONT_BODY, "999", SPLIT_COLUMNS[4].1), "{dpi}");
+    let hint = "999 to 999 of 999 stages, scroll for the rest";
+    assert!(does_fit(FONT_TINY, hint, CONTENT_WIDTH - 24), "{dpi}");
+    for label in ["FIGHT DMG", "STAGE DMG", "BOSSES", "TIME"] {
+        assert!(
+            does_fit(
+                FONT_LABEL,
+                label,
+                STAGES_BUTTON.0 - (MARGIN + 12 + 2 * COLUMN_WIDTH) - 4
+            ),
+            "{label} at {dpi}"
+        );
+    }
+    assert!(
+        does_fit(
+            FONT_LABEL,
+            "THIS RUN BY STAGE",
+            STAGES_BUTTON.0 - MARGIN - 20
+        ),
+        "{dpi}"
+    );
 }
 
 #[test]
 fn long_boss_names_stay_in_the_title_slot() {
     for dpi in [96, 120, 144, 192] {
         let draw = |boss: &str| {
-            let mut r = Renderer::new(dpi, LOGICAL_W, LOGICAL_H);
-            let (gs, now) = boss_fight(boss);
-            r.draw_main(&gs, &Frame { now, ..frame() });
-            let px = pixels(&r);
-            (r, px)
+            let mut renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+            let (game_state, now) = boss_fight(boss);
+            renderer.draw_main(&game_state, &Frame { now, ..frame() });
+            let image = pixels(&renderer);
+            (renderer, image)
         };
-        let (r, short) = draw("Kakarot");
-        let (x0, x1) = (r.px(M), r.px(M + 226));
-        let (y0, y1) = (r.px(88), r.px(88) + r.px(40));
-        let w = r.width;
+        let (renderer, short) = draw("Kakarot");
+        let (slot_left, slot_right) = (
+            renderer.device_pixels(MARGIN),
+            renderer.device_pixels(MARGIN + 226),
+        );
+        let (slot_top, slot_bottom) = (
+            renderer.device_pixels(88),
+            renderer.device_pixels(88) + renderer.device_pixels(40),
+        );
+        let width = renderer.width;
         for boss in LONG_BOSSES {
             let id = boss.repeat(8);
             assert!(
@@ -124,18 +166,22 @@ fn long_boss_names_stay_in_the_title_slot() {
                 "{dpi} {boss}"
             );
             let (_, long) = draw(&id);
-            let at = |x: i32, y: i32| crate::num::to_usize(y * w + x);
-            for y in 0..r.height {
-                for x in 0..w {
-                    let inside = (x0..x1).contains(&x) && (y0..y1).contains(&y);
+            let at =
+                |pixel_x: i32, pixel_y: i32| crate::numeric::to_usize(pixel_y * width + pixel_x);
+            for pixel_y in 0..renderer.height {
+                for pixel_x in 0..width {
+                    let is_inside = (slot_left..slot_right).contains(&pixel_x)
+                        && (slot_top..slot_bottom).contains(&pixel_y);
                     assert!(
-                        inside || short[at(x, y)] == long[at(x, y)],
-                        "{dpi} {boss} drew outside the title at {x},{y}"
+                        is_inside || short[at(pixel_x, pixel_y)] == long[at(pixel_x, pixel_y)],
+                        "{dpi} {boss} drew outside the title at {pixel_x},{pixel_y}"
                     );
                 }
             }
-            let tail =
-                (x1 - r.px(24)..x1).any(|x| (y0..y1).any(|y| short[at(x, y)] != long[at(x, y)]));
+            let tail = (slot_right - renderer.device_pixels(24)..slot_right).any(|pixel_x| {
+                (slot_top..slot_bottom)
+                    .any(|pixel_y| short[at(pixel_x, pixel_y)] != long[at(pixel_x, pixel_y)])
+            });
             assert!(tail, "{dpi} {boss} left the end of the title slot empty");
         }
     }
@@ -144,22 +190,26 @@ fn long_boss_names_stay_in_the_title_slot() {
 #[test]
 fn long_boss_names_stay_in_the_log_body() {
     let draw = |boss: &str| {
-        let mut r = Renderer::new(96, LOG_W, LOG_H);
-        let (gs, _) = boss_fight(boss);
-        r.draw_log(timeline::live(&gs), &log_view(Filter::All));
-        let px = pixels(&r);
-        (r, px)
+        let mut renderer = Renderer::new(96, LOG_WIDTH, LOG_HEIGHT);
+        let (game_state, _) = boss_fight(boss);
+        renderer.draw_log(timeline::live(&game_state), &log_view(Filter::All));
+        let image = pixels(&renderer);
+        (renderer, image)
     };
-    let (r, short) = draw("Kakarot");
-    let (bx, by, bw, bh) = LOG_BODY;
+    let (renderer, short) = draw("Kakarot");
+    let (body_x, body_y, body_width, body_height) = LOG_BODY;
     for boss in LONG_BOSSES {
         let (_, long) = draw(&boss.repeat(8));
         assert_ne!(short, long, "{boss}");
-        for y in 0..r.height {
-            for x in 0..r.width {
-                let inside = (bx..bx + bw).contains(&x) && (by..by + bh).contains(&y);
-                let i = crate::num::to_usize(y * r.width + x);
-                assert!(inside || short[i] == long[i], "{boss} at {x},{y}");
+        for pixel_y in 0..renderer.height {
+            for pixel_x in 0..renderer.width {
+                let is_inside = (body_x..body_x + body_width).contains(&pixel_x)
+                    && (body_y..body_y + body_height).contains(&pixel_y);
+                let index = crate::numeric::to_usize(pixel_y * renderer.width + pixel_x);
+                assert!(
+                    is_inside || short[index] == long[index],
+                    "{boss} at {pixel_x},{pixel_y}"
+                );
             }
         }
     }
@@ -167,34 +217,51 @@ fn long_boss_names_stay_in_the_log_body() {
 
 #[test]
 fn missed_pages_show_no_damage_numbers() {
-    use super::super::main_panel::{COL, MISSED, MISSED_FROM};
-    let gs = caught_up();
-    let run = &gs.runs[0];
-    assert!(run.page(0).unwrap().missed);
-    assert!(!run.page(1).unwrap().missed);
-    let splits = gs.run_splits(0, u64::MAX);
+    use super::super::main_panel::{COLUMN_WIDTH, MISSED, MISSED_FROM};
+    let game_state = caught_up();
+    let run = &game_state.runs[0];
+    assert!(run.page(0).unwrap().is_missed);
+    assert!(!run.page(1).unwrap().is_missed);
+    let splits = game_state.run_splits(0, u64::MAX);
     assert_eq!(splits.len(), 2);
-    assert!(splits[0].missed);
-    assert!(!splits[1].missed);
+    assert!(splits[0].is_missed);
+    assert!(!splits[1].is_missed);
     for dpi in [96, 120, 144, 192] {
-        let mut r = Renderer::new(dpi, LOGICAL_W, LOGICAL_H);
-        assert!(text_w(&r, F_BODY, MISSED_FROM) <= r.px(W - 24), "{dpi}");
-        assert!(text_w(&r, F_TINY, MISSED) <= r.px(GRAPH_RECT.2), "{dpi}");
-        for f in missed_frames(&gs) {
-            r.draw_main(&gs, &f);
-            for y in r.px(BODY_DY + 110)..r.height - r.px(40) {
-                for x in (0..r.px(M)).chain(r.px(M + W)..r.width) {
-                    assert_eq!(pix(&r, x, y), BG, "margin {x},{y} at {dpi}");
+        let mut renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        assert!(
+            text_width_of(&renderer, FONT_BODY, MISSED_FROM)
+                <= renderer.device_pixels(CONTENT_WIDTH - 24),
+            "{dpi}"
+        );
+        assert!(
+            text_width_of(&renderer, FONT_TINY, MISSED) <= renderer.device_pixels(GRAPH_BOUNDS.2),
+            "{dpi}"
+        );
+        for frame in missed_frames(&game_state) {
+            renderer.draw_main(&game_state, &frame);
+            for pixel_y in renderer.device_pixels(BODY_OFFSET_Y + 110)
+                ..renderer.height - renderer.device_pixels(40)
+            {
+                for pixel_x in (0..renderer.device_pixels(MARGIN))
+                    .chain(renderer.device_pixels(MARGIN + CONTENT_WIDTH)..renderer.width)
+                {
+                    assert_eq!(
+                        pixel_at(&renderer, pixel_x, pixel_y),
+                        BACKGROUND,
+                        "margin {pixel_x},{pixel_y} at {dpi}"
+                    );
                 }
             }
         }
     }
-    let [page, _] = missed_frames(&gs);
-    let mut r = Renderer::new(96, LOGICAL_W, LOGICAL_H);
-    r.draw_main(&gs, &page);
-    let amber = (BODY_DY + 190..BODY_DY + 236)
-        .flat_map(|y| (M..M + COL * 2).map(move |x| (x, y)))
-        .filter(|&(x, y)| pix(&r, x, y) == AMBER)
+    let [page, _] = missed_frames(&game_state);
+    let mut renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    renderer.draw_main(&game_state, &page);
+    let amber = (BODY_OFFSET_Y + 190..BODY_OFFSET_Y + 236)
+        .flat_map(|pixel_y| {
+            (MARGIN..MARGIN + COLUMN_WIDTH * 2).map(move |pixel_x| (pixel_x, pixel_y))
+        })
+        .filter(|&(pixel_x, pixel_y)| pixel_at(&renderer, pixel_x, pixel_y) == AMBER)
         .count();
     assert_eq!(amber, 0);
 }
@@ -203,46 +270,55 @@ fn missed_pages_show_no_damage_numbers() {
 #[ignore = "writes images for review"]
 fn write_missed_page_images() {
     let tag = std::env::var("EHUD_PICK").unwrap_or_else(|_| "after".into());
-    let gs = caught_up();
-    let label_h: i32 = 28;
-    let (w, h) = (crate::num::to_u32(LOGICAL_W), crate::num::to_u32(LOGICAL_H));
-    let mut sheet = Sheet::new(w * 2 + 12, h + label_h.cast_unsigned());
-    for (i, f) in missed_frames(&gs).iter().enumerate() {
-        let mut r = Renderer::new(96, LOGICAL_W, LOGICAL_H);
-        r.draw_main(&gs, f);
+    let game_state = caught_up();
+    let label_height: i32 = 28;
+    let (width, height) = (
+        crate::numeric::to_u32(LOGICAL_WIDTH),
+        crate::numeric::to_u32(LOGICAL_HEIGHT),
+    );
+    let mut sheet = Sheet::new(width * 2 + 12, height + label_height.cast_unsigned());
+    for (index, frame) in missed_frames(&game_state).iter().enumerate() {
+        let mut renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        renderer.draw_main(&game_state, frame);
         sheet.put(
-            &r,
-            crate::num::to_u32(i) * (w + 12),
-            label_h.cast_unsigned(),
-            (0, 0, LOGICAL_W, LOGICAL_H),
+            &renderer,
+            crate::numeric::to_u32(index) * (width + 12),
+            label_height.cast_unsigned(),
+            (0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT),
         );
     }
-    for (i, caption) in [
+    for (index, caption) in [
         format!("{tag}: missed boss page"),
         format!("{tag}: stage table"),
     ]
     .iter()
     .enumerate()
     {
-        let r = Renderer::new(96, LOGICAL_W, label_h);
-        r.fill(0, 0, LOGICAL_W, label_h, BG);
-        r.text((8, 4, LOGICAL_W - 16), F_BOSS, TEXT, DT_LEFT, caption);
+        let renderer = Renderer::new(96, LOGICAL_WIDTH, label_height);
+        renderer.fill(0, 0, LOGICAL_WIDTH, label_height, BACKGROUND);
+        renderer.text(
+            (8, 4, LOGICAL_WIDTH - 16),
+            FONT_BOSS,
+            TEXT,
+            DT_LEFT,
+            caption,
+        );
         sheet.put(
-            &r,
-            crate::num::to_u32(i) * (w + 12),
+            &renderer,
+            crate::numeric::to_u32(index) * (width + 12),
             0,
-            (0, 0, LOGICAL_W, label_h),
+            (0, 0, LOGICAL_WIDTH, label_height),
         );
     }
     sheet.save(&format!("missed_{tag}.png"));
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(".devflow")
         .join("pick");
     std::fs::write(
-        dir.join(format!("missed_{tag}.rgb")),
+        directory.join(format!("missed_{tag}.rgb")),
         [
-            &sheet.w.to_le_bytes()[..],
-            &sheet.h.to_le_bytes(),
+            &sheet.width.to_le_bytes()[..],
+            &sheet.height.to_le_bytes(),
             &sheet.rgb,
         ]
         .concat(),
@@ -254,25 +330,28 @@ fn write_missed_page_images() {
 fn sync_tag_shows_in_the_run_line() {
     use super::super::main_panel::{SYNCED, SYNCING};
     for dpi in [96, 120, 144, 192] {
-        let mut r = Renderer::new(dpi, LOGICAL_W, LOGICAL_H);
-        let pager = r.px(LOGICAL_W - 88);
+        let mut renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        let pager = renderer.device_pixels(LOGICAL_WIDTH - 88);
         for tag in [SYNCING, SYNCED] {
             let label = format!("RUN 99/99   stage 99   {tag}");
-            assert!(text_w(&r, F_LABEL, &label) <= pager, "{dpi} {label}");
+            assert!(
+                text_width_of(&renderer, FONT_LABEL, &label) <= pager,
+                "{dpi} {label}"
+            );
         }
-        for (_, gs, sync) in sync_frames() {
-            r.draw_main(
-                &gs,
+        for (_, game_state, sync) in sync_frames() {
+            renderer.draw_main(
+                &game_state,
                 &Frame {
                     now: sync_now(),
                     sync,
                     ..frame()
                 },
             );
-            let count = |c: u32| {
-                (r.px(54)..r.px(78))
-                    .flat_map(|y| (0..r.width).map(move |x| (x, y)))
-                    .filter(|&(x, y)| pix(&r, x, y) == c)
+            let count = |color: u32| {
+                (renderer.device_pixels(54)..renderer.device_pixels(78))
+                    .flat_map(|pixel_y| (0..renderer.width).map(move |pixel_x| (pixel_x, pixel_y)))
+                    .filter(|&(pixel_x, pixel_y)| pixel_at(&renderer, pixel_x, pixel_y) == color)
                     .count()
             };
             let (accent, good) = (count(ACCENT), count(GOOD));
@@ -281,10 +360,15 @@ fn sync_tag_shows_in_the_run_line() {
                 RunSync::Done => assert!(good > 0 && accent == 0, "{dpi}"),
                 RunSync::Idle => assert!(good == 0 && accent == 0, "{dpi}"),
             }
-            for y in r.px(54)..r.px(78) {
-                for x in (r.px(LOGICAL_W - 44)..r.width).chain(0..r.px(44)) {
-                    let c = pix(&r, x, y);
-                    assert!(c != ACCENT && c != GOOD, "{dpi} {x},{y}");
+            for pixel_y in renderer.device_pixels(54)..renderer.device_pixels(78) {
+                for pixel_x in (renderer.device_pixels(LOGICAL_WIDTH - 44)..renderer.width)
+                    .chain(0..renderer.device_pixels(44))
+                {
+                    let color = pixel_at(&renderer, pixel_x, pixel_y);
+                    assert!(
+                        color != ACCENT && color != GOOD,
+                        "{dpi} {pixel_x},{pixel_y}"
+                    );
                 }
             }
         }
@@ -294,25 +378,39 @@ fn sync_tag_shows_in_the_run_line() {
 #[test]
 #[ignore = "writes images for review"]
 fn write_sync_images() {
-    let label_h: i32 = 28;
-    let (w, h) = (crate::num::to_u32(LOGICAL_W), crate::num::to_u32(LOGICAL_H));
-    let mut sheet = Sheet::new(w * 3 + 24, h + label_h.cast_unsigned());
-    for (i, (caption, gs, sync)) in sync_frames().iter().enumerate() {
-        let x = crate::num::to_u32(i) * (w + 12);
-        let mut r = Renderer::new(96, LOGICAL_W, LOGICAL_H);
-        r.draw_main(
-            gs,
+    let label_height: i32 = 28;
+    let (width, height) = (
+        crate::numeric::to_u32(LOGICAL_WIDTH),
+        crate::numeric::to_u32(LOGICAL_HEIGHT),
+    );
+    let mut sheet = Sheet::new(width * 3 + 24, height + label_height.cast_unsigned());
+    for (index, (caption, game_state, sync)) in sync_frames().iter().enumerate() {
+        let left = crate::numeric::to_u32(index) * (width + 12);
+        let mut renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        renderer.draw_main(
+            game_state,
             &Frame {
                 now: sync_now(),
                 sync: *sync,
                 ..frame()
             },
         );
-        sheet.put(&r, x, label_h.cast_unsigned(), (0, 0, LOGICAL_W, LOGICAL_H));
-        let r = Renderer::new(96, LOGICAL_W, label_h);
-        r.fill(0, 0, LOGICAL_W, label_h, BG);
-        r.text((8, 4, LOGICAL_W - 16), F_BOSS, TEXT, DT_LEFT, caption);
-        sheet.put(&r, x, 0, (0, 0, LOGICAL_W, label_h));
+        sheet.put(
+            &renderer,
+            left,
+            label_height.cast_unsigned(),
+            (0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT),
+        );
+        let renderer = Renderer::new(96, LOGICAL_WIDTH, label_height);
+        renderer.fill(0, 0, LOGICAL_WIDTH, label_height, BACKGROUND);
+        renderer.text(
+            (8, 4, LOGICAL_WIDTH - 16),
+            FONT_BOSS,
+            TEXT,
+            DT_LEFT,
+            caption,
+        );
+        sheet.put(&renderer, left, 0, (0, 0, LOGICAL_WIDTH, label_height));
     }
     sheet.save("sync.png");
 }

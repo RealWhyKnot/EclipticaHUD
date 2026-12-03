@@ -1,4 +1,4 @@
-use super::super::com::{Hr, Ptr, UnknownVt, check, out, wide};
+use super::super::com::{Hresult, Ptr, UnknownVt, check, out, wide};
 use super::super::pcm::{CHANNELS, RATE_HZ};
 use super::plan::{frames_to_ms, trim_sample_window};
 use super::{DecodeError, RangeStatus};
@@ -56,7 +56,7 @@ struct PropVariant {
 }
 
 impl PropVariant {
-    fn i8(value: i64) -> PropVariant {
+    fn from_i64(value: i64) -> PropVariant {
         PropVariant {
             variant_type: VT_I8,
             reserved1: 0,
@@ -73,7 +73,7 @@ struct MediaTypeVt {
     base: UnknownVt,
     skip_get: [usize; 4],
     get_u32: unsafe extern "system" fn(*mut c_void, *const GUID, *mut u32) -> HRESULT,
-    skip_mid: [usize; 13],
+    skip_middle: [usize; 13],
     set_u32: unsafe extern "system" fn(*mut c_void, *const GUID, u32) -> HRESULT,
     skip_set: [usize; 2],
     set_guid: unsafe extern "system" fn(*mut c_void, *const GUID, *const GUID) -> HRESULT,
@@ -131,12 +131,12 @@ impl Drop for MediaFoundation {
     }
 }
 
-fn pcm_type() -> Result<Ptr<MediaTypeVt>, Hr> {
+fn pcm_type() -> Result<Ptr<MediaTypeVt>, Hresult> {
     let mut raw = std::ptr::null_mut();
     // SAFETY: the out pointer is a valid local.
     let media: Ptr<MediaTypeVt> = out(unsafe { MFCreateMediaType(&raw mut raw) }, raw)?;
-    let vtable = media.vt();
-    let block = crate::num::to_u32(CHANNELS) * BITS / 8;
+    let vtable = media.vtable();
+    let block = crate::numeric::to_u32(CHANNELS) * BITS / 8;
     // SAFETY: `media` is a live IMFMediaType, and every GUID pointer refers to a constant.
     unsafe {
         check((vtable.set_guid)(
@@ -152,7 +152,7 @@ fn pcm_type() -> Result<Ptr<MediaTypeVt>, Hr> {
         check((vtable.set_u32)(
             media.raw(),
             &raw const AUDIO_CHANNELS,
-            crate::num::to_u32(CHANNELS),
+            crate::numeric::to_u32(CHANNELS),
         ))?;
         check((vtable.set_u32)(
             media.raw(),
@@ -170,22 +170,22 @@ fn pcm_type() -> Result<Ptr<MediaTypeVt>, Hr> {
     Ok(media)
 }
 
-fn current(reader: &Ptr<ReaderVt>) -> Result<(u32, u32), Hr> {
+fn current(reader: &Ptr<ReaderVt>) -> Result<(u32, u32), Hresult> {
     let mut raw = std::ptr::null_mut();
     // SAFETY: `reader` is a live IMFSourceReader and the out pointer is a valid local.
     let media: Ptr<MediaTypeVt> = out(
-        unsafe { (reader.vt().current_type)(reader.raw(), FIRST_AUDIO, &raw mut raw) },
+        unsafe { (reader.vtable().current_type)(reader.raw(), FIRST_AUDIO, &raw mut raw) },
         raw,
     )?;
     let (mut rate_hz, mut channels) = (0u32, 0u32);
     // SAFETY: `media` is a live IMFMediaType and both out pointers are valid locals.
     unsafe {
-        check((media.vt().get_u32)(
+        check((media.vtable().get_u32)(
             media.raw(),
             &raw const AUDIO_RATE,
             &raw mut rate_hz,
         ))?;
-        check((media.vt().get_u32)(
+        check((media.vtable().get_u32)(
             media.raw(),
             &raw const AUDIO_CHANNELS,
             &raw mut channels,
@@ -194,18 +194,18 @@ fn current(reader: &Ptr<ReaderVt>) -> Result<(u32, u32), Hr> {
     Ok((rate_hz, channels))
 }
 
-fn append(sample: &Ptr<SampleVt>, channels: u32, pcm: &mut Vec<i16>) -> Result<(), Hr> {
+fn append(sample: &Ptr<SampleVt>, channels: u32, pcm: &mut Vec<i16>) -> Result<(), Hresult> {
     let mut raw = std::ptr::null_mut();
     // SAFETY: `sample` is a live IMFSample and the out pointer is a valid local.
     let buffer: Ptr<BufferVt> = out(
-        unsafe { (sample.vt().contiguous)(sample.raw(), &raw mut raw) },
+        unsafe { (sample.vtable().contiguous)(sample.raw(), &raw mut raw) },
         raw,
     )?;
     let mut data = std::ptr::null_mut();
     let mut len = 0u32;
     // SAFETY: `buffer` is a live IMFMediaBuffer, and Lock is paired with Unlock before the buffer drops.
     unsafe {
-        check((buffer.vt().lock)(
+        check((buffer.vtable().lock)(
             buffer.raw(),
             &raw mut data,
             std::ptr::null_mut(),
@@ -213,7 +213,8 @@ fn append(sample: &Ptr<SampleVt>, channels: u32, pcm: &mut Vec<i16>) -> Result<(
         ))?;
     }
     // SAFETY: Lock returned `data` valid for `len` bytes until Unlock below.
-    let bytes = unsafe { std::slice::from_raw_parts(data.cast_const(), crate::num::to_usize(len)) };
+    let bytes =
+        unsafe { std::slice::from_raw_parts(data.cast_const(), crate::numeric::to_usize(len)) };
     let samples = bytes
         .as_chunks::<2>()
         .0
@@ -226,7 +227,7 @@ fn append(sample: &Ptr<SampleVt>, channels: u32, pcm: &mut Vec<i16>) -> Result<(
         pcm.extend(samples);
     }
     // SAFETY: the buffer was locked above and `bytes` is not used after this.
-    unsafe { (buffer.vt().unlock)(buffer.raw()) };
+    unsafe { (buffer.vtable().unlock)(buffer.raw()) };
     Ok(())
 }
 
@@ -247,11 +248,19 @@ pub(super) fn open_reader(path: &Path) -> Result<Source, DecodeError> {
     let pcm_type = pcm_type().map_err(DecodeError::Format)?;
     // SAFETY: `reader` and `pcm_type` are live, and a null reserved pointer is allowed.
     unsafe {
-        check((reader.vt().set_selection)(reader.raw(), ALL_STREAMS, 0))
-            .map_err(DecodeError::Open)?;
-        check((reader.vt().set_selection)(reader.raw(), FIRST_AUDIO, 1))
-            .map_err(DecodeError::Open)?;
-        check((reader.vt().set_type)(
+        check((reader.vtable().set_selection)(
+            reader.raw(),
+            ALL_STREAMS,
+            0,
+        ))
+        .map_err(DecodeError::Open)?;
+        check((reader.vtable().set_selection)(
+            reader.raw(),
+            FIRST_AUDIO,
+            1,
+        ))
+        .map_err(DecodeError::Open)?;
+        check((reader.vtable().set_type)(
             reader.raw(),
             FIRST_AUDIO,
             std::ptr::null_mut(),
@@ -266,23 +275,23 @@ pub(super) fn open_reader(path: &Path) -> Result<Source, DecodeError> {
     Ok(Source { reader, channels })
 }
 
-fn seek(reader: &Ptr<ReaderVt>, target_ms: u32) -> Result<(), Hr> {
+fn seek(reader: &Ptr<ReaderVt>, target_ms: u32) -> Result<(), Hresult> {
     let position_100ns = i64::from(target_ms) * 10_000;
-    let variant = PropVariant::i8(position_100ns);
+    let variant = PropVariant::from_i64(position_100ns);
     // SAFETY: `reader` is a live IMFSourceReader and both pointers point to valid static/stack structs.
     check(unsafe {
-        (reader.vt().set_position)(reader.raw(), &raw const GUID_NULL, &raw const variant)
+        (reader.vtable().set_position)(reader.raw(), &raw const GUID_NULL, &raw const variant)
     })
 }
 
 pub(super) fn read_range(
     source: &Source,
-    do_seek: bool,
+    should_seek: bool,
     start_frame: usize,
     end_frame: Option<usize>,
     mut sink: impl FnMut(&[i16]) -> ControlFlow<()>,
 ) -> Result<(RangeStatus, usize), DecodeError> {
-    if do_seek
+    if should_seek
         && seek(
             &source.reader,
             frames_to_ms(start_frame).saturating_sub(PREROLL_MS),
@@ -291,8 +300,8 @@ pub(super) fn read_range(
     {
         return Ok((RangeStatus::SeekFailed, 0));
     }
-    let start_i64 = crate::num::to_i64(start_frame);
-    let end_i64 = end_frame.map(crate::num::to_i64);
+    let start_i64 = crate::numeric::to_i64(start_frame);
+    let end_i64 = end_frame.map(crate::numeric::to_i64);
     let mut current_frame: Option<i64> = None;
     let (mut pcm, mut frames) = (Vec::new(), 0usize);
     loop {
@@ -300,7 +309,7 @@ pub(super) fn read_range(
         let mut raw = std::ptr::null_mut();
         // SAFETY: `source.reader` is live and every out pointer is a valid local.
         let hresult = unsafe {
-            (source.reader.vt().read_sample)(
+            (source.reader.vtable().read_sample)(
                 source.reader.raw(),
                 FIRST_AUDIO,
                 0,
@@ -327,13 +336,13 @@ pub(super) fn read_range(
                         return Ok((RangeStatus::Cancelled, frames));
                     }
                 }
-                if window.reached_end {
+                if window.has_reached_end {
                     return Ok((RangeStatus::Done, frames));
                 }
             }
         }
         if flags & READ_ERROR != 0 {
-            return Err(DecodeError::Read(Hr(hresult)));
+            return Err(DecodeError::Read(Hresult(hresult)));
         }
         if flags & END_OF_STREAM != 0 {
             return Ok((RangeStatus::Done, frames));

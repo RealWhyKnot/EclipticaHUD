@@ -9,11 +9,11 @@ pub(super) fn party_states() -> Vec<(&'static str, PartyPane)> {
 fn party_live_states() -> Vec<(&'static str, PartyPane)> {
     use crate::relay::Link;
     let off = PartyPane {
-        here: 6,
+        present_count: 6,
         ..PartyPane::default()
     };
     let not_ready = PartyPane {
-        on: true,
+        is_enabled: true,
         ..PartyPane::default()
     };
     let connecting = PartyPane {
@@ -37,7 +37,7 @@ fn party_live_states() -> Vec<(&'static str, PartyPane)> {
     )]);
     let four = pane(sample_party()[..4].to_vec());
     let mut big = pane(stress_party(Stress::Huge));
-    big.here = 40;
+    big.present_count = 40;
     let lost = PartyPane {
         link: Link::Retrying,
         ..pane(sample_party())
@@ -97,8 +97,8 @@ fn party_history_states() -> Vec<(&'static str, PartyPane)> {
     down.fight = Some(PartyFight {
         name: "Ha'kli".to_string(),
         secs: 194,
-        live: false,
-        down: true,
+        is_live: false,
+        is_down: true,
     });
     vec![
         ("after_kill", down.clone()),
@@ -115,9 +115,9 @@ fn party_history_states() -> Vec<(&'static str, PartyPane)> {
         (
             "hist_saved_off",
             PartyPane {
-                on: false,
+                is_enabled: false,
                 link: Link::Off,
-                ready: false,
+                is_ready: false,
                 saved: Some(saved_at()),
                 page: 11,
                 pages: 11,
@@ -129,7 +129,7 @@ fn party_history_states() -> Vec<(&'static str, PartyPane)> {
             PartyPane {
                 pages: 3,
                 ..PartyPane {
-                    here: 6,
+                    present_count: 6,
                     ..PartyPane::default()
                 }
             },
@@ -157,5 +157,5 @@ fn party_history_states() -> Vec<(&'static str, PartyPane)> {
 fn saved_at() -> u64 {
     crate::game::event::split_line("2026.12.28 23:59:00 Debug      -  x")
         .unwrap()
-        .ts
+        .timestamp
 }

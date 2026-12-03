@@ -109,7 +109,7 @@ pub(crate) const STAGE_EARLY: &[Track] = &[
     Track::looped("Okh-AFhiMaY", 134_100, 131_920, 404_720),
 ];
 
-pub(crate) const STAGE_MID: &[Track] = &[
+pub(crate) const STAGE_MIDDLE: &[Track] = &[
     Track::from_start("s_n5FREXbhc", 3_390),
     Track::looped("lvPTvb5yKeo", 18_800, 16_520, 205_510),
     Track::looped("0OAPf23pw8g", 1_600, 180, 230_180),
@@ -303,7 +303,7 @@ fn phases(base: &str) -> Option<&'static [Track]> {
 
 pub(crate) fn track_for(boss: &str, phase: u32) -> Option<Track> {
     let tracks = phases(base_name(boss))?;
-    let last = crate::num::to_usize(phase.max(1)).min(tracks.len());
+    let last = crate::numeric::to_usize(phase.max(1)).min(tracks.len());
     tracks.get(last.checked_sub(1)?).copied()
 }
 
@@ -312,7 +312,7 @@ fn non_boss_tracks() -> impl Iterator<Item = Track> {
         .into_iter()
         .chain(INTERMISSION.iter().copied())
         .chain(STAGE_EARLY.iter().copied())
-        .chain(STAGE_MID.iter().copied())
+        .chain(STAGE_MIDDLE.iter().copied())
         .chain(STAGE_LATE.iter().copied())
 }
 
@@ -366,11 +366,11 @@ pub(crate) fn all() -> Vec<VideoId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::run::phase_num;
+    use crate::game::run::phase_number;
     use crate::music::fetch::is_youtube_id;
 
     fn boss_track(boss: &str) -> Option<Track> {
-        track_for(boss, phase_num(boss))
+        track_for(boss, phase_number(boss))
     }
 
     fn boss_id(boss: &str) -> Option<VideoId> {
@@ -607,13 +607,13 @@ mod tests {
 
     #[test]
     fn every_id_is_a_youtube_id_and_safe_as_a_file_name() {
-        let ids = all();
-        assert_eq!(ids.len(), 69);
-        assert!(ids.iter().all(|id| is_youtube_id(id)));
-        let mut folded: Vec<String> = ids.iter().map(|id| id.to_ascii_lowercase()).collect();
+        let track_ids = all();
+        assert_eq!(track_ids.len(), 69);
+        assert!(track_ids.iter().all(|id| is_youtube_id(id)));
+        let mut folded: Vec<String> = track_ids.iter().map(|id| id.to_ascii_lowercase()).collect();
         folded.sort();
         folded.dedup();
-        assert_eq!(folded.len(), ids.len());
+        assert_eq!(folded.len(), track_ids.len());
     }
 
     #[test]

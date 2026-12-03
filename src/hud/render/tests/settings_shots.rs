@@ -3,15 +3,15 @@ use std::fmt::Write as _;
 
 struct Node {
     role: &'static str,
-    rect: (i32, i32, i32, i32),
+    bounds: (i32, i32, i32, i32),
     text: Option<(String, usize, u32)>,
     is_interactive: bool,
 }
 
-fn node(role: &'static str, rect: (i32, i32, i32, i32), is_interactive: bool) -> Node {
+fn node(role: &'static str, bounds: (i32, i32, i32, i32), is_interactive: bool) -> Node {
     Node {
         role,
-        rect,
+        bounds,
         text: None,
         is_interactive,
     }
@@ -19,13 +19,13 @@ fn node(role: &'static str, rect: (i32, i32, i32, i32), is_interactive: bool) ->
 
 fn texted(
     role: &'static str,
-    rect: (i32, i32, i32, i32),
+    bounds: (i32, i32, i32, i32),
     text: (&str, usize, u32),
     is_interactive: bool,
 ) -> Node {
     Node {
         role,
-        rect,
+        bounds,
         text: Some((text.0.to_string(), text.1, text.2)),
         is_interactive,
     }
@@ -33,7 +33,7 @@ fn texted(
 
 fn luminance(color: u32) -> f32 {
     let channel = |shift: u32| {
-        let channel_value = crate::num::to_f32((color >> shift) & 0xff) / 255.0;
+        let channel_value = crate::numeric::to_f32((color >> shift) & 0xff) / 255.0;
         if channel_value <= 0.039_28 {
             channel_value / 12.92
         } else {
@@ -57,8 +57,8 @@ fn settings_nodes(frame: &Frame) -> Vec<Node> {
     let label = |row_y: i32, text: &str| {
         texted(
             "label",
-            (M + 12, row_y, SCALE_DOWN_HIT.0 - M - 20, 24),
-            (text, F_LABEL, DIM),
+            (MARGIN + 12, row_y, SCALE_DOWN_HIT.0 - MARGIN - 20, 24),
+            (text, FONT_LABEL, DIM),
             false,
         )
     };
@@ -67,7 +67,7 @@ fn settings_nodes(frame: &Frame) -> Vec<Node> {
     for (name, value, down, up) in [
         (
             "SIZE",
-            format!("{}%", crate::num::to_i32((frame.scale * 100.0).round())),
+            format!("{}%", crate::numeric::to_i32((frame.scale * 100.0).round())),
             SCALE_DOWN_HIT,
             SCALE_UP_HIT,
         ),
@@ -89,12 +89,12 @@ fn settings_nodes(frame: &Frame) -> Vec<Node> {
         nodes.push(texted(
             "text",
             (value_x, down.1, value_width, 24),
-            (&value, F_BOSS, TEXT),
+            (&value, FONT_BOSS, TEXT),
             false,
         ));
         nodes.push(node("button", up, is_usable));
     }
-    for (name, rect, is_enabled) in [
+    for (name, bounds, is_enabled) in [
         ("AGGRO SOUND", SOUND_HIT, frame.flags.has(Flag::Sound)),
         ("OLD MUSIC", MUSIC_HIT, frame.flags.has(Flag::Music)),
         (
@@ -105,13 +105,13 @@ fn settings_nodes(frame: &Frame) -> Vec<Node> {
         ("SHARE FIGHT DATA", USAGE_HIT, frame.flags.has(Flag::Usage)),
         ("LEADERBOARD", BOARD_HIT, frame.flags.has(Flag::Board)),
     ] {
-        nodes.push(label(rect.1, name));
+        nodes.push(label(bounds.1, name));
         let (word, ink) = if is_enabled {
-            ("On", BG)
+            ("On", BACKGROUND)
         } else {
             ("Off", TEXT)
         };
-        nodes.push(texted("toggle", rect, (word, F_LABEL, ink), is_usable));
+        nodes.push(texted("toggle", bounds, (word, FONT_LABEL, ink), is_usable));
     }
     let volume_y = MUSIC_VOLUME_HIT.1;
     nodes.push(label(volume_y, "MUSIC VOLUME"));
@@ -126,14 +126,14 @@ fn settings_nodes(frame: &Frame) -> Vec<Node> {
     nodes.push(texted(
         "text",
         (music_x, volume_y, music_width, 24),
-        (&value, F_BOSS, TEXT),
+        (&value, FONT_BOSS, TEXT),
         false,
     ));
     nodes.push(label(BOARD_DELETE_HIT.1, "BOARD KILLS"));
     nodes.push(texted(
         "button",
         BOARD_DELETE_HIT,
-        ("Delete", F_LABEL, DANGER),
+        ("Delete", FONT_LABEL, DANGER),
         is_usable,
     ));
     nodes
@@ -143,18 +143,21 @@ fn dump(renderer: &Renderer, frame: &Frame, source: &str) -> String {
     let (card_x, card_y, card_width, card_height) = SETTINGS_CARD;
     let at = |logical_x: i32, logical_y: i32| {
         (
-            renderer.px(logical_x - card_x),
-            renderer.px(logical_y - card_y),
+            renderer.device_pixels(logical_x - card_x),
+            renderer.device_pixels(logical_y - card_y),
         )
     };
     let mut out = format!(
         "{{\"source\":\"{source}\",\"viewport\":{{\"width\":{},\"height\":{}}},\"nodes\":[",
-        renderer.px(card_width),
-        renderer.px(card_height)
+        renderer.device_pixels(card_width),
+        renderer.device_pixels(card_height)
     );
     for (index, node_item) in settings_nodes(frame).iter().enumerate() {
-        let (left, top) = at(node_item.rect.0, node_item.rect.1);
-        let (width, height) = (renderer.px(node_item.rect.2), renderer.px(node_item.rect.3));
+        let (left, top) = at(node_item.bounds.0, node_item.bounds.1);
+        let (width, height) = (
+            renderer.device_pixels(node_item.bounds.2),
+            renderer.device_pixels(node_item.bounds.3),
+        );
         if index > 0 {
             out.push(',');
         }
@@ -171,18 +174,18 @@ fn dump(renderer: &Renderer, frame: &Frame, source: &str) -> String {
         .unwrap();
         if let Some((text, font, ink)) = &node_item.text {
             let (text_width, text_height) = (
-                text_w(renderer, *font, text),
-                renderer.px(FONT_PIXELS[*font]),
+                text_width_of(renderer, *font, text),
+                renderer.device_pixels(FONT_PIXELS[*font]),
             );
             let text_x = match node_item.role {
                 "label" => left,
-                "text" if node_item.rect.0 == MUSIC_VALUE.0 => left + width - text_width,
+                "text" if node_item.bounds.0 == MUSIC_VALUE.0 => left + width - text_width,
                 _ => left + (width - text_width) / 2,
             };
-            let back = if node_item.role == "toggle" && *ink == BG {
+            let back = if node_item.role == "toggle" && *ink == BACKGROUND {
                 ACCENT
             } else {
-                CARD_HI
+                CARD_HIGHLIGHT
             };
             write!(
                 out,
@@ -213,7 +216,7 @@ fn write_settings_images() {
         std::path::PathBuf::from,
     );
     std::fs::create_dir_all(&output_directory).unwrap();
-    let game_state = smoke_gs();
+    let game_state = smoke_game_state();
     let open_flags = frame()
         .flags
         .with(Flag::SettingsOpen, true)
@@ -255,24 +258,24 @@ fn write_settings_images() {
     ];
     for (size, dpi) in [("default", 96), ("smallest", 48)] {
         for (state, test_frame) in &states {
-            let mut renderer = Renderer::new(dpi, LOGICAL_W, LOGICAL_H);
+            let mut renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
             renderer.draw_main(&game_state, test_frame);
             let (card_x, card_y, card_width, card_height) = SETTINGS_CARD;
             let (sheet_width, sheet_height) = (
-                renderer.px(card_width).cast_unsigned(),
-                renderer.px(card_height).cast_unsigned(),
+                renderer.device_pixels(card_width).cast_unsigned(),
+                renderer.device_pixels(card_height).cast_unsigned(),
             );
             let mut sheet = Sheet::new(sheet_width, sheet_height);
             sheet.put(
                 &renderer,
                 0,
                 0,
-                (card_x, card_y + BODY_DY, card_width, card_height),
+                (card_x, card_y + BODY_OFFSET_Y, card_width, card_height),
             );
             let name = format!("settings-{size}-{state}");
             std::fs::write(
                 output_directory.join(format!("{name}.png")),
-                png(sheet.w, sheet.h, &sheet.rgb),
+                png(sheet.width, sheet.height, &sheet.rgb),
             )
             .unwrap();
             std::fs::write(

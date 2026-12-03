@@ -4,87 +4,94 @@ const LINE_CLIP: usize = 1024;
 
 const SECRET_KEYS: &[&str] = &["secret", "join", "spectate", "match"];
 
-fn is_id(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'-'
+fn is_id(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-'
 }
 
-fn is_instance(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b"~()_-.%".contains(&b)
+fn is_instance(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"~()_-.%".contains(&byte)
 }
 
-fn run(s: &[u8], ok: fn(u8) -> bool) -> usize {
-    s.iter().take_while(|&&b| ok(b)).count()
+fn run(bytes: &[u8], accepts: fn(u8) -> bool) -> usize {
+    bytes.iter().take_while(|&&byte| accepts(byte)).count()
 }
 
-fn starts(s: &[u8], prefix: &[u8]) -> bool {
-    s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix)
+fn has_prefix_ignoring_case(bytes: &[u8], prefix: &[u8]) -> bool {
+    bytes.len() >= prefix.len() && bytes[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
-fn quoted_value(s: &[u8]) -> Option<(usize, usize)> {
-    let key = SECRET_KEYS.iter().find(|k| {
-        let k = k.as_bytes();
-        s.len() > k.len() + 1 && &s[1..=k.len()] == k && s[k.len() + 1] == b'"'
+fn quoted_value(bytes: &[u8]) -> Option<(usize, usize)> {
+    let key = SECRET_KEYS.iter().find(|key_name| {
+        let key_name = key_name.as_bytes();
+        bytes.len() > key_name.len() + 1
+            && &bytes[1..=key_name.len()] == key_name
+            && bytes[key_name.len() + 1] == b'"'
     })?;
-    let ws = |s: &[u8]| s.iter().take_while(|b| b.is_ascii_whitespace()).count();
+    let whitespace = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .take_while(|byte| byte.is_ascii_whitespace())
+            .count()
+    };
     let mut at = key.len() + 2;
-    at += ws(&s[at..]);
-    if s.get(at) != Some(&b':') {
+    at += whitespace(&bytes[at..]);
+    if bytes.get(at) != Some(&b':') {
         return None;
     }
     at += 1;
-    at += ws(&s[at..]);
-    if s.get(at) != Some(&b'"') {
+    at += whitespace(&bytes[at..]);
+    if bytes.get(at) != Some(&b'"') {
         return None;
     }
     at += 1;
     let mut end = at;
-    while end < s.len() && s[end] != b'"' {
-        end += if s[end] == b'\\' { 2 } else { 1 };
+    while end < bytes.len() && bytes[end] != b'"' {
+        end += if bytes[end] == b'\\' { 2 } else { 1 };
     }
-    Some((at, end.min(s.len())))
+    Some((at, end.min(bytes.len())))
 }
 
-fn secret_at(s: &[u8]) -> Option<(usize, usize)> {
-    match s[0] {
-        b'"' => quoted_value(s),
-        b'w' | b'W' if starts(s, b"wrld_") => {
-            let colon = 5 + run(&s[5..], is_id);
-            if s.get(colon) != Some(&b':') {
+fn secret_at(bytes: &[u8]) -> Option<(usize, usize)> {
+    match bytes[0] {
+        b'"' => quoted_value(bytes),
+        b'w' | b'W' if has_prefix_ignoring_case(bytes, b"wrld_") => {
+            let colon = 5 + run(&bytes[5..], is_id);
+            if bytes.get(colon) != Some(&b':') {
                 return None;
             }
-            let end = colon + 1 + run(&s[colon + 1..], is_instance);
+            let end = colon + 1 + run(&bytes[colon + 1..], is_instance);
             (end > colon + 1).then_some((colon + 1, end))
         }
-        b'u' | b'U' if starts(s, b"usr_") => {
-            let end = 4 + run(&s[4..], is_id);
+        b'u' | b'U' if has_prefix_ignoring_case(bytes, b"usr_") => {
+            let end = 4 + run(&bytes[4..], is_id);
             (end > 4).then_some((4, end))
         }
-        b'i' | b'I' if starts(s, b"instanceid=") => {
-            let end = 11 + run(&s[11..], is_instance);
+        b'i' | b'I' if has_prefix_ignoring_case(bytes, b"instanceid=") => {
+            let end = 11 + run(&bytes[11..], is_instance);
             (end > 11).then_some((11, end))
         }
         _ => None,
     }
 }
 
-pub(super) fn redact(msg: &str) -> String {
-    let b = msg.as_bytes();
-    let mut out = String::with_capacity(msg.len());
+pub(super) fn redact(message: &str) -> String {
+    let bytes = message.as_bytes();
+    let mut out = String::with_capacity(message.len());
     let (mut at, mut copied) = (0, 0);
-    while at < b.len() {
-        if is_instance(b[at]) && (at == 0 || !is_instance(b[at - 1])) {
-            let n = run(&b[at..], is_instance);
-            if b[at..at + n].contains(&b'~') {
-                out.push_str(&msg[copied..at]);
+    while at < bytes.len() {
+        if is_instance(bytes[at]) && (at == 0 || !is_instance(bytes[at - 1])) {
+            let length = run(&bytes[at..], is_instance);
+            if bytes[at..at + length].contains(&b'~') {
+                out.push_str(&message[copied..at]);
                 out.push_str(HIDDEN);
-                at += n;
+                at += length;
                 copied = at;
                 continue;
             }
         }
-        match secret_at(&b[at..]) {
+        match secret_at(&bytes[at..]) {
             Some((keep, end)) => {
-                out.push_str(&msg[copied..at + keep]);
+                out.push_str(&message[copied..at + keep]);
                 out.push_str(HIDDEN);
                 at += end;
                 copied = at;
@@ -92,14 +99,20 @@ pub(super) fn redact(msg: &str) -> String {
             None => at += 1,
         }
     }
-    out.push_str(&msg[copied..]);
+    out.push_str(&message[copied..]);
     out
 }
 
-pub(super) fn log_line(msg: &str) -> String {
-    redact(msg)
+pub(super) fn log_line(message: &str) -> String {
+    redact(message)
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
         .take(LINE_CLIP)
         .collect()
 }
@@ -111,20 +124,20 @@ mod tests {
     use super::*;
 
     const UID: &str = "4e64b21b-fbd0-4c12-8b55-c8c500b517b1";
-    const LOC: &str = "wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:87887~hidden(usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1)~region(use)";
+    const LOCATION: &str = "wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:87887~hidden(usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1)~region(use)";
     const WORLD: &str = "wrld_0fb88df3-2057-4c2f-8e06-e948864378fd";
 
-    fn leaks(s: &str) -> Option<String> {
-        let lower = s.to_ascii_lowercase();
-        let b = lower.as_bytes();
-        for (i, _) in lower.match_indices("usr_") {
-            if b.get(i + 4).is_some_and(u8::is_ascii_alphanumeric) {
-                return Some(format!("user id at {i}"));
+    fn leaks(text: &str) -> Option<String> {
+        let lower = text.to_ascii_lowercase();
+        let bytes = lower.as_bytes();
+        for (index, _) in lower.match_indices("usr_") {
+            if bytes.get(index + 4).is_some_and(u8::is_ascii_alphanumeric) {
+                return Some(format!("user id at {index}"));
             }
         }
-        for (i, _) in lower.match_indices("instanceid=") {
-            if b.get(i + 11).is_some_and(u8::is_ascii_alphanumeric) {
-                return Some(format!("instance id at {i}"));
+        for (index, _) in lower.match_indices("instanceid=") {
+            if bytes.get(index + 11).is_some_and(u8::is_ascii_alphanumeric) {
+                return Some(format!("instance id at {index}"));
             }
         }
         for needle in [
@@ -139,25 +152,28 @@ mod tests {
                 return Some(format!("{needle:?} found"));
             }
         }
-        for (i, _) in lower.match_indices("wrld_") {
-            let id = run(&b[i + 5..], is_id);
-            if b.get(i + 5 + id) == Some(&b':') && b.get(i + 6 + id).is_some_and(|&c| c != b'[') {
-                return Some(format!("location at {i}"));
+        for (index, _) in lower.match_indices("wrld_") {
+            let id = run(&bytes[index + 5..], is_id);
+            if bytes.get(index + 5 + id) == Some(&b':')
+                && bytes.get(index + 6 + id).is_some_and(|&next| next != b'[')
+            {
+                return Some(format!("location at {index}"));
             }
         }
         None
     }
 
-    fn assert_clean(s: &str) {
-        if let Some(why) = leaks(s) {
-            panic!("{why}: {s}");
+    fn assert_clean(text: &str) {
+        if let Some(why) = leaks(text) {
+            panic!("{why}: {text}");
         }
     }
 
     fn reply_for(location: &str) -> String {
-        let mut gs = GameState::default();
-        let mut feed = |t: &str, msg: &str| {
-            gs.feed(&format!("2026.09.14 {t} Debug      -  {msg}"))
+        let mut game_state = GameState::default();
+        let mut feed = |time: &str, message: &str| {
+            game_state
+                .feed(&format!("2026.09.14 {time} Debug      -  {message}"))
                 .unwrap()
         };
         feed("03:59:35", &format!("[Behaviour] Joining {location}"));
@@ -165,15 +181,18 @@ mod tests {
             "04:02:02",
             "ECLIPTICA - now in stage: Stage_BalboaRuins on phase: 0.19 as class: Nekomancer",
         );
-        let a = activity(&gs, now, 1_800_000_000).unwrap();
-        assert!(a.contains(location) || a.contains("instanceId="), "{a}");
-        format!("{{\"cmd\":\"SET_ACTIVITY\",\"data\":{a},\"evt\":null,\"nonce\":\"3\"}}")
+        let payload = activity(&game_state, now, 1_800_000_000).unwrap();
+        assert!(
+            payload.contains(location) || payload.contains("instanceId="),
+            "{payload}"
+        );
+        format!("{{\"cmd\":\"SET_ACTIVITY\",\"data\":{payload},\"evt\":null,\"nonce\":\"3\"}}")
     }
 
     #[test]
     fn redacts_locations_users_and_join_urls() {
-        let reply = reply_for(LOC);
-        assert!(reply.contains(LOC) && reply.contains("\"join\":"));
+        let reply = reply_for(LOCATION);
+        assert!(reply.contains(LOCATION) && reply.contains("\"join\":"));
         let line = log_line(&format!("reply {reply}"));
         assert_clean(&line);
         assert!(line.contains("\"join\":\"[redacted]\""), "{line}");
@@ -184,24 +203,24 @@ mod tests {
         assert!(line.contains("\"cmd\":\"SET_ACTIVITY\"") && line.contains("\"nonce\":\"3\""));
         assert!(line.contains("Balboa"), "{line}");
 
-        let long = format!("{LOC}~nonce({UID}{UID}{UID})");
+        let long = format!("{LOCATION}~nonce({UID}{UID}{UID})");
         let reply = reply_for(&long);
         assert!(reply.contains("Join in VRChat") && !reply.contains("\"join\":"));
         assert_clean(&log_line(&reply));
 
-        for msg in [
-            format!("joining {LOC}"),
-            format!("vrchat://launch?ref=vrchat.com&id={LOC}"),
+        for message in [
+            format!("joining {LOCATION}"),
+            format!("vrchat://launch?ref=vrchat.com&id={LOCATION}"),
             format!("{WORLD}:12345~hidden(8JoV9XEdpo)~region(eu)"),
             format!("USR_{UID} and Usr_{UID} and InstanceID=87887~region(us)"),
-            format!("{{\"secret\" : \"{LOC}\"}}"),
+            format!("{{\"secret\" : \"{LOCATION}\"}}"),
             format!("{{\"secret\":\"weird \\\"quoted\\\" 8JoV9XEdpo {UID}\"}}"),
             format!("{{\"spectate\":\"{UID}\",\"match\":\"87887\"}}"),
             format!(
                 "https://vrchat.com/home/launch?worldId={WORLD}&instanceId=87887~hidden(usr_{UID})"
             ),
         ] {
-            assert_clean(&log_line(&msg));
+            assert_clean(&log_line(&message));
         }
         assert_eq!(
             log_line(&format!("joining {WORLD}")),
@@ -212,18 +231,18 @@ mod tests {
 
     #[test]
     fn every_cut_of_a_reply_stays_clean() {
-        let reply = reply_for(LOC);
+        let reply = reply_for(LOCATION);
         let join = format!(
-            "{{\"cmd\":\"DISPATCH\",\"data\":{{\"secret\":\"{LOC}\"}},\"evt\":\"ACTIVITY_JOIN\"}}"
+            "{{\"cmd\":\"DISPATCH\",\"data\":{{\"secret\":\"{LOCATION}\"}},\"evt\":\"ACTIVITY_JOIN\"}}"
         );
         for text in [reply, join] {
-            for (i, _) in text.char_indices() {
-                assert_clean(&log_line(&text[..i]));
-                assert_clean(&log_line(&text[i..]));
+            for (index, _) in text.char_indices() {
+                assert_clean(&log_line(&text[..index]));
+                assert_clean(&log_line(&text[index..]));
                 assert_clean(
-                    &redact(&text[..i])
+                    &redact(&text[..index])
                         .chars()
-                        .take(DIAG_CLIP)
+                        .take(DIAGNOSTIC_CLIP)
                         .collect::<String>(),
                 );
             }
@@ -232,7 +251,7 @@ mod tests {
 
     #[test]
     fn oversized_and_malformed_payloads_stay_clean() {
-        let reply = reply_for(LOC);
+        let reply = reply_for(LOCATION);
         let huge = format!("{}{reply}", "x".repeat(70_000));
         let line = log_line(&format!("connection lost: {huge}"));
         assert!(line.chars().count() <= LINE_CLIP);
@@ -244,31 +263,31 @@ mod tests {
         let bytes: Vec<u8> = reply
             .bytes()
             .enumerate()
-            .map(|(i, b)| if i % 17 == 0 { 0xff } else { b })
+            .map(|(index, byte)| if index % 17 == 0 { 0xff } else { byte })
             .collect();
         let line = log_line(&String::from_utf8_lossy(&bytes));
         assert!(!line.contains("4e64b21b-fbd0"));
         assert!(!line.contains("87887~hidden"));
 
-        for msg in [
-            format!("{{\"join\":\"{LOC}"),
-            format!("{{\"join\":\"{LOC}\\"),
-            format!("{{\"join\": \t\"\\\"{LOC}"),
-            format!("{{\"secret\":\n\"{LOC}\"}}"),
-            format!("\u{e9}usr_{UID}\u{e9}{LOC}\u{1F600}"),
-            format!("discord error: {{\"message\":\"Invalid secret {LOC}\"\r\n}}"),
+        for message in [
+            format!("{{\"join\":\"{LOCATION}"),
+            format!("{{\"join\":\"{LOCATION}\\"),
+            format!("{{\"join\": \t\"\\\"{LOCATION}"),
+            format!("{{\"secret\":\n\"{LOCATION}\"}}"),
+            format!("\u{e9}usr_{UID}\u{e9}{LOCATION}\u{1F600}"),
+            format!("discord error: {{\"message\":\"Invalid secret {LOCATION}\"\r\n}}"),
             format!(
-                "{{\"data\":{{\"code\":4000,\"message\":\"bad\"}},\"secrets\":{{\"join\":\"{LOC}\"}}"
+                "{{\"data\":{{\"code\":4000,\"message\":\"bad\"}},\"secrets\":{{\"join\":\"{LOCATION}\"}}"
             ),
-            format!("\"join\"\"join\":\"{LOC}\""),
-            format!("wrld_:{LOC}"),
+            format!("\"join\"\"join\":\"{LOCATION}\""),
+            format!("wrld_:{LOCATION}"),
             format!("{WORLD}{WORLD}:{UID}"),
         ] {
-            let line = log_line(&msg);
+            let line = log_line(&message);
             assert_clean(&line);
             assert!(!line.contains('\n') && !line.contains('\r'));
         }
-        for msg in [
+        for message in [
             "",
             "\"",
             "\"join",
@@ -278,18 +297,18 @@ mod tests {
             "usr_",
             "instanceId=",
         ] {
-            assert_eq!(log_line(msg), msg);
+            assert_eq!(log_line(message), message);
         }
     }
 
     #[test]
     fn diag_never_writes_a_location() {
         take_logged();
-        let reply = reply_for(LOC);
+        let reply = reply_for(LOCATION);
         info!("reply {reply}");
-        info!("connection lost: {LOC}");
-        info!("handshake on discord-ipc-0 failed: {{\"secret\":\"{LOC}\"}}");
-        launch_vrchat(LOC);
+        info!("connection lost: {LOCATION}");
+        info!("handshake on discord-ipc-0 failed: {{\"secret\":\"{LOCATION}\"}}");
+        launch_vrchat(LOCATION);
         let logged = take_logged();
         assert_eq!(logged.len(), 4);
         assert_eq!(logged[3], format!("joining {WORLD}"));

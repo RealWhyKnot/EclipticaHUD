@@ -27,30 +27,31 @@ const CHECK_POLL: Duration = Duration::from_millis(1);
 
 #[derive(Default)]
 pub(crate) struct Status {
-    track: AtomicBool,
-    device: AtomicBool,
-    played: AtomicBool,
+    is_track_failing: AtomicBool,
+    is_device_failing: AtomicBool,
+    has_played: AtomicBool,
 }
 
 impl Status {
     pub(crate) fn set_track_failing(&self, is_failing: bool) {
-        self.track.store(is_failing, Ordering::Relaxed);
+        self.is_track_failing.store(is_failing, Ordering::Relaxed);
     }
 
     pub(crate) fn set_device_failing(&self, is_failing: bool) {
-        self.device.store(is_failing, Ordering::Relaxed);
+        self.is_device_failing.store(is_failing, Ordering::Relaxed);
     }
 
     pub(crate) fn is_failing(&self) -> bool {
-        self.track.load(Ordering::Relaxed) || self.device.load(Ordering::Relaxed)
+        self.is_track_failing.load(Ordering::Relaxed)
+            || self.is_device_failing.load(Ordering::Relaxed)
     }
 
     pub(crate) fn set_played(&self) {
-        self.played.store(true, Ordering::Relaxed);
+        self.has_played.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn has_played(&self) -> bool {
-        self.played.load(Ordering::Relaxed)
+        self.has_played.load(Ordering::Relaxed)
     }
 }
 
@@ -164,10 +165,10 @@ impl Player {
     }
 }
 
-fn check_track(dir: &Path, track: tracks::Track) {
-    let was_cached = fetch::is_media(&fetch::cached(dir, track.id));
+fn check_track(directory: &Path, track: tracks::Track) {
+    let was_cached = fetch::is_media(&fetch::cached(directory, track.id));
     let asked = Instant::now();
-    let path = match fetch::fetch(dir, track.id, &fetch::Cancel::default()) {
+    let path = match fetch::fetch(directory, track.id, &fetch::Cancel::default()) {
         Ok(path) => path,
         Err(error) => {
             crate::console::complain(format_args!("{}: fetch failed: {error}", track.id));
@@ -249,14 +250,14 @@ fn resolve_check_tracks(args: impl Iterator<Item = String>) -> Vec<tracks::Track
     let mut out = Vec::new();
     let mut index = 0;
     while index < wanted.len() {
-        let arg = &wanted[index];
-        if let Some(track) = tracks::named(arg) {
+        let argument = &wanted[index];
+        if let Some(track) = tracks::named(argument) {
             out.push(track);
             index += 1;
-        } else if let Some(track) = tracks::track_by_id(arg) {
+        } else if let Some(track) = tracks::track_by_id(argument) {
             out.push(track);
             index += 1;
-        } else if let Some((boss, phase_text)) = arg.split_once(':')
+        } else if let Some((boss, phase_text)) = argument.split_once(':')
             && let Ok(phase) = phase_text.parse::<u32>()
             && let Some(track) = tracks::track_for(boss, phase)
         {
@@ -264,14 +265,14 @@ fn resolve_check_tracks(args: impl Iterator<Item = String>) -> Vec<tracks::Track
             index += 1;
         } else if index + 1 < wanted.len()
             && let Ok(phase) = wanted[index + 1].parse::<u32>()
-            && let Some(track) = tracks::track_for(arg, phase)
+            && let Some(track) = tracks::track_for(argument, phase)
         {
             out.push(track);
             index += 2;
         } else {
             if let Some(track) = tracks::track_for(
-                crate::game::run::base_name(arg),
-                crate::game::run::phase_num(arg),
+                crate::game::run::base_name(argument),
+                crate::game::run::phase_number(argument),
             ) {
                 out.push(track);
             }
@@ -284,14 +285,14 @@ fn resolve_check_tracks(args: impl Iterator<Item = String>) -> Vec<tracks::Track
 pub(crate) fn check(args: impl Iterator<Item = String>) {
     let list = resolve_check_tracks(args);
     let _apartment = com::Apartment::enter();
-    let Some(dir) = fetch::cache_dir() else {
+    let Some(directory) = fetch::cache_directory() else {
         crate::console::complain(format_args!("no APPDATA folder"));
         return;
     };
     match decode::MediaFoundation::start() {
         Ok(_media) => {
             for track in &list {
-                check_track(&dir, *track);
+                check_track(&directory, *track);
             }
         }
         Err(error) => crate::console::complain(format_args!("decoder: {error}")),

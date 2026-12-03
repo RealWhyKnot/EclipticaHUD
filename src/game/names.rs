@@ -1,25 +1,26 @@
 use crate::game::run::base_name;
 use std::borrow::Cow;
 
-pub(crate) fn phase_name(x: f32) -> &'static str {
-    if x < 0.2 {
+pub(crate) fn phase_name(progress: f32) -> &'static str {
+    if progress < 0.2 {
         "Primal"
-    } else if x < 0.4 {
+    } else if progress < 0.4 {
         "Penumbral"
-    } else if x < 0.6 {
+    } else if progress < 0.6 {
         "Antumbral"
-    } else if x < 0.8 {
+    } else if progress < 0.8 {
         "Umbral"
-    } else if x < 1.0 {
+    } else if progress < 1.0 {
         "Eclipse"
     } else {
         "Eye of the Eclipse"
     }
 }
 
-pub(crate) fn player_summon(name: &str) -> bool {
-    name.strip_prefix("Neko")
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+pub(crate) fn is_player_summon(name: &str) -> bool {
+    name.strip_prefix("Neko").is_some_and(|suffix| {
+        !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 fn known_boss(id: &str) -> Option<&'static str> {
@@ -55,28 +56,30 @@ fn boss_id(internal: &str) -> &str {
 fn readable(id: &str) -> String {
     let chars: Vec<char> = id
         .chars()
-        .map(|c| {
-            if c == '_' || c.is_whitespace() {
+        .map(|character| {
+            if character == '_' || character.is_whitespace() {
                 ' '
             } else {
-                c
+                character
             }
         })
         .collect();
     let mut out = String::with_capacity(chars.len() + chars.len() / 4);
-    for (i, &c) in chars.iter().enumerate() {
-        let prev = i.checked_sub(1).map(|j| chars[j]);
-        let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
-        let split = prev.is_some_and(|p| {
-            (c.is_uppercase() && p.is_lowercase())
-                || (c.is_uppercase() && p.is_uppercase() && next_lower)
-                || (c.is_ascii_digit() && p.is_lowercase())
-                || (c.is_uppercase() && p.is_ascii_digit() && next_lower)
+    for (index, &character) in chars.iter().enumerate() {
+        let previous = index
+            .checked_sub(1)
+            .map(|previous_index| chars[previous_index]);
+        let is_next_lower = chars.get(index + 1).is_some_and(|next| next.is_lowercase());
+        let should_split = previous.is_some_and(|before| {
+            (character.is_uppercase() && before.is_lowercase())
+                || (character.is_uppercase() && before.is_uppercase() && is_next_lower)
+                || (character.is_ascii_digit() && before.is_lowercase())
+                || (character.is_uppercase() && before.is_ascii_digit() && is_next_lower)
         });
-        if split {
+        if should_split {
             out.push(' ');
         }
-        out.push(c);
+        out.push(character);
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }

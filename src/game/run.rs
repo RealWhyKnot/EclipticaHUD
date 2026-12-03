@@ -2,23 +2,23 @@ use std::collections::VecDeque;
 
 #[derive(Debug, Clone)]
 pub(crate) struct TargetEntry {
-    pub ts: u64,
-    pub seq: u64,
+    pub timestamp: u64,
+    pub sequence: u64,
     pub player: String,
     pub boss: String,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct TakenEntry {
-    pub ts: u64,
-    pub seq: u64,
+    pub timestamp: u64,
+    pub sequence: u64,
     pub amount: u64,
     pub source: String,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct KillSummary {
-    pub ts: u64,
+    pub timestamp: u64,
     pub boss: String,
     pub strike: u64,
     pub non_strike: u64,
@@ -33,10 +33,13 @@ pub(crate) struct Tally {
 }
 
 fn add_tally(list: &mut Vec<Tally>, who: &str, attack: &str, total: u64, hits: u32) {
-    match list.iter_mut().find(|t| t.who == who && t.attack == attack) {
-        Some(t) => {
-            t.total += total;
-            t.hits += hits;
+    match list
+        .iter_mut()
+        .find(|entry| entry.who == who && entry.attack == attack)
+    {
+        Some(entry) => {
+            entry.total += total;
+            entry.hits += hits;
         }
         None => list.push(Tally {
             who: who.to_string(),
@@ -53,8 +56,8 @@ pub(crate) fn tally(list: &mut Vec<Tally>, who: &str, attack: &str, amount: u64)
 
 pub(crate) fn merge_tallies<'a>(groups: impl Iterator<Item = &'a [Tally]>) -> Vec<Tally> {
     let mut out = Vec::new();
-    for t in groups.flatten() {
-        add_tally(&mut out, &t.who, &t.attack, t.total, t.hits);
+    for tally in groups.flatten() {
+        add_tally(&mut out, &tally.who, &tally.attack, tally.total, tally.hits);
     }
     out
 }
@@ -62,46 +65,57 @@ pub(crate) fn merge_tallies<'a>(groups: impl Iterator<Item = &'a [Tally]>) -> Ve
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BossFight {
     pub name: String,
-    pub start_ts: u64,
-    pub end_ts: Option<u64>,
-    pub dmg: u64,
+    pub start_timestamp: u64,
+    pub end_timestamp: Option<u64>,
+    pub damage: u64,
     pub taken: u64,
     pub hits: u32,
     pub max_hit: u64,
     pub attacks: Vec<Tally>,
     pub deaths: u32,
     pub kill: Option<(u64, u64)>,
-    pub lost: bool,
+    pub is_lost: bool,
     pub series: Vec<u32>,
     pub taken_series: Vec<u32>,
-    pub missed: bool,
+    pub is_missed: bool,
 }
 
-const SERIES_CAP: usize = 7200;
+const SERIES_LIMIT: usize = 7200;
 
 impl BossFight {
     pub(crate) fn secs(&self, now: u64) -> u64 {
-        self.end_ts.unwrap_or(now).saturating_sub(self.start_ts)
+        self.end_timestamp
+            .unwrap_or(now)
+            .saturating_sub(self.start_timestamp)
     }
 
-    pub(crate) fn add_dmg(&mut self, ts: u64, n: u64) {
-        add_at(&mut self.series, ts.saturating_sub(self.start_ts), n);
+    pub(crate) fn add_damage(&mut self, timestamp: u64, amount: u64) {
+        add_at(
+            &mut self.series,
+            timestamp.saturating_sub(self.start_timestamp),
+            amount,
+        );
     }
 
-    pub(crate) fn add_taken(&mut self, ts: u64, n: u64) {
-        add_at(&mut self.taken_series, ts.saturating_sub(self.start_ts), n);
+    pub(crate) fn add_taken(&mut self, timestamp: u64, amount: u64) {
+        add_at(
+            &mut self.taken_series,
+            timestamp.saturating_sub(self.start_timestamp),
+            amount,
+        );
     }
 }
 
-fn add_at(series: &mut Vec<u32>, i: u64, n: u64) {
-    let i = crate::num::to_usize(i);
-    if i >= SERIES_CAP {
+fn add_at(series: &mut Vec<u32>, offset: u64, amount: u64) {
+    let index = crate::numeric::to_usize(offset);
+    if index >= SERIES_LIMIT {
         return;
     }
-    if series.len() <= i {
-        series.resize(i + 1, 0);
+    if series.len() <= index {
+        series.resize(index + 1, 0);
     }
-    series[i] = series[i].saturating_add(crate::num::to_u32(n.min(u64::from(u32::MAX))));
+    series[index] =
+        series[index].saturating_add(crate::numeric::to_u32(amount.min(u64::from(u32::MAX))));
 }
 
 pub(crate) type StageStats = BossFight;
@@ -110,10 +124,10 @@ pub(crate) type StageStats = BossFight;
 pub(crate) struct Split {
     pub stage: String,
     pub secs: u64,
-    pub dmg: u64,
+    pub damage: u64,
     pub taken: u64,
     pub deaths: u32,
-    pub missed: bool,
+    pub is_missed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -126,11 +140,11 @@ pub(crate) enum RunEnd {
 
 #[derive(Default, Debug, Clone)]
 pub(crate) struct Run {
-    pub start_ts: u64,
-    pub end_ts: Option<u64>,
+    pub start_timestamp: u64,
+    pub end_timestamp: Option<u64>,
     pub stage: String,
     pub class: String,
-    pub stage_no: Option<u32>,
+    pub stage_number: Option<u32>,
     pub fights: Vec<BossFight>,
     pub deaths: u32,
     pub end: Option<RunEnd>,
@@ -139,59 +153,63 @@ pub(crate) struct Run {
     pub death_log: VecDeque<(u64, u64)>,
     pub stages: Vec<StageStats>,
     pub borrowed: Option<Borrowed>,
-    pub from_start: bool,
+    pub is_from_start: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Borrowed {
-    pub start_ts: Option<u64>,
+    pub start_timestamp: Option<u64>,
     pub skipped: Option<u32>,
 }
 
 impl Run {
-    pub(crate) fn stage_count(&self, open: bool) -> Option<u32> {
-        let base = if self.from_start {
+    pub(crate) fn stage_count(&self, is_open: bool) -> Option<u32> {
+        let base = if self.is_from_start {
             0
         } else {
             self.borrowed?.skipped?
         };
-        Some(base + crate::num::to_u32(self.stages.len()) + u32::from(open)).filter(|n| *n > 0)
+        Some(base + crate::numeric::to_u32(self.stages.len()) + u32::from(is_open))
+            .filter(|count| *count > 0)
     }
 
-    pub(crate) fn dmg(&self) -> u64 {
-        self.fights.iter().map(|f| f.dmg).sum::<u64>()
-            + self.stages.iter().map(|s| s.dmg).sum::<u64>()
+    pub(crate) fn damage(&self) -> u64 {
+        self.fights.iter().map(|fight| fight.damage).sum::<u64>()
+            + self.stages.iter().map(|stage| stage.damage).sum::<u64>()
     }
 
     pub(crate) fn taken(&self) -> u64 {
-        self.fights.iter().map(|f| f.taken).sum::<u64>()
-            + self.stages.iter().map(|s| s.taken).sum::<u64>()
+        self.fights.iter().map(|fight| fight.taken).sum::<u64>()
+            + self.stages.iter().map(|stage| stage.taken).sum::<u64>()
     }
 
     pub(crate) fn hit_count(&self) -> u32 {
-        self.fights.iter().map(|f| f.hits).sum::<u32>()
-            + self.stages.iter().map(|s| s.hits).sum::<u32>()
+        self.fights.iter().map(|fight| fight.hits).sum::<u32>()
+            + self.stages.iter().map(|stage| stage.hits).sum::<u32>()
     }
 
     pub(crate) fn max_hit(&self) -> u64 {
         self.fights
             .iter()
-            .map(|f| f.max_hit)
-            .chain(self.stages.iter().map(|s| s.max_hit))
+            .map(|fight| fight.max_hit)
+            .chain(self.stages.iter().map(|stage| stage.max_hit))
             .max()
             .unwrap_or(0)
     }
 
     pub(crate) fn kills(&self) -> usize {
-        self.fights.iter().filter(|f| f.kill.is_some()).count()
+        self.fights
+            .iter()
+            .filter(|fight| fight.kill.is_some())
+            .count()
     }
 
     pub(crate) fn attacks(&self) -> Vec<Tally> {
         merge_tallies(
             self.fights
                 .iter()
-                .map(|f| f.attacks.as_slice())
-                .chain(self.stages.iter().map(|s| s.attacks.as_slice())),
+                .map(|fight| fight.attacks.as_slice())
+                .chain(self.stages.iter().map(|stage| stage.attacks.as_slice())),
         )
     }
 
@@ -199,56 +217,58 @@ impl Run {
         self.fights
             .iter()
             .chain(&self.stages)
-            .filter(|f| !f.missed)
-            .map(|f| f.secs(now))
+            .filter(|fight| !fight.is_missed)
+            .map(|fight| fight.secs(now))
             .sum()
     }
 
-    pub(crate) fn group(&self, i: usize) -> Option<FightGroup<'_>> {
-        FightGroup::of(&self.fights[self.groups().get(i)?.clone()], None)
+    pub(crate) fn group(&self, index: usize) -> Option<FightGroup<'_>> {
+        FightGroup::of(&self.fights[self.groups().get(index)?.clone()], None)
     }
 
     pub(crate) fn pages(&self) -> Vec<Page> {
         let mut out: Vec<(u64, Page)> = (0..self.stages.len())
-            .filter(|&i| {
-                let s = &self.stages[i];
-                s.dmg > 0 || s.taken > 0 || s.deaths > 0
+            .filter(|&index| {
+                let stage = &self.stages[index];
+                stage.damage > 0 || stage.taken > 0 || stage.deaths > 0
             })
-            .map(|i| (self.stages[i].start_ts, Page::Stage(i)))
+            .map(|index| (self.stages[index].start_timestamp, Page::Stage(index)))
             .chain(
                 self.groups()
                     .into_iter()
-                    .map(|g| (self.fights[g.start].start_ts, Page::Boss(g))),
+                    .map(|group| (self.fights[group.start].start_timestamp, Page::Boss(group))),
             )
             .collect();
-        out.sort_by_key(|(t, _)| *t);
-        out.into_iter().map(|(_, p)| p).collect()
+        out.sort_by_key(|(start, _)| *start);
+        out.into_iter().map(|(_, page)| page).collect()
     }
 
-    pub(crate) fn page(&self, i: usize) -> Option<FightGroup<'_>> {
-        match self.pages().into_iter().nth(i)? {
-            Page::Boss(g) => FightGroup::of(&self.fights[g], None),
-            Page::Stage(j) => {
-                let s = &self.stages[j];
-                let until = self.stages.get(j + 1).map_or(u64::MAX, |n| n.start_ts);
-                let cleared = self
-                    .fights
-                    .iter()
-                    .any(|f| f.start_ts >= s.start_ts && f.start_ts < until);
-                FightGroup::of(std::slice::from_ref(s), Some(cleared))
+    pub(crate) fn page(&self, index: usize) -> Option<FightGroup<'_>> {
+        match self.pages().into_iter().nth(index)? {
+            Page::Boss(group) => FightGroup::of(&self.fights[group], None),
+            Page::Stage(stage_index) => {
+                let stage = &self.stages[stage_index];
+                let until = self
+                    .stages
+                    .get(stage_index + 1)
+                    .map_or(u64::MAX, |next| next.start_timestamp);
+                let is_cleared = self.fights.iter().any(|fight| {
+                    fight.start_timestamp >= stage.start_timestamp && fight.start_timestamp < until
+                });
+                FightGroup::of(std::slice::from_ref(stage), Some(is_cleared))
             }
         }
     }
 
-    pub(crate) fn stage_of(&self, p: &Page) -> u32 {
-        match p {
-            Page::Stage(j) => crate::num::to_u32(*j) + 1,
-            Page::Boss(g) => {
-                let t = self.fights[g.start].start_ts;
-                crate::num::to_u32(
+    pub(crate) fn stage_of(&self, page: &Page) -> u32 {
+        match page {
+            Page::Stage(stage_index) => crate::numeric::to_u32(*stage_index) + 1,
+            Page::Boss(group) => {
+                let start = self.fights[group.start].start_timestamp;
+                crate::numeric::to_u32(
                     self.stages
                         .iter()
-                        .filter(|s| s.start_ts <= t)
+                        .filter(|stage| stage.start_timestamp <= start)
                         .count()
                         .max(1),
                 )
@@ -257,27 +277,30 @@ impl Run {
     }
 
     pub(crate) fn splits(&self, now: u64, open: Option<&StageStats>) -> Vec<Split> {
-        let now = self.end_ts.unwrap_or(now);
+        let now = self.end_timestamp.unwrap_or(now);
         let stages: Vec<&StageStats> = self.stages.iter().chain(open).collect();
         let mut out: Vec<Split> = stages
             .iter()
-            .map(|s| Split {
-                stage: s.name.clone(),
-                secs: s.secs(now),
-                dmg: s.dmg,
-                taken: s.taken,
-                deaths: s.deaths,
-                missed: s.missed,
+            .map(|stage| Split {
+                stage: stage.name.clone(),
+                secs: stage.secs(now),
+                damage: stage.damage,
+                taken: stage.taken,
+                deaths: stage.deaths,
+                is_missed: stage.is_missed,
             })
             .collect();
-        for f in &self.fights {
-            let i = stages.iter().filter(|s| s.start_ts <= f.start_ts).count();
-            if let Some(sp) = out.get_mut(i.max(1) - 1) {
-                sp.secs += f.secs(now);
-                sp.dmg += f.dmg;
-                sp.taken += f.taken;
-                sp.deaths += f.deaths;
-                sp.missed &= f.missed;
+        for fight in &self.fights {
+            let index = stages
+                .iter()
+                .filter(|stage| stage.start_timestamp <= fight.start_timestamp)
+                .count();
+            if let Some(split) = out.get_mut(index.max(1) - 1) {
+                split.secs += fight.secs(now);
+                split.damage += fight.damage;
+                split.taken += fight.taken;
+                split.deaths += fight.deaths;
+                split.is_missed &= fight.is_missed;
             }
         }
         out
@@ -285,11 +308,11 @@ impl Run {
 
     pub(crate) fn groups(&self) -> Vec<std::ops::Range<usize>> {
         let mut out: Vec<std::ops::Range<usize>> = Vec::new();
-        for (i, f) in self.fights.iter().enumerate() {
-            let chained = i > 0 && continues(&self.fights[i - 1], &f.name);
+        for (index, fight) in self.fights.iter().enumerate() {
+            let is_chained = index > 0 && is_next_phase(&self.fights[index - 1], &fight.name);
             match out.last_mut() {
-                Some(g) if chained => g.end = i + 1,
-                _ => out.push(i..i + 1),
+                Some(group) if is_chained => group.end = index + 1,
+                _ => out.push(index..index + 1),
             }
         }
         out
@@ -297,7 +320,7 @@ impl Run {
 }
 
 pub(crate) struct Graph {
-    pub cols: Vec<u64>,
+    pub columns: Vec<u64>,
     pub marks: Vec<usize>,
 }
 
@@ -311,14 +334,14 @@ pub(crate) struct FightGroup<'a> {
     pub fights: &'a [BossFight],
     pub name: &'a str,
     pub start: u64,
-    pub dmg: u64,
+    pub damage: u64,
     pub taken: u64,
     pub hits: u32,
     pub kill: Option<(u64, u64)>,
     pub last: &'a BossFight,
-    pub n_phases: usize,
+    pub phase_count: usize,
     pub cleared: Option<bool>,
-    pub missed: bool,
+    pub is_missed: bool,
 }
 
 impl<'a> FightGroup<'a> {
@@ -331,18 +354,18 @@ impl<'a> FightGroup<'a> {
             } else {
                 base_name(&last.name)
             },
-            start: fights[0].start_ts,
-            dmg: fights.iter().map(|p| p.dmg).sum(),
-            taken: fights.iter().map(|p| p.taken).sum(),
-            hits: fights.iter().map(|p| p.hits).sum(),
+            start: fights[0].start_timestamp,
+            damage: fights.iter().map(|fight| fight.damage).sum(),
+            taken: fights.iter().map(|fight| fight.taken).sum(),
+            hits: fights.iter().map(|fight| fight.hits).sum(),
             kill: fights
                 .iter()
-                .filter_map(|p| p.kill)
-                .reduce(|a, b| (a.0 + b.0, a.1 + b.1)),
+                .filter_map(|fight| fight.kill)
+                .reduce(|total, kill| (total.0 + kill.0, total.1 + kill.1)),
             last,
-            n_phases: fights.len(),
+            phase_count: fights.len(),
             cleared,
-            missed: fights.iter().all(|f| f.missed),
+            is_missed: fights.iter().all(|fight| fight.is_missed),
         })
     }
 
@@ -351,39 +374,51 @@ impl<'a> FightGroup<'a> {
     }
 
     pub(crate) fn duration(&self, now: u64) -> u64 {
-        self.last.end_ts.unwrap_or(now).saturating_sub(self.start)
+        self.last
+            .end_timestamp
+            .unwrap_or(now)
+            .saturating_sub(self.start)
     }
 
     pub(crate) fn dps(&self, now: u64) -> u64 {
-        self.dmg / self.duration(now).max(1)
+        self.damage / self.duration(now).max(1)
     }
 
-    pub(crate) fn graph(&self, now: u64, max_cols: usize) -> Graph {
-        self.graph_of(now, max_cols, |f| &f.series)
+    pub(crate) fn graph(&self, now: u64, max_columns: usize) -> Graph {
+        self.graph_of(now, max_columns, |fight| &fight.series)
     }
 
-    pub(crate) fn taken_graph(&self, now: u64, max_cols: usize) -> Graph {
-        self.graph_of(now, max_cols, |f| &f.taken_series)
+    pub(crate) fn taken_graph(&self, now: u64, max_columns: usize) -> Graph {
+        self.graph_of(now, max_columns, |fight| &fight.taken_series)
     }
 
-    fn graph_of(&self, now: u64, max_cols: usize, pick: fn(&BossFight) -> &[u32]) -> Graph {
-        let secs = (crate::num::to_usize(self.duration(now)) + 1).min(SERIES_CAP);
-        let per = secs.div_ceil(max_cols.max(1));
-        let n = secs.div_ceil(per);
-        let col = |t: u64| (crate::num::to_usize(t.saturating_sub(self.start)) / per).min(n - 1);
-        let mut sum = vec![0u64; n];
-        for f in self.fights {
-            for (i, &d) in pick(f).iter().enumerate() {
-                sum[col(f.start_ts + crate::num::to_u64(i))] += u64::from(d);
+    fn graph_of(&self, now: u64, max_columns: usize, pick: fn(&BossFight) -> &[u32]) -> Graph {
+        let secs = (crate::numeric::to_usize(self.duration(now)) + 1).min(SERIES_LIMIT);
+        let per_column = secs.div_ceil(max_columns.max(1));
+        let column_count = secs.div_ceil(per_column);
+        let column_of = |timestamp: u64| {
+            (crate::numeric::to_usize(timestamp.saturating_sub(self.start)) / per_column)
+                .min(column_count - 1)
+        };
+        let mut sums = vec![0u64; column_count];
+        for fight in self.fights {
+            for (index, &value) in pick(fight).iter().enumerate() {
+                sums[column_of(fight.start_timestamp + crate::numeric::to_u64(index))] +=
+                    u64::from(value);
             }
         }
-        let cols = sum
+        let columns = sums
             .iter()
             .enumerate()
-            .map(|(c, &s)| s / crate::num::to_u64(per.min(secs - c * per)))
+            .map(|(column, &total)| {
+                total / crate::numeric::to_u64(per_column.min(secs - column * per_column))
+            })
             .collect();
-        let marks = self.fights[1..].iter().map(|f| col(f.start_ts)).collect();
-        Graph { cols, marks }
+        let marks = self.fights[1..]
+            .iter()
+            .map(|fight| column_of(fight.start_timestamp))
+            .collect();
+        Graph { columns, marks }
     }
 
     pub(crate) fn result(&self) -> &'static str {
@@ -392,8 +427,8 @@ impl<'a> FightGroup<'a> {
             Some(false) => return "not cleared",
             None => {}
         }
-        match (self.last.kill, self.last.end_ts) {
-            _ if self.last.lost => "lost",
+        match (self.last.kill, self.last.end_timestamp) {
+            _ if self.last.is_lost => "lost",
             (Some(_), _) => "killed",
             (None, Some(_)) => "unfinished",
             (None, None) => "in progress",
@@ -401,34 +436,35 @@ impl<'a> FightGroup<'a> {
     }
 }
 
-pub(crate) fn final_phase(name: &str) -> bool {
-    matches!(base_name(name), "JimBringer" | "Gilgamesh") && phase_num(name) == 3
+pub(crate) fn is_final_phase(name: &str) -> bool {
+    matches!(base_name(name), "JimBringer" | "Gilgamesh") && phase_number(name) == 3
 }
 
-pub(crate) fn continues(prev: &BossFight, name: &str) -> bool {
-    base_name(&prev.name) == base_name(name) && phase_num(name) > phase_num(&prev.name)
+pub(crate) fn is_next_phase(previous: &BossFight, name: &str) -> bool {
+    base_name(&previous.name) == base_name(name)
+        && phase_number(name) > phase_number(&previous.name)
 }
 
 pub(crate) fn base_name(name: &str) -> &str {
-    let Some(pos) = name.rfind("Phase") else {
+    let Some(position) = name.rfind("Phase") else {
         return name;
     };
-    let digits = &name[pos + 5..];
-    if pos > 0 && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-        &name[..pos]
+    let digits = &name[position + 5..];
+    if position > 0 && !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        &name[..position]
     } else {
         name
     }
 }
 
-pub(crate) fn phase_num(name: &str) -> u32 {
+pub(crate) fn phase_number(name: &str) -> u32 {
     if base_name(name) == name {
         return 1;
     }
-    let Some(pos) = name.rfind("Phase") else {
+    let Some(position) = name.rfind("Phase") else {
         return 1;
     };
-    name[pos + 5..].parse().unwrap_or(1)
+    name[position + 5..].parse().unwrap_or(1)
 }
 
 #[cfg(test)]
@@ -444,28 +480,28 @@ mod tests {
         assert_eq!(base_name("NX-Obsidian"), "NX-Obsidian");
         assert_eq!(base_name("Phase2"), "Phase2");
         assert_eq!(base_name("PhaseShifter"), "PhaseShifter");
-        assert_eq!(phase_num("Yuki"), 1);
-        assert_eq!(phase_num("YukiPhase2"), 2);
-        assert_eq!(phase_num("AntKingPhase3"), 3);
+        assert_eq!(phase_number("Yuki"), 1);
+        assert_eq!(phase_number("YukiPhase2"), 2);
+        assert_eq!(phase_number("AntKingPhase3"), 3);
     }
 
     #[test]
     fn groups_merge_phases_split_rekills() {
         let fight = |name: &str| BossFight {
             name: name.into(),
-            start_ts: 0,
-            end_ts: None,
-            dmg: 0,
+            start_timestamp: 0,
+            end_timestamp: None,
+            damage: 0,
             taken: 0,
             hits: 0,
             max_hit: 0,
             attacks: Vec::new(),
             deaths: 0,
             kill: None,
-            lost: false,
+            is_lost: false,
             series: Vec::new(),
             taken_series: Vec::new(),
-            missed: false,
+            is_missed: false,
         };
         let run = Run {
             fights: vec![
@@ -483,17 +519,17 @@ mod tests {
 
     #[test]
     fn splits_add_each_boss_to_the_stage_it_ended() {
-        let at = |name: &str, start: u64, end: Option<u64>, dmg: u64, deaths: u32| BossFight {
+        let at = |name: &str, start: u64, end: Option<u64>, damage: u64, deaths: u32| BossFight {
             name: name.into(),
-            start_ts: start,
-            end_ts: end,
-            dmg,
-            taken: dmg / 10,
+            start_timestamp: start,
+            end_timestamp: end,
+            damage,
+            taken: damage / 10,
             deaths,
             ..Default::default()
         };
         let run = Run {
-            end_ts: Some(400),
+            end_timestamp: Some(400),
             stages: vec![
                 at("Grasslands", 100, Some(150), 1000, 1),
                 at("Desert", 200, Some(260), 2000, 0),
@@ -508,13 +544,13 @@ mod tests {
         };
         let open = at("Caves", 380, None, 70, 0);
         let rows = run.splits(999, Some(&open));
-        let row = |s: &str, secs, dmg, deaths| Split {
-            stage: s.into(),
+        let row = |stage: &str, secs, damage, deaths| Split {
+            stage: stage.into(),
             secs,
-            dmg,
-            taken: dmg / 10,
+            damage,
+            taken: damage / 10,
             deaths,
-            missed: false,
+            is_missed: false,
         };
         assert_eq!(
             rows,
@@ -533,88 +569,88 @@ mod tests {
         assert_eq!(Run::default().splits(0, None).len(), 0);
     }
 
-    fn timed(name: &str, start_ts: u64, end_ts: Option<u64>) -> BossFight {
+    fn timed(name: &str, start_timestamp: u64, end_timestamp: Option<u64>) -> BossFight {
         BossFight {
             name: name.into(),
-            start_ts,
-            end_ts,
-            dmg: 0,
+            start_timestamp,
+            end_timestamp,
+            damage: 0,
             taken: 0,
             hits: 0,
             max_hit: 0,
             attacks: Vec::new(),
             deaths: 0,
             kill: None,
-            lost: false,
+            is_lost: false,
             series: Vec::new(),
             taken_series: Vec::new(),
-            missed: false,
+            is_missed: false,
         }
     }
 
     #[test]
     fn series_records_damage_per_second() {
-        let mut f = timed("Yuki", 100, None);
-        f.add_dmg(100, 5);
-        f.add_dmg(100, 7);
-        f.add_dmg(103, 9);
-        f.add_dmg(99, 1);
-        assert_eq!(f.series, vec![13, 0, 0, 9]);
-        f.add_dmg(100 + crate::num::to_u64(SERIES_CAP), 4);
-        assert_eq!(f.series.len(), 4);
-        f.add_dmg(101, u64::MAX);
-        assert_eq!(f.series[1], u32::MAX);
+        let mut fight = timed("Yuki", 100, None);
+        fight.add_damage(100, 5);
+        fight.add_damage(100, 7);
+        fight.add_damage(103, 9);
+        fight.add_damage(99, 1);
+        assert_eq!(fight.series, vec![13, 0, 0, 9]);
+        fight.add_damage(100 + crate::numeric::to_u64(SERIES_LIMIT), 4);
+        assert_eq!(fight.series.len(), 4);
+        fight.add_damage(101, u64::MAX);
+        assert_eq!(fight.series[1], u32::MAX);
     }
 
     #[test]
     fn graph_spans_phases_and_buckets_long_fights() {
-        let mut p1 = timed("Yuki", 0, Some(4));
-        for t in 0..4 {
-            p1.add_dmg(t, 10);
+        let mut first_phase = timed("Yuki", 0, Some(4));
+        for second in 0..4 {
+            first_phase.add_damage(second, 10);
         }
-        let mut p2 = timed("YukiPhase2", 4, None);
-        p2.add_dmg(5, 30);
+        let mut second_phase = timed("YukiPhase2", 4, None);
+        second_phase.add_damage(5, 30);
         let run = Run {
-            fights: vec![p1, p2],
+            fights: vec![first_phase, second_phase],
             ..Default::default()
         };
-        let g = run.group(0).unwrap();
-        let short = g.graph(5, 77);
-        assert_eq!(short.cols, vec![10, 10, 10, 10, 0, 30]);
+        let group = run.group(0).unwrap();
+        let short = group.graph(5, 77);
+        assert_eq!(short.columns, vec![10, 10, 10, 10, 0, 30]);
         assert_eq!(short.marks, vec![4]);
-        let packed = g.graph(5, 2);
-        assert_eq!(packed.cols, vec![10, 13]);
+        let packed = group.graph(5, 2);
+        assert_eq!(packed.columns, vec![10, 13]);
         assert_eq!(packed.marks, vec![1]);
 
         let mut long = timed("Gilgamesh", 1000, Some(1700));
-        for t in 1000..=1700 {
-            long.add_dmg(t, 100);
+        for second in 1000..=1700 {
+            long.add_damage(second, 100);
         }
         let run = Run {
             fights: vec![long],
             ..Default::default()
         };
-        let g = run.group(0).unwrap().graph(0, 77);
-        assert!(g.cols.len() <= 77);
-        assert!(g.cols.iter().all(|&c| c == 100));
-        assert_eq!(g.marks.len(), 0);
+        let graph = run.group(0).unwrap().graph(0, 77);
+        assert!(graph.columns.len() <= 77);
+        assert!(graph.columns.iter().all(|&column| column == 100));
+        assert_eq!(graph.marks.len(), 0);
     }
 
     #[test]
     fn taken_graph_reads_its_own_series() {
-        let mut f = timed("Yuki", 0, Some(3));
-        f.add_dmg(0, 500);
-        f.add_taken(1, 40);
-        f.add_taken(1, 2);
-        f.add_taken(3, 9);
-        assert_eq!(f.taken_series, vec![0, 42, 0, 9]);
+        let mut fight = timed("Yuki", 0, Some(3));
+        fight.add_damage(0, 500);
+        fight.add_taken(1, 40);
+        fight.add_taken(1, 2);
+        fight.add_taken(3, 9);
+        assert_eq!(fight.taken_series, vec![0, 42, 0, 9]);
         let run = Run {
-            fights: vec![f],
+            fights: vec![fight],
             ..Default::default()
         };
-        let g = run.group(0).unwrap();
-        assert_eq!(g.taken_graph(3, 77).cols, vec![0, 42, 0, 9]);
-        assert_eq!(g.graph(3, 77).cols, vec![500, 0, 0, 0]);
+        let group = run.group(0).unwrap();
+        assert_eq!(group.taken_graph(3, 77).columns, vec![0, 42, 0, 9]);
+        assert_eq!(group.graph(3, 77).columns, vec![500, 0, 0, 0]);
     }
 
     #[test]
@@ -623,7 +659,7 @@ mod tests {
             fights: vec![timed("Nan", 50, None)],
             ..Default::default()
         };
-        assert_eq!(run.group(0).unwrap().graph(50, 77).cols, vec![0]);
-        assert_eq!(run.group(0).unwrap().graph(10, 77).cols, vec![0]);
+        assert_eq!(run.group(0).unwrap().graph(50, 77).columns, vec![0]);
+        assert_eq!(run.group(0).unwrap().graph(10, 77).columns, vec![0]);
     }
 }

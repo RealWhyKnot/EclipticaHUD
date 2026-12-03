@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-const K: [u32; 64] = [
+const ROUND_CONSTANTS: [u32; 64] = [
     0x428a_2f98,
     0x7137_4491,
     0xb5c0_fbcf,
@@ -67,7 +67,7 @@ const K: [u32; 64] = [
     0xc671_78f2,
 ];
 
-const H0: [u32; 8] = [
+const INITIAL_STATE: [u32; 8] = [
     0x6a09_e667,
     0xbb67_ae85,
     0x3c6e_f372,
@@ -79,7 +79,7 @@ const H0: [u32; 8] = [
 ];
 
 pub(crate) struct Sha256 {
-    h: [u32; 8],
+    hash: [u32; 8],
     buf: [u8; 64],
     fill: usize,
     len: u64,
@@ -88,7 +88,7 @@ pub(crate) struct Sha256 {
 impl Default for Sha256 {
     fn default() -> Self {
         Sha256 {
-            h: H0,
+            hash: INITIAL_STATE,
             buf: [0; 64],
             fill: 0,
             len: 0,
@@ -98,7 +98,7 @@ impl Default for Sha256 {
 
 impl Sha256 {
     pub(crate) fn update(&mut self, mut data: &[u8]) {
-        self.len = self.len.wrapping_add(crate::num::to_u64(data.len()));
+        self.len = self.len.wrapping_add(crate::numeric::to_u64(data.len()));
         while !data.is_empty() {
             let take = (64 - self.fill).min(data.len());
             self.buf[self.fill..self.fill + take].copy_from_slice(&data[..take]);
@@ -120,8 +120,8 @@ impl Sha256 {
         }
         self.update(&bits.to_be_bytes());
         let mut out = [0u8; 32];
-        for (o, h) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.h) {
-            *o = h.to_be_bytes();
+        for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.hash) {
+            *chunk = word.to_be_bytes();
         }
         out
     }
@@ -134,47 +134,47 @@ impl Sha256 {
         for at in 16..64 {
             let near = words[at - 15];
             let far = words[at - 2];
-            let s0 = near.rotate_right(7) ^ near.rotate_right(18) ^ (near >> 3);
-            let s1 = far.rotate_right(17) ^ far.rotate_right(19) ^ (far >> 10);
+            let sigma_zero = near.rotate_right(7) ^ near.rotate_right(18) ^ (near >> 3);
+            let sigma_one = far.rotate_right(17) ^ far.rotate_right(19) ^ (far >> 10);
             words[at] = words[at - 16]
-                .wrapping_add(s0)
+                .wrapping_add(sigma_zero)
                 .wrapping_add(words[at - 7])
-                .wrapping_add(s1);
+                .wrapping_add(sigma_one);
         }
-        let mut state = self.h;
-        for (constant, word) in K.iter().zip(words) {
-            let s1 =
+        let mut state = self.hash;
+        for (constant, word) in ROUND_CONSTANTS.iter().zip(words) {
+            let sigma_one =
                 state[4].rotate_right(6) ^ state[4].rotate_right(11) ^ state[4].rotate_right(25);
-            let ch = (state[4] & state[5]) ^ (!state[4] & state[6]);
-            let t1 = state[7]
-                .wrapping_add(s1)
-                .wrapping_add(ch)
+            let choose = (state[4] & state[5]) ^ (!state[4] & state[6]);
+            let sum_one = state[7]
+                .wrapping_add(sigma_one)
+                .wrapping_add(choose)
                 .wrapping_add(*constant)
                 .wrapping_add(word);
-            let s0 =
+            let sigma_zero =
                 state[0].rotate_right(2) ^ state[0].rotate_right(13) ^ state[0].rotate_right(22);
-            let maj = (state[0] & state[1]) ^ (state[0] & state[2]) ^ (state[1] & state[2]);
-            let t2 = s0.wrapping_add(maj);
+            let majority = (state[0] & state[1]) ^ (state[0] & state[2]) ^ (state[1] & state[2]);
+            let sum_two = sigma_zero.wrapping_add(majority);
             state.rotate_right(1);
-            state[4] = state[4].wrapping_add(t1);
-            state[0] = t1.wrapping_add(t2);
+            state[4] = state[4].wrapping_add(sum_one);
+            state[0] = sum_one.wrapping_add(sum_two);
         }
-        for (sum, value) in self.h.iter_mut().zip(state) {
+        for (sum, value) in self.hash.iter_mut().zip(state) {
             *sum = sum.wrapping_add(value);
         }
     }
 }
 
 pub(crate) fn sha256(parts: &[&[u8]]) -> [u8; 32] {
-    let mut s = Sha256::default();
-    for p in parts {
-        s.update(p);
+    let mut hasher = Sha256::default();
+    for part in parts {
+        hasher.update(part);
     }
-    s.finish()
+    hasher.finish()
 }
 
-pub(crate) fn hex(b: &[u8]) -> String {
-    b.iter().fold(String::new(), |mut out, byte| {
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut out, byte| {
         let _ = write!(out, "{byte:02x}");
         out
     })
@@ -204,20 +204,20 @@ mod tests {
                 "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
             ),
         ];
-        for (msg, want) in cases {
-            assert_eq!(hex(&sha256(&[msg])), want);
+        for (message, want) in cases {
+            assert_eq!(hex(&sha256(&[message])), want);
         }
     }
 
     #[test]
     fn one_million_a() {
-        let mut s = Sha256::default();
+        let mut hasher = Sha256::default();
         let chunk = [b'a'; 1000];
         for _ in 0..1000 {
-            s.update(&chunk);
+            hasher.update(&chunk);
         }
         assert_eq!(
-            hex(&s.finish()),
+            hex(&hasher.finish()),
             "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
         );
         assert_eq!(
@@ -228,18 +228,18 @@ mod tests {
 
     #[test]
     fn split_updates_match_one_shot() {
-        let msg: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
-        let whole = sha256(&[&msg]);
+        let message: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+        let whole = sha256(&[&message]);
         for cut in [0, 1, 55, 56, 63, 64, 65, 127, 128, 999, 1000] {
-            assert_eq!(sha256(&[&msg[..cut], &msg[cut..]]), whole, "{cut}");
+            assert_eq!(sha256(&[&message[..cut], &message[cut..]]), whole, "{cut}");
         }
         for len in 50..=130 {
-            let m = &msg[..len];
-            let mut s = Sha256::default();
-            for b in m {
-                s.update(std::slice::from_ref(b));
+            let prefix = &message[..len];
+            let mut hasher = Sha256::default();
+            for byte in prefix {
+                hasher.update(std::slice::from_ref(byte));
             }
-            assert_eq!(s.finish(), sha256(&[m]), "{len}");
+            assert_eq!(hasher.finish(), sha256(&[prefix]), "{len}");
         }
     }
 }

@@ -1,4 +1,4 @@
-use super::com::{Apartment, Hr, Ptr, UnknownVt, check, out, wide};
+use super::com::{Apartment, Hresult, Ptr, UnknownVt, check, out, wide};
 use super::mixer::Mixer;
 use super::pcm::{CHANNELS, Clip, RATE_HZ};
 use super::tracks::Track;
@@ -93,10 +93,10 @@ pub(super) enum Command {
     Failed(Track),
 }
 
-fn enumerator() -> Result<Ptr<EnumeratorVt>, Hr> {
+fn enumerator() -> Result<Ptr<EnumeratorVt>, Hresult> {
     let mut raw = std::ptr::null_mut();
     // SAFETY: the CLSID and IID are constants and the out pointer is a valid local.
-    let hr = unsafe {
+    let hresult = unsafe {
         CoCreateInstance(
             std::ptr::from_ref(&MMDeviceEnumerator),
             std::ptr::null_mut(),
@@ -105,19 +105,19 @@ fn enumerator() -> Result<Ptr<EnumeratorVt>, Hr> {
             &raw mut raw,
         )
     };
-    out(hr, raw)
+    out(hresult, raw)
 }
 
-fn default_device(list: &Ptr<EnumeratorVt>) -> Result<(Ptr<DeviceVt>, Vec<u16>), Hr> {
+fn default_device(list: &Ptr<EnumeratorVt>) -> Result<(Ptr<DeviceVt>, Vec<u16>), Hresult> {
     let mut raw = std::ptr::null_mut();
     // SAFETY: `list` is a live IMMDeviceEnumerator and the out pointer is a valid local.
     let device: Ptr<DeviceVt> = out(
-        unsafe { (list.vt().default_endpoint)(list.raw(), eRender, eMultimedia, &raw mut raw) },
+        unsafe { (list.vtable().default_endpoint)(list.raw(), eRender, eMultimedia, &raw mut raw) },
         raw,
     )?;
     let mut id = std::ptr::null_mut();
     // SAFETY: `device` is a live IMMDevice and the out pointer is a valid local.
-    check(unsafe { (device.vt().get_id)(device.raw(), &raw mut id) })?;
+    check(unsafe { (device.vtable().get_id)(device.raw(), &raw mut id) })?;
     let mut text = Vec::new();
     if !id.is_null() {
         // SAFETY: GetId returned a NUL-terminated string that this code frees once after copying it.
@@ -144,14 +144,14 @@ struct Device {
 }
 
 impl Device {
-    fn open(mixer: &mut Mixer) -> Result<(Device, Option<Track>), Hr> {
+    fn open(mixer: &mut Mixer) -> Result<(Device, Option<Track>), Hresult> {
         let list = enumerator()?;
         let (device, id) = default_device(&list)?;
         let mut raw = std::ptr::null_mut();
         // SAFETY: `device` is a live IMMDevice, the IID is a constant and the out pointer is a valid local.
         let client: Ptr<ClientVt> = out(
             unsafe {
-                (device.vt().activate)(
+                (device.vtable().activate)(
                     device.raw(),
                     &raw const IID_CLIENT,
                     CLSCTX_ALL,
@@ -161,10 +161,10 @@ impl Device {
             },
             raw,
         )?;
-        let block = crate::num::to_u16(CHANNELS * 2);
+        let block = crate::numeric::to_u16(CHANNELS * 2);
         let format = WAVEFORMATEX {
-            wFormatTag: crate::num::to_u16(WAVE_FORMAT_PCM),
-            nChannels: crate::num::to_u16(CHANNELS),
+            wFormatTag: crate::numeric::to_u16(WAVE_FORMAT_PCM),
+            nChannels: crate::numeric::to_u16(CHANNELS),
             nSamplesPerSec: RATE_HZ,
             nAvgBytesPerSec: RATE_HZ * u32::from(block),
             nBlockAlign: block,
@@ -174,7 +174,7 @@ impl Device {
         let mut frames = 0u32;
         // SAFETY: `client` is a live IAudioClient, `format` outlives the call, and a null session GUID is allowed.
         unsafe {
-            check((client.vt().initialize)(
+            check((client.vtable().initialize)(
                 client.raw(),
                 AUDCLNT_SHAREMODE_SHARED,
                 AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
@@ -183,7 +183,7 @@ impl Device {
                 &raw const format,
                 std::ptr::null(),
             ))?;
-            check((client.vt().buffer_size)(client.raw(), &raw mut frames))?;
+            check((client.vtable().buffer_size)(client.raw(), &raw mut frames))?;
         }
         let render = service::<RenderVt>(&client, &IID_RENDER)?;
         let session = service::<SessionVt>(&client, &IID_SESSION).ok();
@@ -191,7 +191,7 @@ impl Device {
             let name = wide(SESSION_NAME);
             // SAFETY: `control` is a live IAudioSessionControl and `name` is NUL-terminated and outlives the call.
             unsafe {
-                (control.vt().set_display_name)(control.raw(), name.as_ptr(), std::ptr::null())
+                (control.vtable().set_display_name)(control.raw(), name.as_ptr(), std::ptr::null())
             };
         }
         let mut opened = Device {
@@ -205,27 +205,27 @@ impl Device {
         };
         let finished = opened.write(mixer, frames)?;
         // SAFETY: `client` is a live, initialised IAudioClient.
-        check(unsafe { (opened.client.vt().start)(opened.client.raw()) })?;
+        check(unsafe { (opened.client.vtable().start)(opened.client.raw()) })?;
         Ok((opened, finished))
     }
 
-    fn write(&mut self, mixer: &mut Mixer, frames: u32) -> Result<Option<Track>, Hr> {
+    fn write(&mut self, mixer: &mut Mixer, frames: u32) -> Result<Option<Track>, Hresult> {
         if frames == 0 {
             return Ok(None);
         }
-        let count = crate::num::to_usize(frames) * CHANNELS;
+        let count = crate::numeric::to_usize(frames) * CHANNELS;
         self.scratch.resize(count, 0);
         let finished = mixer.render(&mut self.scratch);
         let mut data = std::ptr::null_mut();
         // SAFETY: `render` is live, GetBuffer hands back room for `frames` frames, and ReleaseBuffer returns it.
         unsafe {
-            check((self.render.vt().get_buffer)(
+            check((self.render.vtable().get_buffer)(
                 self.render.raw(),
                 frames,
                 &raw mut data,
             ))?;
             std::ptr::copy_nonoverlapping(self.scratch.as_ptr().cast::<u8>(), data, count * 2);
-            check((self.render.vt().release_buffer)(
+            check((self.render.vtable().release_buffer)(
                 self.render.raw(),
                 frames,
                 0,
@@ -234,14 +234,14 @@ impl Device {
         Ok(finished)
     }
 
-    fn fill(&mut self, mixer: &mut Mixer) -> Result<Option<Track>, Hr> {
+    fn fill(&mut self, mixer: &mut Mixer) -> Result<Option<Track>, Hresult> {
         let mut padding = 0u32;
         // SAFETY: `client` is live and the out pointer is a valid local.
-        check(unsafe { (self.client.vt().padding)(self.client.raw(), &raw mut padding) })?;
+        check(unsafe { (self.client.vtable().padding)(self.client.raw(), &raw mut padding) })?;
         self.write(mixer, self.frames.saturating_sub(padding))
     }
 
-    fn moved(&self) -> bool {
+    fn has_moved(&self) -> bool {
         default_device(&self.list).map_or(true, |(_, id)| id != self.id)
     }
 }
@@ -249,15 +249,16 @@ impl Device {
 impl Drop for Device {
     fn drop(&mut self) {
         // SAFETY: `client` is a live IAudioClient, and Stop on a stopped stream is harmless.
-        unsafe { (self.client.vt().stop)(self.client.raw()) };
+        unsafe { (self.client.vtable().stop)(self.client.raw()) };
     }
 }
 
-fn service<V>(client: &Ptr<ClientVt>, iid: &GUID) -> Result<Ptr<V>, Hr> {
+fn service<Vtable>(client: &Ptr<ClientVt>, iid: &GUID) -> Result<Ptr<Vtable>, Hresult> {
     let mut raw = std::ptr::null_mut();
     // SAFETY: `client` is live, `iid` outlives the call and the out pointer is a valid local.
-    let hr = unsafe { (client.vt().service)(client.raw(), std::ptr::from_ref(iid), &raw mut raw) };
-    out(hr, raw)
+    let hresult =
+        unsafe { (client.vtable().service)(client.raw(), std::ptr::from_ref(iid), &raw mut raw) };
+    out(hresult, raw)
 }
 
 struct Output {
@@ -387,7 +388,7 @@ impl Output {
         }
         if self.device.is_some() && now.duration_since(self.checked_at) >= DEVICE_CHECK {
             self.checked_at = now;
-            if self.device.as_ref().is_some_and(Device::moved) {
+            if self.device.as_ref().is_some_and(Device::has_moved) {
                 tracing::info!("default audio output changed; reopening music output");
                 self.device = None;
                 self.open(status, library);
@@ -397,8 +398,8 @@ impl Output {
             match device.fill(&mut self.mixer) {
                 Ok(Some(finished_track)) => self.on_track_finished(finished_track, library),
                 Ok(None) => {}
-                Err(hr) => {
-                    tracing::info!("music output lost ({hr}); reopening");
+                Err(hresult) => {
+                    tracing::info!("music output lost ({hresult}); reopening");
                     self.device = None;
                     self.retry_at = Some(now + DEVICE_CHECK);
                 }
@@ -417,10 +418,10 @@ impl Output {
                     self.on_track_finished(track, library);
                 }
             }
-            Err(hr) => {
+            Err(hresult) => {
                 if !self.has_warned {
                     self.has_warned = true;
-                    tracing::warn!("no audio output for old music ({hr}); retrying");
+                    tracing::warn!("no audio output for old music ({hresult}); retrying");
                 }
                 status.set_device_failing(true);
                 self.retry_at = Some(Instant::now() + DEVICE_CHECK);
@@ -454,7 +455,7 @@ pub(super) fn run(receiver: &Receiver<Command>, library: &Sender<Job>, status: &
 pub(crate) fn probe_device() -> Result<u32, String> {
     let _apartment = Apartment::enter();
     let (device, _) = Device::open(&mut Mixer::default())
-        .map_err(|hr| format!("opening the device failed: {hr}"))?;
+        .map_err(|hresult| format!("opening the device failed: {hresult}"))?;
     Ok(device.frames)
 }
 

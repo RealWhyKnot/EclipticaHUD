@@ -12,28 +12,32 @@ pub(super) struct UnknownVt {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Hr(pub HRESULT);
+pub(super) struct Hresult(pub HRESULT);
 
-impl std::fmt::Display for Hr {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "0x{:08x}", self.0.cast_unsigned())
+impl std::fmt::Display for Hresult {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "0x{:08x}", self.0.cast_unsigned())
     }
 }
 
-pub(super) fn check(hr: HRESULT) -> Result<(), Hr> {
-    if hr < 0 { Err(Hr(hr)) } else { Ok(()) }
+pub(super) fn check(hresult: HRESULT) -> Result<(), Hresult> {
+    if hresult < 0 {
+        Err(Hresult(hresult))
+    } else {
+        Ok(())
+    }
 }
 
-pub(super) struct Ptr<V> {
+pub(super) struct Ptr<Vtable> {
     raw: NonNull<c_void>,
-    vt: PhantomData<V>,
+    vtable: PhantomData<Vtable>,
 }
 
-impl<V> Ptr<V> {
-    pub(super) unsafe fn from_raw(raw: *mut c_void) -> Option<Ptr<V>> {
+impl<Vtable> Ptr<Vtable> {
+    pub(super) unsafe fn from_raw(raw: *mut c_void) -> Option<Ptr<Vtable>> {
         NonNull::new(raw).map(|raw| Ptr {
             raw,
-            vt: PhantomData,
+            vtable: PhantomData,
         })
     }
 
@@ -41,26 +45,26 @@ impl<V> Ptr<V> {
         self.raw.as_ptr()
     }
 
-    pub(super) fn vt(&self) -> &V {
-        // SAFETY: `from_raw` only wraps live COM pointers whose first field points at a vtable laid out as `V`.
-        unsafe { &**self.raw.as_ptr().cast::<*const V>() }
+    pub(super) fn vtable(&self) -> &Vtable {
+        // SAFETY: `from_raw` only wraps live COM pointers whose first field points at a vtable laid out as `Vtable`.
+        unsafe { &**self.raw.as_ptr().cast::<*const Vtable>() }
     }
 }
 
-impl<V> Drop for Ptr<V> {
+impl<Vtable> Drop for Ptr<Vtable> {
     fn drop(&mut self) {
         // SAFETY: every COM vtable starts with IUnknown, and this value owns one reference that it releases once.
         unsafe {
-            let vt = &**self.raw.as_ptr().cast::<*const UnknownVt>();
-            (vt.release)(self.raw.as_ptr());
+            let vtable = &**self.raw.as_ptr().cast::<*const UnknownVt>();
+            (vtable.release)(self.raw.as_ptr());
         }
     }
 }
 
-pub(super) fn out<V>(hr: HRESULT, raw: *mut c_void) -> Result<Ptr<V>, Hr> {
-    check(hr)?;
+pub(super) fn out<Vtable>(hresult: HRESULT, raw: *mut c_void) -> Result<Ptr<Vtable>, Hresult> {
+    check(hresult)?;
     // SAFETY: the call succeeded, so `raw` is null or a live interface pointer of the requested type.
-    unsafe { Ptr::from_raw(raw) }.ok_or(Hr(hr))
+    unsafe { Ptr::from_raw(raw) }.ok_or(Hresult(hresult))
 }
 
 pub(super) struct Apartment(bool);
@@ -68,9 +72,13 @@ pub(super) struct Apartment(bool);
 impl Apartment {
     pub(super) fn enter() -> Apartment {
         // SAFETY: CoInitializeEx takes a null reserved pointer and is balanced by CoUninitialize in Drop on success.
-        let hr =
-            unsafe { CoInitializeEx(std::ptr::null(), crate::num::to_u32(COINIT_MULTITHREADED)) };
-        Apartment(hr >= 0)
+        let hresult = unsafe {
+            CoInitializeEx(
+                std::ptr::null(),
+                crate::numeric::to_u32(COINIT_MULTITHREADED),
+            )
+        };
+        Apartment(hresult >= 0)
     }
 }
 

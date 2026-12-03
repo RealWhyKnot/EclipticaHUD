@@ -1,54 +1,57 @@
-use crate::game::event::{fmt_clock, parse_msg, split_line};
+use crate::game::event::{format_clock, parse_message, split_line};
 use crate::game::names::{boss_name, stage_name};
-use crate::game::run::{Run, RunEnd, StageStats, base_name, phase_num};
+use crate::game::run::{Run, RunEnd, StageStats, base_name, phase_number};
 use crate::game::source::describe_source;
 use crate::game::state::{GameState, Mode};
-use crate::vrchat::log::{all_logs, log_dir, read_lines};
+use crate::vrchat::log::{all_logs, log_directory, read_lines};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub(crate) fn scan(path: Option<String>) {
     let paths: Vec<PathBuf> = match path {
-        Some(p) => vec![p.into()],
-        None => log_dir().map_or_default(|d| all_logs(&d)),
+        Some(given_path) => vec![given_path.into()],
+        None => log_directory().map_or_default(|directory| all_logs(&directory)),
     };
     if paths.is_empty() {
         crate::console::complain(format_args!("no VRChat log found"));
         std::process::exit(1);
     }
-    let mut gs = GameState::default();
+    let mut game_state = GameState::default();
     let mut seen = Seen::default();
     let mut counts = BTreeMap::new();
     let mut last = 0;
-    for (i, path) in paths.iter().enumerate() {
+    for (index, path) in paths.iter().enumerate() {
         crate::console::say(format_args!("=== {}", path.display()));
         let read = read_lines(path, |raw| {
             let Some(line) = split_line(raw) else {
                 return;
             };
-            if let Some(ev) = parse_msg(line.msg) {
-                *counts.entry(ev.label()).or_insert(0u64) += 1;
+            if let Some(event) = parse_message(line.message) {
+                *counts.entry(event.label()).or_insert(0u64) += 1;
             }
-            gs.feed(raw);
-            last = line.ts;
-            seen.observe(&mut gs, line.ts);
+            game_state.feed(raw);
+            last = line.timestamp;
+            seen.observe(&mut game_state, line.timestamp);
         });
-        if let Err(e) = read {
-            crate::console::complain(format_args!("cannot read {}: {e}", path.display()));
+        if let Err(error) = read {
+            crate::console::complain(format_args!("cannot read {}: {error}", path.display()));
             continue;
         }
-        if i + 1 < paths.len() {
-            gs.log_rotated();
-            seen.observe(&mut gs, last);
+        if index + 1 < paths.len() {
+            game_state.log_rotated();
+            seen.observe(&mut game_state, last);
         }
     }
     crate::console::say(format_args!("=== events"));
-    for (label, n) in counts {
-        crate::console::say(format_args!("{label}: {n}"));
+    for (label, count) in counts {
+        crate::console::say(format_args!("{label}: {count}"));
     }
     crate::console::say(format_args!("=== runs"));
-    for (i, r) in gs.runs.iter().enumerate() {
-        crate::console::say(format_args!("{}", run_line(i, r, r.end_ts.unwrap_or(last))));
+    for (index, run) in game_state.runs.iter().enumerate() {
+        crate::console::say(format_args!(
+            "{}",
+            run_line(index, run, run.end_timestamp.unwrap_or(last))
+        ));
     }
 }
 
@@ -65,217 +68,232 @@ struct Seen {
     alerts: u64,
     enemies: Option<usize>,
     targets: u64,
-    taken_seq: u64,
+    taken_sequence: u64,
     peak: u64,
 }
 
 #[derive(Default)]
 struct RunSeen {
-    idx: usize,
+    index: usize,
     stages: usize,
     fights: Vec<(bool, bool)>,
     deaths: u32,
-    over: bool,
+    is_over: bool,
 }
 
 impl Seen {
-    fn observe(&mut self, gs: &mut GameState, ts: u64) {
-        if !std::mem::take(&mut gs.changed) {
+    fn observe(&mut self, game_state: &mut GameState, timestamp: u64) {
+        if !std::mem::take(&mut game_state.has_changed) {
             return;
         }
-        let t = fmt_clock(ts);
-        if gs.boss.is_some() {
-            self.peak = self.peak.max(gs.rolling_dps(ts));
+        let clock = format_clock(timestamp);
+        if game_state.boss.is_some() {
+            self.peak = self.peak.max(game_state.rolling_dps(timestamp));
         }
-        if gs.world != self.world {
+        if game_state.world != self.world {
             crate::console::say(format_args!(
-                "{t}  world    {}",
-                gs.world.as_deref().unwrap_or("left")
+                "{clock}  world    {}",
+                game_state.world.as_deref().unwrap_or("left")
             ));
-            self.world.clone_from(&gs.world);
+            self.world.clone_from(&game_state.world);
         }
-        if gs.runs.len() > self.runs {
-            self.runs = gs.runs.len();
+        if game_state.runs.len() > self.runs {
+            self.runs = game_state.runs.len();
             self.run = Some(RunSeen {
-                idx: self.runs - 1,
+                index: self.runs - 1,
                 ..Default::default()
             });
-            crate::console::say(format_args!("{t}  run {}   start", self.runs));
+            crate::console::say(format_args!("{clock}  run {}   start", self.runs));
         }
-        if gs.stage_stats.start_ts != self.stage_start {
-            self.stage_start = gs.stage_stats.start_ts;
+        if game_state.stage_stats.start_timestamp != self.stage_start {
+            self.stage_start = game_state.stage_stats.start_timestamp;
             if self.stage_start != 0 {
-                self.stage.clone_from(&gs.stage);
-                let tokens = gs
+                self.stage.clone_from(&game_state.stage);
+                let tokens = game_state
                     .tokens_shown()
-                    .map_or("no token lines".to_string(), |(_, n)| format!("{n} tokens"));
+                    .map_or("no token lines".to_string(), |(_, count)| {
+                        format!("{count} tokens")
+                    });
                 crate::console::say(format_args!(
-                    "{t}  stage {}  {}  {}  {tokens}",
-                    gs.stage_no.unwrap_or(0),
-                    stage_name(&gs.stage),
-                    gs.class
+                    "{clock}  stage {}  {}  {}  {tokens}",
+                    game_state.stage_number.unwrap_or(0),
+                    stage_name(&game_state.stage),
+                    game_state.class
                 ));
             }
-            self.tokens = gs.tokens_shown();
+            self.tokens = game_state.tokens_shown();
             self.clear = None;
         }
-        self.observe_run(gs, &t);
-        self.observe_stage(gs, &t);
+        self.observe_run(game_state, &clock);
+        self.observe_stage(game_state, &clock);
     }
 
-    fn observe_run(&mut self, gs: &GameState, t: &str) {
-        if let Some(rs) = self.run.as_mut() {
-            let r = &gs.runs[rs.idx];
-            for s in &r.stages[rs.stages..] {
+    fn observe_run(&mut self, game_state: &GameState, clock: &str) {
+        if let Some(seen) = self.run.as_mut() {
+            let run = &game_state.runs[seen.index];
+            for stage in &run.stages[seen.stages..] {
                 crate::console::say(format_args!(
-                    "{t}  cleared  {}  {}",
+                    "{clock}  cleared  {}  {}",
                     stage_name(&self.stage),
-                    stage_line(s)
+                    stage_line(stage)
                 ));
             }
-            rs.stages = r.stages.len();
-            while rs.fights.len() < r.fights.len() {
-                let f = &r.fights[rs.fights.len()];
-                match phase_num(&f.name) {
-                    1 => crate::console::say(format_args!("{t}  boss     {}", boss_name(&f.name))),
-                    n => crate::console::say(format_args!(
-                        "{t}  phase {n}  {}",
-                        boss_name(base_name(&f.name))
+            seen.stages = run.stages.len();
+            while seen.fights.len() < run.fights.len() {
+                let fight = &run.fights[seen.fights.len()];
+                match phase_number(&fight.name) {
+                    1 => crate::console::say(format_args!(
+                        "{clock}  boss     {}",
+                        boss_name(&fight.name)
+                    )),
+                    count => crate::console::say(format_args!(
+                        "{clock}  phase {count}  {}",
+                        boss_name(base_name(&fight.name))
                     )),
                 }
-                rs.fights.push((false, false));
+                seen.fights.push((false, false));
                 self.peak = 0;
             }
-            for (f, (ended, killed)) in r.fights.iter().zip(rs.fights.iter_mut()) {
-                if let Some(end) = f.end_ts.filter(|_| !*ended) {
+            for (fight, (ended, killed)) in run.fights.iter().zip(seen.fights.iter_mut()) {
+                if let Some(end) = fight.end_timestamp.filter(|_| !*ended) {
                     *ended = true;
-                    let secs = f.secs(end);
+                    let secs = fight.secs(end);
                     crate::console::say(format_args!(
-                        "{t}  down     {}  {secs}s  dmg {}  DPS {}  peak {}  taken {} in {} hits  deaths {}",
-                        f.name,
-                        f.dmg,
-                        f.dmg / secs.max(1),
+                        "{clock}  down     {}  {secs}s  dmg {}  DPS {}  peak {}  taken {} in {} hits  deaths {}",
+                        fight.name,
+                        fight.damage,
+                        fight.damage / secs.max(1),
                         self.peak,
-                        f.taken,
-                        f.hits,
-                        f.deaths
+                        fight.taken,
+                        fight.hits,
+                        fight.deaths
                     ));
                 }
-                if let Some((strike, other)) = f.kill.filter(|_| !*killed) {
+                if let Some((strike, other)) = fight.kill.filter(|_| !*killed) {
                     *killed = true;
                     crate::console::say(format_args!(
-                        "{t}  kill     {}  {strike} strike + {other} other",
-                        f.name
+                        "{clock}  kill     {}  {strike} strike + {other} other",
+                        fight.name
                     ));
                 }
             }
-            if r.deaths > rs.deaths {
-                rs.deaths = r.deaths;
-                let place = gs.boss.as_deref().unwrap_or(stage_name(&gs.stage));
-                crate::console::say(format_args!("{t}  death    #{}  {place}", r.deaths));
+            if run.deaths > seen.deaths {
+                seen.deaths = run.deaths;
+                let place = game_state
+                    .boss
+                    .as_deref()
+                    .unwrap_or(stage_name(&game_state.stage));
+                crate::console::say(format_args!("{clock}  death    #{}  {place}", run.deaths));
             }
-            if let Some(end) = r.end_ts.filter(|_| !rs.over) {
-                rs.over = true;
-                crate::console::say(format_args!("{t}  {}", run_line(rs.idx, r, end)));
-                for g in (0..r.groups().len()).filter_map(|i| r.group(i)) {
+            if let Some(end) = run.end_timestamp.filter(|_| !seen.is_over) {
+                seen.is_over = true;
+                crate::console::say(format_args!("{clock}  {}", run_line(seen.index, run, end)));
+                for group in (0..run.groups().len()).filter_map(|index| run.group(index)) {
                     crate::console::say(format_args!(
                         "            {}  {}  {}s  dmg {}  DPS {}  phases {}",
-                        boss_name(g.name),
-                        g.result(),
-                        g.duration(end),
-                        g.dmg,
-                        g.dps(end),
-                        g.n_phases
+                        boss_name(group.name),
+                        group.result(),
+                        group.duration(end),
+                        group.damage,
+                        group.dps(end),
+                        group.phase_count
                     ));
                 }
             }
         }
     }
 
-    fn observe_stage(&mut self, gs: &GameState, t: &str) {
-        let enemies = gs.enemies_left();
+    fn observe_stage(&mut self, game_state: &GameState, clock: &str) {
+        let enemies = game_state.enemies_left();
         if enemies != self.enemies {
-            if let Some(n) = enemies {
-                crate::console::say(format_args!("{t}  enemies  {n}"));
+            if let Some(count) = enemies {
+                crate::console::say(format_args!("{clock}  enemies  {count}"));
             }
             self.enemies = enemies;
         }
-        let clear = gs.stage_clear();
+        let clear = game_state.stage_clear();
         if clear != self.clear {
             match clear {
-                Some(c) => crate::console::say(format_args!(
-                    "{t}  clear    +{}s  dmg {}  DPS {}  taken {} in {} hits",
-                    gs.stage_secs(c),
-                    gs.stage_stats.dmg,
-                    gs.stage_dps(c),
-                    gs.stage_stats.taken,
-                    gs.stage_stats.hits
+                Some(cleared) => crate::console::say(format_args!(
+                    "{clock}  clear    +{}s  dmg {}  DPS {}  taken {} in {} hits",
+                    game_state.stage_secs(cleared),
+                    game_state.stage_stats.damage,
+                    game_state.stage_dps(cleared),
+                    game_state.stage_stats.taken,
+                    game_state.stage_stats.hits
                 )),
-                None if gs.pre_boss() => crate::console::say(format_args!(
-                    "{t}  spawn    enemies back, clearing resumed"
+                None if game_state.is_pre_boss() => crate::console::say(format_args!(
+                    "{clock}  spawn    enemies back, clearing resumed"
                 )),
                 None => {}
             }
             self.clear = clear;
         }
-        let tokens = gs.tokens_shown();
+        let tokens = game_state.tokens_shown();
         if tokens != self.tokens {
             if let Some((got, total)) = tokens.filter(|_| self.tokens.is_some()) {
-                crate::console::say(format_args!("{t}  token    {got}/{total}"));
+                crate::console::say(format_args!("{clock}  token    {got}/{total}"));
             }
             self.tokens = tokens;
         }
-        if gs.token_alerts != self.alerts {
-            self.alerts = gs.token_alerts;
-            let (got, total) = gs.tokens_shown().unwrap_or((0, 0));
+        if game_state.token_alerts != self.alerts {
+            self.alerts = game_state.token_alerts;
+            let (got, total) = game_state.tokens_shown().unwrap_or((0, 0));
             crate::console::say(format_args!(
-                "{t}  ALERT    enemies clear, tokens {got}/{total}"
+                "{clock}  ALERT    enemies clear, tokens {got}/{total}"
             ));
         }
-        if gs.mode != self.mode {
-            self.mode = gs.mode.clone();
+        if game_state.mode != self.mode {
+            self.mode = game_state.mode.clone();
             match self.mode {
-                Mode::Intermission => crate::console::say(format_args!("{t}  intermission")),
-                Mode::Lobby => crate::console::say(format_args!("{t}  lobby")),
+                Mode::Intermission => crate::console::say(format_args!("{clock}  intermission")),
+                Mode::Lobby => crate::console::say(format_args!("{clock}  lobby")),
                 _ => {}
             }
         }
-        if gs.targets_total > self.targets {
-            self.targets = gs.targets_total;
-            if let Some(h) = gs.history.back() {
-                crate::console::say(format_args!("{t}  target   {}  <-  {}", h.player, h.boss));
+        if game_state.targets_total > self.targets {
+            self.targets = game_state.targets_total;
+            if let Some(last) = game_state.history.back() {
+                crate::console::say(format_args!(
+                    "{clock}  target   {}  <-  {}",
+                    last.player, last.boss
+                ));
             }
         }
-        if let Some(hit) = gs.taken.back().filter(|h| h.seq != self.taken_seq) {
-            self.taken_seq = hit.seq;
+        if let Some(hit) = game_state
+            .taken
+            .back()
+            .filter(|last| last.sequence != self.taken_sequence)
+        {
+            self.taken_sequence = hit.sequence;
             let (who, attack) = describe_source(&hit.source);
             crate::console::say(format_args!(
-                "{t}  hit      {:>4}  {who}  {attack}",
+                "{clock}  hit      {:>4}  {who}  {attack}",
                 hit.amount
             ));
         }
     }
 }
 
-fn stage_line(s: &StageStats) -> String {
-    let secs = s.secs(s.start_ts);
+fn stage_line(stats: &StageStats) -> String {
+    let secs = stats.secs(stats.start_timestamp);
     format!(
         "{secs}s  dmg {}  DPS {}  taken {} in {} hits  deaths {}",
-        s.dmg,
-        s.dmg / secs.max(1),
-        s.taken,
-        s.hits,
-        s.deaths
+        stats.damage,
+        stats.damage / secs.max(1),
+        stats.taken,
+        stats.hits,
+        stats.deaths
     )
 }
 
-fn run_line(i: usize, r: &Run, now: u64) -> String {
-    let how = match r.end {
+fn run_line(index: usize, run: &Run, now: u64) -> String {
+    let how = match run.end {
         Some(RunEnd::Lost) => format!(
             "LOST at {}",
-            r.fights
+            run.fights
                 .last()
-                .map_or("?".into(), |f| boss_name(base_name(&f.name)))
+                .map_or("?".into(), |fight| boss_name(base_name(&fight.name)))
         ),
         Some(RunEnd::Won) => "WON".to_string(),
         Some(RunEnd::Lobby) => "ENDED in lobby".to_string(),
@@ -284,15 +302,15 @@ fn run_line(i: usize, r: &Run, now: u64) -> String {
     };
     format!(
         "run {:>2}  {}  {how}  last stage {} ({})  {}s  stages {}  bosses {}  dmg {}  DPS {}  deaths {}",
-        i + 1,
-        fmt_clock(r.start_ts),
-        r.stage_no.unwrap_or(0),
-        stage_name(&r.stage),
-        now.saturating_sub(r.start_ts),
-        r.stages.len(),
-        r.groups().len(),
-        r.dmg(),
-        r.dmg() / r.active_secs(now).max(1),
-        r.deaths
+        index + 1,
+        format_clock(run.start_timestamp),
+        run.stage_number.unwrap_or(0),
+        stage_name(&run.stage),
+        now.saturating_sub(run.start_timestamp),
+        run.stages.len(),
+        run.groups().len(),
+        run.damage(),
+        run.damage() / run.active_secs(now).max(1),
+        run.deaths
     )
 }

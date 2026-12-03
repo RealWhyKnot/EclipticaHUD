@@ -2,23 +2,28 @@ use super::*;
 
 #[test]
 fn chosen_width_wins_the_width_sweep() {
-    for (place, w, tilt, spin) in [
-        (Place::Back, BACK_WIDTH_M, BACK_TILT_DEG, BACK_SPIN_DEG),
+    for (place, width, tilt, spin) in [
+        (
+            Place::Back,
+            BACK_WIDTH_METERS,
+            BACK_TILT_DEGREES,
+            BACK_SPIN_DEGREES,
+        ),
         (
             Place::Inside,
-            INSIDE_WIDTH_M,
-            INSIDE_TILT_DEG,
-            INSIDE_SPIN_DEG,
+            INSIDE_WIDTH_METERS,
+            INSIDE_TILT_DEGREES,
+            INSIDE_SPIN_DEGREES,
         ),
     ] {
         let arms = arms_for(place);
-        let chosen = fit(place, &arms, w, tilt, spin).score();
+        let chosen = fit(place, &arms, width, tilt, spin).score();
         let mut best = (0.0f32, f32::MIN);
-        for i in 0..=24 {
-            let sw = 0.08 + crate::num::to_f32(i) * 0.01;
-            let score = best_angles(place, &arms, sw, 3, None).2.score();
+        for step in 0..=24 {
+            let swept_width = 0.08 + crate::numeric::to_f32(step) * 0.01;
+            let score = best_angles(place, &arms, swept_width, 3, None).2.score();
             if score > best.1 {
-                best = (sw, score);
+                best = (swept_width, score);
             }
         }
         assert!(
@@ -27,8 +32,8 @@ fn chosen_width_wins_the_width_sweep() {
             best.0
         );
         assert!(
-            (best.0 - w).abs() <= 0.0101,
-            "{place:?} sweep {} chosen {w}",
+            (best.0 - width).abs() <= 0.0101,
+            "{place:?} sweep {} chosen {width}",
             best.0
         );
         assert!(chosen >= best.1 - 1e-3, "{place:?} {chosen} < {}", best.1);
@@ -37,32 +42,43 @@ fn chosen_width_wins_the_width_sweep() {
 
 #[test]
 fn full_panel_keeps_to_the_forearm_and_off_the_face() {
-    for (place, w, tilt, spin) in [
-        (Place::Back, BACK_WIDTH_M, BACK_TILT_DEG, BACK_SPIN_DEG),
+    for (place, width, tilt, spin) in [
+        (
+            Place::Back,
+            BACK_WIDTH_METERS,
+            BACK_TILT_DEGREES,
+            BACK_SPIN_DEGREES,
+        ),
         (
             Place::Inside,
-            INSIDE_WIDTH_M,
-            INSIDE_TILT_DEG,
-            INSIDE_SPIN_DEG,
+            INSIDE_WIDTH_METERS,
+            INSIDE_TILT_DEGREES,
+            INSIDE_SPIN_DEGREES,
         ),
     ] {
-        let f = fit(place, &arms_for(place), w, tilt, spin);
-        assert!(f.forearm < FOREARM_M + 0.002, "{place:?} {f:?}");
-        assert!(f.eye_m > EYE_MIN_M, "{place:?} {f:?}");
+        let result = fit(place, &arms_for(place), width, tilt, spin);
         assert!(
-            f.facing < LIMIT_DEG && f.roll < LIMIT_DEG,
-            "{place:?} {f:?}"
+            result.forearm < FOREARM_METERS + 0.002,
+            "{place:?} {result:?}"
         );
-        assert!(f.text_deg > 0.4, "{place:?} {f:?}");
+        assert!(result.eye_meters > EYE_MIN_METERS, "{place:?} {result:?}");
+        assert!(
+            result.facing < LIMIT_DEGREES && result.roll < LIMIT_DEGREES,
+            "{place:?} {result:?}"
+        );
+        assert!(result.text_degrees > 0.4, "{place:?} {result:?}");
     }
 }
 
 #[test]
 fn new_widths_ignore_the_desktop_scale_and_old_keeps_it() {
-    for s in [0.5f32, 1.0, 2.0] {
-        assert_eq!(panel_width(Place::Old, 0.28 * s), 0.28 * s);
-        assert_eq!(panel_width(Place::Back, 0.28 * s), BACK_WIDTH_M);
-        assert_eq!(panel_width(Place::Inside, 0.28 * s), INSIDE_WIDTH_M);
+    for scale in [0.5f32, 1.0, 2.0] {
+        assert_eq!(panel_width(Place::Old, 0.28 * scale), 0.28 * scale);
+        assert_eq!(panel_width(Place::Back, 0.28 * scale), BACK_WIDTH_METERS);
+        assert_eq!(
+            panel_width(Place::Inside, 0.28 * scale),
+            INSIDE_WIDTH_METERS
+        );
     }
 }
 
@@ -74,7 +90,7 @@ fn print_width_sweep() {
         let arms = arms_for(place);
         let old = fit_world(&arms, FULL, |world| {
             let grip = component(TOUCH_GRIP.0, TOUCH_GRIP.1);
-            mul(&mul(world, &invert(&grip)), &OLD_TRANSFORM)
+            multiply(&multiply(world, &invert(&grip)), &OLD_TRANSFORM)
         });
         let _ = writeln!(
             out,
@@ -91,10 +107,10 @@ fn print_width_sweep() {
                 "{place:?}\tw {width:.3}\ttilt {tilt}\tspin {spin}\tfacing {:.1}\troll {:.1}\ttext {:.2} deg\tforearm {:.3} m\tview {:.1} deg\teye {:.3} m\tmargins {:.2} {:.2} {:.2} {:.2} {:.2}\tscore {:.3}",
                 fit.facing,
                 fit.roll,
-                fit.text_deg,
+                fit.text_degrees,
                 fit.forearm,
-                fit.view_deg,
-                fit.eye_m,
+                fit.view_degrees,
+                fit.eye_meters,
                 margins[0],
                 margins[1],
                 margins[2],
@@ -110,11 +126,12 @@ fn print_width_sweep() {
             }
             width += 0.01;
         }
-        let (w0, t0, s0, _) = best.unwrap();
+        let (best_width, best_tilt, best_spin, _) = best.unwrap();
         let mut fine: Option<(f32, f32, f32, Fit)> = None;
-        let mut width = w0 - 0.01;
-        while width <= w0 + 0.0101 {
-            let (tilt, spin, fit) = best_angles(place, &arms, width, 1, Some((t0, s0, 4)));
+        let mut width = best_width - 0.01;
+        while width <= best_width + 0.0101 {
+            let (tilt, spin, fit) =
+                best_angles(place, &arms, width, 1, Some((best_tilt, best_spin, 4)));
             if fine
                 .as_ref()
                 .is_none_or(|other| fit.score() > other.3.score())
@@ -132,8 +149,12 @@ fn print_width_sweep() {
         );
     }
     crate::console::say(format_args!("{out}"));
-    if let Some(dir) = std::env::var_os("EHUD_VR_OUT") {
-        std::fs::write(std::path::Path::new(&dir).join("width_sweep.txt"), out).unwrap();
+    if let Some(directory) = std::env::var_os("EHUD_VR_OUT") {
+        std::fs::write(
+            std::path::Path::new(&directory).join("width_sweep.txt"),
+            out,
+        )
+        .unwrap();
     }
 }
 
@@ -141,13 +162,26 @@ fn print_width_sweep() {
 fn party_panel_stays_off_the_arm_and_hand() {
     for place in [Place::Back, Place::Inside] {
         for hand in [Hand::Left, Hand::Right] {
-            let f = party_fit(place, hand, |m, wh| {
-                let pw = (wh.0, wh.0 * PARTY_ASPECT);
-                party(m, place, hand, wh, pw, SIDE_GAP_M * wh.0 / 0.28)
+            let result = party_fit(place, hand, |main, size| {
+                let party_size = (size.0, size.0 * PARTY_ASPECT);
+                party(
+                    main,
+                    place,
+                    hand,
+                    size,
+                    party_size,
+                    SIDE_GAP_METERS * size.0 / 0.28,
+                )
             });
-            assert!(f.clear_m > 0.05, "{place:?} {hand:?} {f:?}");
-            assert!(f.reach.1 < FOREARM_M, "{place:?} {hand:?} {f:?}");
-            assert!(f.eye_m > EYE_MIN_M, "{place:?} {hand:?} {f:?}");
+            assert!(result.clear_meters > 0.05, "{place:?} {hand:?} {result:?}");
+            assert!(
+                result.reach.1 < FOREARM_METERS,
+                "{place:?} {hand:?} {result:?}"
+            );
+            assert!(
+                result.eye_meters > EYE_MIN_METERS,
+                "{place:?} {hand:?} {result:?}"
+            );
         }
     }
 }
@@ -157,70 +191,92 @@ fn party_panel_stays_off_the_arm_and_hand() {
 fn print_party_options() {
     let mut out = String::new();
     for place in [Place::Back, Place::Inside] {
-        for i in 0..4 {
+        for index in 0..4 {
             let mut label = "";
-            let f = party_fit(place, Hand::Left, |m, wh| {
-                let (l, p) = party_options(m, wh)[i];
-                label = l;
-                p
+            let result = party_fit(place, Hand::Left, |main, size| {
+                let (option_label, placement) = party_options(main, size)[index];
+                label = option_label;
+                placement
             });
             let _ = writeln!(
                 out,
                 "{place:?}\t{label}\tfacing {:.1}\toff the main view centre {:.1} deg\teye {:.3} m\treach along forearm {:.3}..{:.3} m\tclear of arm and hand {:.3} m",
-                f.facing, f.off_deg, f.eye_m, f.reach.0, f.reach.1, f.clear_m
+                result.facing,
+                result.off_degrees,
+                result.eye_meters,
+                result.reach.0,
+                result.reach.1,
+                result.clear_meters
             );
         }
     }
     crate::console::say(format_args!("{out}"));
-    if let Some(dir) = std::env::var_os("EHUD_VR_OUT") {
-        std::fs::write(std::path::Path::new(&dir).join("party_options.txt"), out).unwrap();
+    if let Some(directory) = std::env::var_os("EHUD_VR_OUT") {
+        std::fs::write(
+            std::path::Path::new(&directory).join("party_options.txt"),
+            out,
+        )
+        .unwrap();
     }
 }
 
 #[test]
 #[ignore = "writes a file for review"]
 fn write_geometry_json() {
-    let Some(dir) = std::env::var_os("EHUD_VR_OUT") else {
+    let Some(directory) = std::env::var_os("EHUD_VR_OUT") else {
         return;
     };
     let mut parts = Vec::new();
-    for (label, place, arm, wh) in [
+    for (label, place, arm, size) in [
         ("old_watch", Place::Old, WATCH, FULL),
         ("old_face", Place::Old, FACE, FULL),
         ("back_watch", Place::Back, WATCH, BACK),
         ("inside_face", Place::Inside, FACE, INSIDE),
     ] {
-        let nat = natural_roll(arm);
-        let p = panel_world(place, Hand::Left, TOUCH_GRIP, arm, nat, wh);
-        let g = grip_world(arm, Hand::Left, nat, FOREARM_TILT_DEG);
-        let a = norm(arm.forearm);
-        let v = view(&p);
-        let cs: Vec<String> = corners(&p, wh).iter().map(|c| v3(*c)).collect();
-        let pw = (wh.0, wh.0 * PARTY_ASPECT);
-        let side = party(&p, place, Hand::Left, wh, pw, SIDE_GAP_M * wh.0 / 0.28);
-        let ps: Vec<String> = corners(&side, pw).iter().map(|c| v3(*c)).collect();
+        let natural = natural_roll(arm);
+        let panel = panel_world(place, Hand::Left, TOUCH_GRIP, arm, natural, size);
+        let grip = grip_world(arm, Hand::Left, natural, FOREARM_TILT_DEGREES);
+        let forearm_direction = normalized(arm.forearm);
+        let seen = view(&panel);
+        let corner_texts: Vec<String> = corners(&panel, size)
+            .iter()
+            .map(|corner| format_vector(*corner))
+            .collect();
+        let party_size = (size.0, size.0 * PARTY_ASPECT);
+        let side = party(
+            &panel,
+            place,
+            Hand::Left,
+            size,
+            party_size,
+            SIDE_GAP_METERS * size.0 / 0.28,
+        );
+        let party_corner_texts: Vec<String> = corners(&side, party_size)
+            .iter()
+            .map(|corner| format_vector(*corner))
+            .collect();
         parts.push(format!(
             "\"{label}\":{{\"arm\":\"{}\",\"wrist\":{},\"elbow\":{},\"knuckles\":{},\"dorsal\":{},\"grip\":{},\"corners\":[{}],\"party\":[{}],\"shoulder\":{},\"center\":{},\"normal\":{},\"right\":{},\"up\":{},\"facing\":{:.1},\"roll\":{:.1},\"dist\":{:.3},\"w\":{},\"h\":{}}}",
             arm.name,
-            v3(arm.wrist),
-            v3(add(arm.wrist, scale(a, 0.26))),
-            v3(sub(arm.wrist, scale(a, 0.09))),
-            v3(back_normal(arm, nat)),
-            v3(origin(&g)),
-            cs.join(","),
-            ps.join(","),
-            v3(SHOULDER),
-            v3(origin(&p)),
-            v3(axis(&p, 2)),
-            v3(axis(&p, 0)),
-            v3(axis(&p, 1)),
-            v.facing,
-            v.roll,
-            v.dist,
-            wh.0,
-            wh.1
+            format_vector(arm.wrist),
+            format_vector(add(arm.wrist, scale(forearm_direction, 0.26))),
+            format_vector(subtract(arm.wrist, scale(forearm_direction, 0.09))),
+            format_vector(back_normal(arm, natural)),
+            format_vector(origin(&grip)),
+            corner_texts.join(","),
+            party_corner_texts.join(","),
+            format_vector(SHOULDER),
+            format_vector(origin(&panel)),
+            format_vector(axis(&panel, 2)),
+            format_vector(axis(&panel, 0)),
+            format_vector(axis(&panel, 1)),
+            seen.facing,
+            seen.roll,
+            seen.dist,
+            size.0,
+            size.1
         ));
     }
-    let json = format!("{{\"eye\":{},{}}}", v3(EYE), parts.join(","));
-    std::fs::write(std::path::Path::new(&dir).join("geometry.json"), json).unwrap();
+    let json = format!("{{\"eye\":{},{}}}", format_vector(EYE), parts.join(","));
+    std::fs::write(std::path::Path::new(&directory).join("geometry.json"), json).unwrap();
 }

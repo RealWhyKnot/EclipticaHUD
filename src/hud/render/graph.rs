@@ -1,36 +1,71 @@
 use super::Renderer;
-use super::theme::{BG, CARD, DIM, mix};
+use super::theme::{BACKGROUND, CARD, DIM, mix};
 use crate::game::run::Graph;
 
-pub(super) const GRAPH_COLS: usize = 77;
+pub(super) const GRAPH_COLUMNS: usize = 77;
 
 impl Renderer {
-    pub(super) fn graph_well(&self, x: i32, y: i32, w: i32, h: i32) {
-        self.rround(x - 2, y - 2, w + 4, h + 4, 4, mix(CARD, BG, 0.55));
+    pub(super) fn graph_well(&self, left: i32, top: i32, width: i32, height: i32) {
+        self.fill_rounded(
+            left - 2,
+            top - 2,
+            width + 4,
+            height + 4,
+            4,
+            mix(CARD, BACKGROUND, 0.55),
+        );
     }
 
-    pub(super) fn graph(&self, x: i32, y: i32, width: i32, height: i32, graph: &Graph, color: u32) {
-        self.graph_well(x, y, width, height);
-        let count = graph.cols.len();
-        let peak = graph.cols.iter().copied().max().unwrap_or(0);
+    pub(super) fn graph(
+        &self,
+        left: i32,
+        top: i32,
+        width: i32,
+        height: i32,
+        graph: &Graph,
+        color: u32,
+    ) {
+        self.graph_well(left, top, width, height);
+        let count = graph.columns.len();
+        let peak = graph.columns.iter().copied().max().unwrap_or(0);
         if count == 0 || peak == 0 {
             return;
         }
         let body = mix(CARD, color, 0.45);
-        for (index, &value) in graph.cols.iter().enumerate() {
-            let x0 = x + crate::num::to_i32(index) * width / crate::num::to_i32(count);
-            let x1 = x + (crate::num::to_i32(index) + 1) * width / crate::num::to_i32(count);
-            let cw = if x1 - x0 >= 3 { x1 - x0 - 1 } else { x1 - x0 };
-            let ch =
-                crate::num::to_i32((value * crate::num::to_u64(height)).div_ceil(peak)).min(height);
-            if ch > 0 {
-                self.fill(x0, y + height - ch, cw, ch, body);
-                self.fill(x0, y + height - ch, cw, 1, color);
+        for (index, &value) in graph.columns.iter().enumerate() {
+            let column_left =
+                left + crate::numeric::to_i32(index) * width / crate::numeric::to_i32(count);
+            let column_right =
+                left + (crate::numeric::to_i32(index) + 1) * width / crate::numeric::to_i32(count);
+            let column_width = if column_right - column_left >= 3 {
+                column_right - column_left - 1
+            } else {
+                column_right - column_left
+            };
+            let column_height =
+                crate::numeric::to_i32((value * crate::numeric::to_u64(height)).div_ceil(peak))
+                    .min(height);
+            if column_height > 0 {
+                self.fill(
+                    column_left,
+                    top + height - column_height,
+                    column_width,
+                    column_height,
+                    body,
+                );
+                self.fill(
+                    column_left,
+                    top + height - column_height,
+                    column_width,
+                    1,
+                    color,
+                );
             }
         }
         for &mark in &graph.marks {
-            let mx = x + crate::num::to_i32(mark) * width / crate::num::to_i32(count);
-            self.fill(mx, y, 1, height, mix(CARD, DIM, 0.6));
+            let mark_x =
+                left + crate::numeric::to_i32(mark) * width / crate::numeric::to_i32(count);
+            self.fill(mark_x, top, 1, height, mix(CARD, DIM, 0.6));
         }
     }
 }

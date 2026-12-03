@@ -13,7 +13,7 @@ use windows_sys::Win32::Graphics::Gdi::*;
 pub(super) fn frame() -> Frame {
     Frame {
         now: 0,
-        env: Env::InWorld,
+        environment: Environment::InWorld,
         pages: 1,
         view_page: 0,
         flags: Flags::default()
@@ -38,9 +38,9 @@ pub(super) fn frame() -> Frame {
         alpha: 100,
         music_volume: 25,
         window: 10,
-        flash_t: 1.0,
-        taken_flash_t: 1.0,
-        warn_t: 1.0,
+        flash_progress: 1.0,
+        taken_flash_progress: 1.0,
+        warning_progress: 1.0,
         dead_pulse: 0.0,
         hover: Some(Hit::Close),
         pressed: None,
@@ -68,11 +68,11 @@ pub(super) fn frame() -> Frame {
     }
 }
 
-pub(super) fn pix(renderer: &Renderer, x: i32, y: i32) -> u32 {
+pub(super) fn pixel_at(renderer: &Renderer, pixel_x: i32, pixel_y: i32) -> u32 {
     let bytes =
         // SAFETY: `bits` points at the DIB section's width * height * 4 bytes, which live as long as the renderer.
-        unsafe { std::slice::from_raw_parts(renderer.bits, crate::num::to_usize(renderer.width * renderer.height * 4)) };
-    let index = crate::num::to_usize((y * renderer.width + x) * 4);
+        unsafe { std::slice::from_raw_parts(renderer.bits, crate::numeric::to_usize(renderer.width * renderer.height * 4)) };
+    let index = crate::numeric::to_usize((pixel_y * renderer.width + pixel_x) * 4);
     rgb(
         u32::from(bytes[index + 2]),
         u32::from(bytes[index + 1]),
@@ -80,25 +80,25 @@ pub(super) fn pix(renderer: &Renderer, x: i32, y: i32) -> u32 {
     )
 }
 
-fn text_w(r: &Renderer, font: usize, s: &str) -> i32 {
-    let buf: Vec<u16> = s.encode_utf16().collect();
+fn text_width_of(renderer: &Renderer, font: usize, text: &str) -> i32 {
+    let buf: Vec<u16> = text.encode_utf16().collect();
     let mut size = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
     // SAFETY: the DC and font belong to the live renderer, and the pointer and length describe `buf`.
     unsafe {
-        SelectObject(r.dc, r.fonts[font].cast());
+        SelectObject(renderer.device_context, renderer.fonts[font].cast());
         GetTextExtentPoint32W(
-            r.dc,
+            renderer.device_context,
             buf.as_ptr(),
-            crate::num::to_i32(buf.len()),
+            crate::numeric::to_i32(buf.len()),
             &raw mut size,
         );
     }
     size.cx
 }
 
-fn settings_hit(h: Hit) -> bool {
+fn is_settings_hit(hit: Hit) -> bool {
     matches!(
-        h,
+        hit,
         Hit::ScaleDown
             | Hit::ScaleUp
             | Hit::AlphaDown
@@ -111,27 +111,31 @@ fn settings_hit(h: Hit) -> bool {
     )
 }
 
-fn smoke_gs() -> GameState {
-    const P: &str = "2026.09.07 09:12:28 Debug      -  ";
-    let mut gs = GameState::default();
-    gs.feed(&format!(
-        "{P}ECLIPTICA - now in stage: Stage_Test on phase: 0.5 as class: Blade"
+fn smoke_game_state() -> GameState {
+    const LINE_PREFIX: &str = "2026.09.07 09:12:28 Debug      -  ";
+    let mut game_state = GameState::default();
+    game_state.feed(&format!(
+        "{LINE_PREFIX}ECLIPTICA - now in stage: Stage_Test on phase: 0.5 as class: Blade"
     ));
-    gs.feed(&format!(
-        "{P}ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.5"
+    game_state.feed(&format!(
+        "{LINE_PREFIX}ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.5"
     ));
-    gs.feed(&format!(
-        "{P}ECLIPTICA - now fighting boss: KakarotPhase2(Clone) on phase: 0.5"
+    game_state.feed(&format!(
+        "{LINE_PREFIX}ECLIPTICA - now fighting boss: KakarotPhase2(Clone) on phase: 0.5"
     ));
-    gs.feed(&format!(
-        "{P}damage has been taken: 12, from source: (Kakarot) attack_Kick"
+    game_state.feed(&format!(
+        "{LINE_PREFIX}damage has been taken: 12, from source: (Kakarot) attack_Kick"
     ));
-    gs.feed(&format!("{P}damage has been taken: 3, from source: "));
-    gs.feed(&format!("{P}Local controller dead, switching off."));
-    gs
+    game_state.feed(&format!(
+        "{LINE_PREFIX}damage has been taken: 3, from source: "
+    ));
+    game_state.feed(&format!(
+        "{LINE_PREFIX}Local controller dead, switching off."
+    ));
+    game_state
 }
 
-fn tip_ctx() -> TooltipContext {
+fn tip_context() -> TooltipContext {
     TooltipContext {
         flags: Flags::default()
             .with(Flag::Live, true)
@@ -150,35 +154,44 @@ fn tip_ctx() -> TooltipContext {
     }
 }
 
-fn fight_log(secs: u64, me_targeted: bool) -> (GameState, u64) {
-    let line = |t: u64, m: &str| {
+fn fight_log(secs: u64, is_me_targeted: bool) -> (GameState, u64) {
+    let line = |seconds: u64, message: &str| {
         format!(
-            "2026.09.07 {:02}:{:02}:{:02} Debug      -  {m}",
-            9 + t / 3600,
-            t / 60 % 60,
-            t % 60
+            "2026.09.07 {:02}:{:02}:{:02} Debug      -  {message}",
+            9 + seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
         )
     };
-    let mut gs = GameState::default();
-    gs.feed(&line(0, "User Authenticated: Me (Alt) (usr_1)"));
-    gs.feed(&line(
+    let mut game_state = GameState::default();
+    game_state.feed(&line(0, "User Authenticated: Me (Alt) (usr_1)"));
+    game_state.feed(&line(
         0,
         "ECLIPTICA - now in stage: Stage_Test on phase: 0.5 as class: Blade",
     ));
-    gs.feed(&line(
+    game_state.feed(&line(
         1,
         "ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.5",
     ));
-    for t in 2..secs {
-        gs.feed(&line(t, &format!("Dealing {} STRIKE damage", t * 10)));
+    for seconds in 2..secs {
+        game_state.feed(&line(
+            seconds,
+            &format!("Dealing {} STRIKE damage", seconds * 10),
+        ));
     }
-    let who = if me_targeted { "Me (Alt)" } else { "Someone" };
-    gs.feed(&line(
+    let who = if is_me_targeted {
+        "Me (Alt)"
+    } else {
+        "Someone"
+    };
+    game_state.feed(&line(
         secs,
         &format!("ownership of Kakarot transferred to {who}"),
     ));
-    let now = crate::game::event::split_line(&line(secs, "x")).unwrap().ts;
-    (gs, now)
+    let now = crate::game::event::split_line(&line(secs, "x"))
+        .unwrap()
+        .timestamp;
+    (game_state, now)
 }
 
 fn prompt_frame(update: Badge) -> Frame {
@@ -200,17 +213,17 @@ fn main_frame() -> Frame {
 
 pub(super) fn party_row(
     name: &str,
-    you: bool,
-    dmg: u64,
+    is_you: bool,
+    damage: u64,
     taken: u64,
     share: Option<u32>,
     dps: u64,
 ) -> PartyRow {
     PartyRow {
         name: name.to_string(),
-        you,
-        live: true,
-        dmg,
+        is_local_player: is_you,
+        is_live: true,
+        damage,
         taken,
         life: 0,
         share,
@@ -223,8 +236,8 @@ pub(super) fn log_view(filter: Filter) -> LogView {
         scroll: 0.0,
         filter,
         hover: None,
-        dragging: false,
-        thumb_t: 0.0,
+        is_dragging: false,
+        thumb_progress: 0.0,
         slide: 0.0,
         tip: None,
         thumb: None,
@@ -233,15 +246,15 @@ pub(super) fn log_view(filter: Filter) -> LogView {
 
 pub(super) fn pane(rows: Vec<PartyRow>) -> PartyPane {
     PartyPane {
-        on: true,
-        ready: true,
+        is_enabled: true,
+        is_ready: true,
         link: crate::relay::Link::Connected,
-        here: rows.len() + 2,
+        present_count: rows.len() + 2,
         fight: Some(PartyFight {
             name: "Ha'kli".to_string(),
             secs: 83,
-            live: true,
-            down: false,
+            is_live: true,
+            is_down: false,
         }),
         rows,
         ..PartyPane::default()
@@ -261,7 +274,7 @@ pub(super) fn sample_party() -> Vec<PartyRow> {
         party_row("Me (Alt)", true, 902_115, 18_904, Some(29), 12_007),
         party_row("Mira", false, 610_002, 655, Some(19), 9_880),
         PartyRow {
-            live: false,
+            is_live: false,
             ..party_row(
                 "\u{6c17}\u{307e}\u{3050}\u{308c} Sora",
                 false,
@@ -285,172 +298,144 @@ pub(super) enum Stress {
 pub(super) fn stress_party(stress: Stress) -> Vec<PartyRow> {
     let scripts = ["W", "\u{6c17}", "\u{430}", "\u{1d04}", "m", "\u{5d0}"];
     (0..MAX_MEMBERS)
-        .map(|i| {
+        .map(|index| {
             let name = if stress == Stress::Short {
-                format!("P{i}")
+                format!("P{index}")
             } else {
-                scripts[i % scripts.len()].repeat(400)
+                scripts[index % scripts.len()].repeat(400)
             };
-            let (dmg, dps) = if stress == Stress::Huge {
+            let (damage, dps) = if stress == Stress::Huge {
                 (
-                    MAX_DMG - crate::num::to_u64(i),
-                    u64::MAX - crate::num::to_u64(i),
+                    MAX_DAMAGE - crate::numeric::to_u64(index),
+                    u64::MAX - crate::numeric::to_u64(index),
                 )
             } else {
-                (5_000 - crate::num::to_u64(i), 120)
+                (5_000 - crate::numeric::to_u64(index), 120)
             };
             PartyRow {
-                live: i % 5 != 4,
-                ..party_row(&name, i == 3, dmg, dmg, Some(100), dps)
+                is_live: index % 5 != 4,
+                ..party_row(&name, index == 3, damage, damage, Some(100), dps)
             }
         })
         .collect()
 }
 
 use crate::relay::party::PartyRow;
-use crate::relay::proto::{MAX_DMG, MAX_MEMBERS};
+use crate::relay::proto::{MAX_DAMAGE, MAX_MEMBERS};
 
 mod details;
+mod hits;
 mod pages;
+mod png_writer;
 mod settings_shots;
 mod smoke;
 
-fn tip_fits(r: &Renderer, tip: &str, win_w: i32) -> (i32, usize) {
-    let (w, lines) = r.tip_lines(tip, win_w);
-    assert!(w <= win_w - 16, "{tip}: {w}");
+pub(super) use png_writer::{crc32, png};
+
+fn tip_fits(renderer: &Renderer, tip: &str, window_width: i32) -> (i32, usize) {
+    let (width, lines) = renderer.tip_lines(tip, window_width);
+    assert!(width <= window_width - 16, "{tip}: {width}");
     assert!(lines.len() <= 2, "{tip}");
     assert_eq!(lines.join(" "), tip);
     for line in &lines {
-        let lw = text_w(r, F_TINY, line);
+        let line_width = text_width_of(renderer, FONT_TINY, line);
         assert!(
-            lw + r.px(TIP_INSET) <= r.px(w),
-            "{line:?} is {lw} px in a {} px tip",
-            r.px(w)
+            line_width + renderer.device_pixels(TIP_INSET) <= renderer.device_pixels(width),
+            "{line:?} is {line_width} px in a {} px tip",
+            renderer.device_pixels(width)
         );
     }
-    (w, lines.len())
-}
-
-fn crc32(data: &[u8]) -> u32 {
-    let mut c = 0xffff_ffffu32;
-    for &b in data {
-        c ^= u32::from(b);
-        for _ in 0..8 {
-            c = if c & 1 != 0 {
-                0xedb8_8320 ^ (c >> 1)
-            } else {
-                c >> 1
-            };
-        }
-    }
-    !c
-}
-
-pub(super) fn png(width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
-    let mut raw =
-        Vec::with_capacity(crate::num::to_usize(width * 3 + 1) * crate::num::to_usize(height));
-    for row in rgb.chunks(crate::num::to_usize(width) * 3) {
-        raw.push(0);
-        raw.extend_from_slice(row);
-    }
-    let mut stream = vec![0x78, 0x01];
-    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
-    for (index, b) in blocks.iter().enumerate() {
-        stream.push(u8::from(index + 1 == blocks.len()));
-        stream.extend_from_slice(&crate::num::to_u16(b.len()).to_le_bytes());
-        stream.extend_from_slice(&(!crate::num::to_u16(b.len())).to_le_bytes());
-        stream.extend_from_slice(b);
-    }
-    let (mut a, mut b) = (1u32, 0u32);
-    for &byte in &raw {
-        a = (a + u32::from(byte)) % 65521;
-        b = (b + a) % 65521;
-    }
-    stream.extend_from_slice(&((b << 16) | a).to_be_bytes());
-    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    let mut chunk = |kind: &[u8], data: &[u8]| {
-        out.extend_from_slice(&crate::num::to_u32(data.len()).to_be_bytes());
-        let mut body = kind.to_vec();
-        body.extend_from_slice(data);
-        out.extend_from_slice(&body);
-        out.extend_from_slice(&crc32(&body).to_be_bytes());
-    };
-    let mut ihdr = Vec::new();
-    ihdr.extend_from_slice(&width.to_be_bytes());
-    ihdr.extend_from_slice(&height.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
-    chunk(b"IHDR", &ihdr);
-    chunk(b"IDAT", &stream);
-    chunk(b"IEND", &[]);
-    out
+    (width, lines.len())
 }
 
 struct Sheet {
-    w: u32,
-    h: u32,
+    width: u32,
+    height: u32,
     rgb: Vec<u8>,
 }
 
 impl Sheet {
-    fn new(w: u32, h: u32) -> Self {
-        let mut rgb = Vec::with_capacity(crate::num::to_usize(w * h * 3));
-        for _ in 0..w * h {
+    fn new(width: u32, height: u32) -> Self {
+        let mut rgb = Vec::with_capacity(crate::numeric::to_usize(width * height * 3));
+        for _ in 0..width * height {
             rgb.extend_from_slice(&[0x0b, 0x0b, 0x10]);
         }
-        Sheet { w, h, rgb }
+        Sheet { width, height, rgb }
     }
 
-    fn put(&mut self, r: &Renderer, x0: u32, y0: u32, clip: (i32, i32, i32, i32)) {
-        let (cx, cy, cw, ch) = (r.px(clip.0), r.px(clip.1), r.px(clip.2), r.px(clip.3));
-        for y in 0..ch {
-            for x in 0..cw {
-                let c = pix(r, cx + x, cy + y);
-                let i = crate::num::to_usize(
-                    ((y0 + y.cast_unsigned()) * self.w + x0 + x.cast_unsigned()) * 3,
+    fn put(
+        &mut self,
+        renderer: &Renderer,
+        origin_x: u32,
+        origin_y: u32,
+        clip: (i32, i32, i32, i32),
+    ) {
+        let (clip_x, clip_y, clip_width, clip_height) = (
+            renderer.device_pixels(clip.0),
+            renderer.device_pixels(clip.1),
+            renderer.device_pixels(clip.2),
+            renderer.device_pixels(clip.3),
+        );
+        for pixel_y in 0..clip_height {
+            for pixel_x in 0..clip_width {
+                let color = pixel_at(renderer, clip_x + pixel_x, clip_y + pixel_y);
+                let index = crate::numeric::to_usize(
+                    ((origin_y + pixel_y.cast_unsigned()) * self.width
+                        + origin_x
+                        + pixel_x.cast_unsigned())
+                        * 3,
                 );
-                self.rgb[i] = crate::num::to_u8(c & 0xff);
-                self.rgb[i + 1] = crate::num::to_u8((c >> 8) & 0xff);
-                self.rgb[i + 2] = crate::num::to_u8((c >> 16) & 0xff);
+                self.rgb[index] = crate::numeric::to_u8(color & 0xff);
+                self.rgb[index + 1] = crate::numeric::to_u8((color >> 8) & 0xff);
+                self.rgb[index + 2] = crate::numeric::to_u8((color >> 16) & 0xff);
             }
         }
     }
 
     fn save(&self, name: &str) {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(".devflow")
             .join("pick");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(name), png(self.w, self.h, &self.rgb)).unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join(name),
+            png(self.width, self.height, &self.rgb),
+        )
+        .unwrap();
     }
 }
 
 fn boss_fight(boss: &str) -> (GameState, u64) {
-    let line = |t: u64, m: &str| format!("2026.09.07 09:00:{t:02} Debug      -  {m}");
-    let mut gs = GameState::default();
-    gs.feed(&line(0, "User Authenticated: Me (Alt) (usr_1)"));
-    gs.feed(&line(
+    let line = |seconds: u64, message: &str| {
+        format!("2026.09.07 09:00:{seconds:02} Debug      -  {message}")
+    };
+    let mut game_state = GameState::default();
+    game_state.feed(&line(0, "User Authenticated: Me (Alt) (usr_1)"));
+    game_state.feed(&line(
         0,
         "ECLIPTICA - now in stage: Stage_Test on phase: 0.5 as class: Blade",
     ));
-    gs.feed(&line(
+    game_state.feed(&line(
         1,
         &format!("ECLIPTICA - now fighting boss: {boss}(Clone) on phase: 0.5"),
     ));
-    for t in 2..20 {
-        gs.feed(&line(t, "Dealing 50 STRIKE damage"));
+    for seconds in 2..20 {
+        game_state.feed(&line(seconds, "Dealing 50 STRIKE damage"));
     }
-    gs.feed(&line(
+    game_state.feed(&line(
         20,
         &format!("ownership of {boss} transferred to Me (Alt)"),
     ));
-    let now = crate::game::event::split_line(&line(20, "x")).unwrap().ts;
-    (gs, now)
+    let now = crate::game::event::split_line(&line(20, "x"))
+        .unwrap()
+        .timestamp;
+    (game_state, now)
 }
 
-fn pixels(r: &Renderer) -> Vec<u32> {
-    (0..r.height)
-        .flat_map(|y| (0..r.width).map(move |x| (x, y)))
-        .map(|(x, y)| pix(r, x, y))
+fn pixels(renderer: &Renderer) -> Vec<u32> {
+    (0..renderer.height)
+        .flat_map(|pixel_y| (0..renderer.width).map(move |pixel_x| (pixel_x, pixel_y)))
+        .map(|(pixel_x, pixel_y)| pixel_at(renderer, pixel_x, pixel_y))
         .collect()
 }
 
@@ -462,14 +447,14 @@ const LONG_BOSSES: [&str; 4] = [
 ];
 
 fn caught_up() -> GameState {
-    let (peer, mut gs) = late_party();
-    assert_eq!(gs.catch_up(&peer.summary().unwrap()), Some(true));
-    gs
+    let (peer, mut game_state) = late_party();
+    assert_eq!(game_state.catch_up(&peer.summary().unwrap()), Some(true));
+    game_state
 }
 
 fn late_party() -> (GameState, GameState) {
-    let line = |gs: &mut GameState, t: &str, m: &str| {
-        gs.feed(&format!("2026.10.26 {t} Debug      -  {m}"));
+    let line = |game_state: &mut GameState, time: &str, message: &str| {
+        game_state.feed(&format!("2026.10.26 {time} Debug      -  {message}"));
     };
     let mut peer = GameState::default();
     line(
@@ -502,32 +487,32 @@ fn late_party() -> (GameState, GameState) {
         "16:01:00",
         "ECLIPTICA - now fighting boss: HaKli(Clone) on phase: 0",
     );
-    let mut gs = GameState::default();
+    let mut game_state = GameState::default();
     line(
-        &mut gs,
+        &mut game_state,
         "16:01:04",
         "ECLIPTICA - now fighting boss: HaKli(Clone) on phase: 0",
     );
-    for s in 5..60 {
+    for second in 5..60 {
         line(
-            &mut gs,
-            &format!("16:01:{s:02}"),
+            &mut game_state,
+            &format!("16:01:{second:02}"),
             "Dealing 700 STRIKE damage",
         );
     }
     line(
-        &mut gs,
+        &mut game_state,
         "16:02:00",
         "Dealing 300 damage to you from HaKli Slam",
     );
-    (peer, gs)
+    (peer, game_state)
 }
 
-fn missed_frames(gs: &GameState) -> [Frame; 2] {
+fn missed_frames(game_state: &GameState) -> [Frame; 2] {
     let now = crate::game::event::split_line("2026.10.26 16:02:00 Debug      -  x")
         .unwrap()
-        .ts;
-    let pages = gs.runs[0].pages().len();
+        .timestamp;
+    let pages = game_state.runs[0].pages().len();
     [
         Frame {
             now,
@@ -566,5 +551,5 @@ fn sync_frames() -> [(&'static str, GameState, RunSync); 3] {
 fn sync_now() -> u64 {
     crate::game::event::split_line("2026.10.26 16:02:00 Debug      -  x")
         .unwrap()
-        .ts
+        .timestamp
 }

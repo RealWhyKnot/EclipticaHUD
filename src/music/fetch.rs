@@ -1,6 +1,6 @@
 use super::resolve::{ResolveError, host, resolve};
 use super::tracks::{VideoId, all};
-use crate::update::sys_cmd;
+use crate::update::system_command;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -55,13 +55,13 @@ impl Cancel {
     }
 }
 
-pub(crate) fn cache_dir() -> Option<PathBuf> {
+pub(crate) fn cache_directory() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")?;
     Some(PathBuf::from(base).join("EclipticaHUD").join("music"))
 }
 
-pub(crate) fn cached(dir: &Path, id: VideoId) -> PathBuf {
-    dir.join(format!("{id}.m4a"))
+pub(crate) fn cached(directory: &Path, id: VideoId) -> PathBuf {
+    directory.join(format!("{id}.m4a"))
 }
 
 pub(crate) fn is_media(path: &Path) -> bool {
@@ -86,8 +86,8 @@ fn is_stale(entry: &std::fs::DirEntry) -> bool {
         .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age >= STALE_PART))
 }
 
-pub(crate) fn sweep_parts(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+pub(crate) fn sweep_parts(directory: &Path) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
     for entry in entries.flatten() {
@@ -102,8 +102,8 @@ pub(crate) fn sweep_parts(dir: &Path) {
     }
 }
 
-pub(crate) fn prune_unused(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+pub(crate) fn prune_unused(directory: &Path) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
     let active = all();
@@ -130,7 +130,7 @@ fn curl_config(url: &str) -> String {
 }
 
 fn download(url: &str, part: &Path, cancel: &Cancel) -> Result<(), FetchError> {
-    let mut child = sys_cmd("curl.exe")
+    let mut child = system_command("curl.exe")
         .args([
             "-fsSL",
             "--proto",
@@ -174,12 +174,12 @@ fn download(url: &str, part: &Path, cancel: &Cancel) -> Result<(), FetchError> {
     }
 }
 
-pub(crate) fn fetch(dir: &Path, id: VideoId, cancel: &Cancel) -> Result<PathBuf, FetchError> {
-    let path = cached(dir, id);
+pub(crate) fn fetch(directory: &Path, id: VideoId, cancel: &Cancel) -> Result<PathBuf, FetchError> {
+    let path = cached(directory, id);
     if is_media(&path) {
         return Ok(path);
     }
-    std::fs::create_dir_all(dir).map_err(FetchError::Disk)?;
+    std::fs::create_dir_all(directory).map_err(FetchError::Disk)?;
     let resolved = resolve(id).map_err(FetchError::Resolve)?;
     if cancel.is_cancelled() {
         return Err(FetchError::Cancelled);
@@ -190,7 +190,7 @@ pub(crate) fn fetch(dir: &Path, id: VideoId, cancel: &Cancel) -> Result<PathBuf,
         host(&resolved.url)
     );
     let serial = NEXT_PART.fetch_add(1, Ordering::Relaxed);
-    let part = dir.join(format!("{id}.{}.{serial}.part", std::process::id()));
+    let part = directory.join(format!("{id}.{}.{serial}.part", std::process::id()));
     let fetched = download(&resolved.url, &part, cancel).and_then(|()| {
         if !is_media(&part) {
             return Err(FetchError::NotMedia);
@@ -221,57 +221,59 @@ mod tests {
 
     #[test]
     fn only_files_with_an_mp4_header_count_as_cached() {
-        let dir = std::env::temp_dir().join(format!("ehud-music-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temp dir is writable");
-        let good = dir.join("good.m4a");
-        let bad = dir.join("bad.m4a");
-        let short = dir.join("short.m4a");
+        let directory = std::env::temp_dir().join(format!("ehud-music-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("temp dir is writable");
+        let good = directory.join("good.m4a");
+        let bad = directory.join("bad.m4a");
+        let short = directory.join("short.m4a");
         std::fs::write(&good, b"\0\0\0\x18ftypdash").expect("temp file is writable");
         std::fs::write(&bad, b"<html>error</html>").expect("temp file is writable");
         std::fs::write(&short, b"ftyp").expect("temp file is writable");
         assert!(is_media(&good));
         assert!(!is_media(&bad));
         assert!(!is_media(&short));
-        assert!(!is_media(&dir.join("missing.m4a")));
+        assert!(!is_media(&directory.join("missing.m4a")));
         for path in [&good, &bad, &short] {
             std::fs::remove_file(path).expect("temp file was created above");
         }
-        std::fs::remove_dir(&dir).expect("temp dir is empty");
+        std::fs::remove_dir(&directory).expect("temp dir is empty");
     }
 
     #[test]
     fn a_fresh_part_file_survives_the_sweep() {
-        let dir = std::env::temp_dir().join(format!("ehud-music-sweep-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temp dir is writable");
-        let part = dir.join("abc.1.0.part");
+        let directory =
+            std::env::temp_dir().join(format!("ehud-music-sweep-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("temp dir is writable");
+        let part = directory.join("abc.1.0.part");
         std::fs::write(&part, b"partial").expect("temp file is writable");
-        sweep_parts(&dir);
+        sweep_parts(&directory);
         assert!(part.exists());
         std::fs::remove_file(&part).expect("temp file was created above");
-        std::fs::remove_dir(&dir).expect("temp dir is empty");
+        std::fs::remove_dir(&directory).expect("temp dir is empty");
     }
 
     #[test]
     fn prune_unused_removes_only_unknown_youtube_m4a_files() {
-        let dir = std::env::temp_dir().join(format!("ehud-music-prune-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("nested")).expect("temp dir is writable");
-        let active = dir.join("_ysPpT7-f4o.m4a");
-        let obsolete = dir.join("lhuJa0xypYc.m4a");
-        let custom = dir.join("custom_track.m4a");
-        let fresh_part = dir.join("lhuJa0xypYc.1.0.part");
-        let note = dir.join("readme.txt");
+        let directory =
+            std::env::temp_dir().join(format!("ehud-music-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(directory.join("nested")).expect("temp dir is writable");
+        let active = directory.join("_ysPpT7-f4o.m4a");
+        let obsolete = directory.join("lhuJa0xypYc.m4a");
+        let custom = directory.join("custom_track.m4a");
+        let fresh_part = directory.join("lhuJa0xypYc.1.0.part");
+        let note = directory.join("readme.txt");
         for file in [&active, &obsolete, &custom, &fresh_part, &note] {
             std::fs::write(file, b"data").expect("temp file is writable");
         }
-        prune_unused(&dir);
+        prune_unused(&directory);
         assert!(active.exists());
         assert!(!obsolete.exists());
         assert!(custom.exists());
         assert!(fresh_part.exists());
         assert!(note.exists());
-        assert!(dir.join("nested").exists());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(directory.join("nested").exists());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

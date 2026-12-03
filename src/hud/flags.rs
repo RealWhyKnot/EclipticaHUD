@@ -66,16 +66,16 @@ impl Flags {
     }
 
     #[must_use]
-    pub(crate) const fn with(self, flag: Flag, on: bool) -> Flags {
-        if on {
+    pub(crate) const fn with(self, flag: Flag, is_on: bool) -> Flags {
+        if is_on {
             Flags(self.0 | Self::bit(flag))
         } else {
             Flags(self.0 & !Self::bit(flag))
         }
     }
 
-    pub(crate) const fn set(&mut self, flag: Flag, on: bool) {
-        *self = self.with(flag, on);
+    pub(crate) const fn set(&mut self, flag: Flag, is_on: bool) {
+        *self = self.with(flag, is_on);
     }
 }
 
@@ -84,7 +84,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_new_set_has_nothing_on() {
+    fn new_set_has_nothing_enabled() {
         assert!(!Flags::default().has(Flag::Sound));
         assert!(!Flags::default().has(Flag::Live));
     }

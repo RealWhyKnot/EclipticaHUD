@@ -1,10 +1,10 @@
-use super::proto::tests::{LOC, USR};
+use super::proto::tests::{LOCATION, USER_ID};
 use super::proto::{
-    MAX_DMG, Msg, RUN, RUNS, Totals, claim_hash, decode_run, member_hash, room_hash,
+    MAX_DAMAGE, Message, RUN, RUNS, Totals, claim_hash, decode_run, member_hash, room_hash,
 };
 
-fn dealt(n: u64) -> Totals {
-    Totals::from((n, 0))
+fn dealt(amount: u64) -> Totals {
+    Totals::from((amount, 0))
 }
 use super::*;
 use std::io::{Read, Write};
@@ -27,7 +27,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     while padded.len() % 64 != 56 {
         padded.push(0);
     }
-    padded.extend_from_slice(&(crate::num::to_u64(data.len()) * 8).to_be_bytes());
+    padded.extend_from_slice(&(crate::numeric::to_u64(data.len()) * 8).to_be_bytes());
     for block in padded.as_chunks::<64>().0 {
         let mut words = [0u32; 80];
         for (word, chunk) in words.iter_mut().zip(block.as_chunks::<4>().0) {
@@ -69,16 +69,19 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-fn b64(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+fn base64(data: &[u8]) -> String {
+    const BASE64_ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
-    for c in data.chunks(3) {
-        let n = u32::from(c[0]) << 16
-            | u32::from(*c.get(1).unwrap_or(&0)) << 8
-            | u32::from(*c.get(2).unwrap_or(&0));
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(char::from(T[crate::num::to_usize(n >> (18 - 6 * i) & 63)]));
+    for chunk in data.chunks(3) {
+        let packed = u32::from(chunk[0]) << 16
+            | u32::from(*chunk.get(1).unwrap_or(&0)) << 8
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for index in 0..4 {
+            if index <= chunk.len() {
+                out.push(char::from(
+                    BASE64_ALPHABET[crate::numeric::to_usize(packed >> (18 - 6 * index) & 63)],
+                ));
             } else {
                 out.push('=');
             }
@@ -88,14 +91,14 @@ fn b64(data: &[u8]) -> String {
 }
 
 struct Peer {
-    s: TcpStream,
+    stream: TcpStream,
     path: String,
     runs: std::collections::VecDeque<Vec<u8>>,
 }
 
 impl Peer {
-    fn accept(l: &TcpListener) -> Peer {
-        Peer::accept_then(l, || ())
+    fn accept(listener: &TcpListener) -> Peer {
+        Peer::accept_then(listener, || ())
     }
 
     fn accept_then(listener: &TcpListener, before: impl FnOnce()) -> Peer {
@@ -103,15 +106,15 @@ impl Peer {
         stream
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
-        let mut req = Vec::new();
+        let mut request = Vec::new();
         let mut byte = [0u8; 1];
-        while !req.ends_with(b"\r\n\r\n") {
+        while !request.ends_with(b"\r\n\r\n") {
             stream.read_exact(&mut byte).unwrap();
-            req.push(byte[0]);
+            request.push(byte[0]);
         }
-        let req = String::from_utf8(req).unwrap();
-        let path = req.split(' ').nth(1).unwrap().to_string();
-        let key = req
+        let request = String::from_utf8(request).unwrap();
+        let path = request.split(' ').nth(1).unwrap().to_string();
+        let key = request
             .lines()
             .find_map(|line| {
                 let (name, value) = line.split_once(':')?;
@@ -120,91 +123,91 @@ impl Peer {
             })
             .unwrap();
         before();
-        let acc = b64(&sha1(
+        let accept_key = base64(&sha1(
             format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(),
         ));
         write!(
             stream,
-            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {acc}\r\n\r\n"
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept_key}\r\n\r\n"
         )
         .unwrap();
         Peer {
-            s: stream,
+            stream,
             path,
             runs: VecDeque::default(),
         }
     }
 
     fn frame(&mut self) -> Option<(u8, Vec<u8>)> {
-        let mut h = [0u8; 2];
-        self.s.read_exact(&mut h).ok()?;
-        let op = h[0] & 0x0f;
-        let mut len = crate::num::to_usize(h[1] & 0x7f);
+        let mut header = [0u8; 2];
+        self.stream.read_exact(&mut header).ok()?;
+        let opcode = header[0] & 0x0f;
+        let mut len = crate::numeric::to_usize(header[1] & 0x7f);
         if len == 126 {
-            let mut e = [0u8; 2];
-            self.s.read_exact(&mut e).ok()?;
-            len = crate::num::to_usize(u16::from_be_bytes(e));
+            let mut extended = [0u8; 2];
+            self.stream.read_exact(&mut extended).ok()?;
+            len = crate::numeric::to_usize(u16::from_be_bytes(extended));
         } else if len == 127 {
-            let mut e = [0u8; 8];
-            self.s.read_exact(&mut e).ok()?;
-            len = crate::num::to_usize(u64::from_be_bytes(e));
+            let mut extended = [0u8; 8];
+            self.stream.read_exact(&mut extended).ok()?;
+            len = crate::numeric::to_usize(u64::from_be_bytes(extended));
         }
         let mut mask = [0u8; 4];
-        if h[1] & 0x80 != 0 {
-            self.s.read_exact(&mut mask).ok()?;
+        if header[1] & 0x80 != 0 {
+            self.stream.read_exact(&mut mask).ok()?;
         }
-        let mut p = vec![0u8; len];
-        self.s.read_exact(&mut p).ok()?;
-        for (i, b) in p.iter_mut().enumerate() {
-            *b ^= mask[i % 4];
+        let mut payload = vec![0u8; len];
+        self.stream.read_exact(&mut payload).ok()?;
+        for (index, byte) in payload.iter_mut().enumerate() {
+            *byte ^= mask[index % 4];
         }
-        Some((op, p))
+        Some((opcode, payload))
     }
 
     fn raw(&mut self) -> Option<(u8, Vec<u8>)> {
         loop {
-            let (op, p) = self.frame()?;
-            if op == 0x9 {
-                self.send(0xA, &p);
+            let (opcode, payload) = self.frame()?;
+            if opcode == 0x9 {
+                self.send(0xA, &payload);
                 continue;
             }
-            if op == 0xA {
+            if opcode == 0xA {
                 continue;
             }
-            return Some((op, p));
+            return Some((opcode, payload));
         }
     }
 
     fn data(&mut self) -> Option<(u8, Vec<u8>)> {
         loop {
-            let (op, p) = self.raw()?;
-            if op == 0x2 && p.first() == Some(&RUN) {
-                self.runs.push_back(p);
+            let (opcode, payload) = self.raw()?;
+            if opcode == 0x2 && payload.first() == Some(&RUN) {
+                self.runs.push_back(payload);
                 continue;
             }
-            return Some((op, p));
+            return Some((opcode, payload));
         }
     }
 
     fn run(&mut self) -> Vec<u8> {
-        if let Some(p) = self.runs.pop_front() {
-            return p;
+        if let Some(payload) = self.runs.pop_front() {
+            return payload;
         }
-        let (op, p) = self.raw().unwrap();
-        assert_eq!((op, p.first()), (0x2, Some(&RUN)));
-        p
+        let (opcode, payload) = self.raw().unwrap();
+        assert_eq!((opcode, payload.first()), (0x2, Some(&RUN)));
+        payload
     }
 
-    fn send(&mut self, op: u8, p: &[u8]) {
-        let mut f = vec![0x80 | op];
-        if p.len() < 126 {
-            f.push(crate::num::to_u8(p.len()));
+    fn send(&mut self, opcode: u8, payload: &[u8]) {
+        let mut frame = vec![0x80 | opcode];
+        if payload.len() < 126 {
+            frame.push(crate::numeric::to_u8(payload.len()));
         } else {
-            f.push(126);
-            f.extend_from_slice(&crate::num::to_u16(p.len()).to_be_bytes());
+            frame.push(126);
+            frame.extend_from_slice(&crate::numeric::to_u16(payload.len()).to_be_bytes());
         }
-        f.extend_from_slice(p);
-        let _ = self.s.write_all(&f);
+        frame.extend_from_slice(payload);
+        let _ = self.stream.write_all(&frame);
     }
 
     fn close_later(mut self) -> std::thread::JoinHandle<u16> {
@@ -212,10 +215,10 @@ impl Peer {
     }
 
     fn expect_close(&mut self) -> u16 {
-        let (op, p) = self.data().unwrap();
-        assert_eq!(op, 0x8);
-        self.send(0x8, &p[..2.min(p.len())]);
-        u16::from_be_bytes([p[0], p[1]])
+        let (opcode, payload) = self.data().unwrap();
+        assert_eq!(opcode, 0x8);
+        self.send(0x8, &payload[..2.min(payload.len())]);
+        u16::from_be_bytes([payload[0], payload[1]])
     }
 }
 
@@ -223,15 +226,15 @@ fn test_want(port: u16, location: &str) -> Want {
     Want {
         url: format!("ws://127.0.0.1:{port}/ws"),
         location: location.to_string(),
-        usr: USR.to_string(),
+        user_id: USER_ID.to_string(),
     }
 }
 
-fn wait_for<T>(mut f: impl FnMut() -> Option<T>) -> T {
+fn wait_for<T>(mut poll: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(10);
     loop {
-        if let Some(v) = f() {
-            return v;
+        if let Some(value) = poll() {
+            return value;
         }
         assert!(Instant::now() < end, "timed out");
         std::thread::sleep(Duration::from_millis(20));
@@ -242,13 +245,13 @@ fn refused_by_server(code: u16, link: Link) {
     let hub: &'static Hub = Box::leak(Box::new(Hub::new()));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    hub.sync(Some(test_want(port, LOC)), None);
+    hub.sync(Some(test_want(port, LOCATION)), None);
     let mut peer = Peer::accept(&listener);
     peer.data().unwrap();
     wait_for(|| (hub.poll().link == Link::Connected).then_some(()));
     peer.send(0x8, &code.to_be_bytes());
-    let (op, payload) = peer.data().unwrap();
-    assert_eq!(op, 0x8);
+    let (opcode, payload) = peer.data().unwrap();
+    assert_eq!(opcode, 0x8);
     assert_eq!(u16::from_be_bytes([payload[0], payload[1]]), 1000);
     assert!(peer.data().is_none());
     wait_for(|| (hub.poll().link == link).then_some(()));
@@ -268,19 +271,20 @@ fn refused_by_server(code: u16, link: Link) {
     assert_eq!(hub.poll().link, Link::Off);
 }
 
-fn live_want(url: &str, location: &str, usr: &str) -> Want {
+fn live_want(url: &str, location: &str, user_id: &str) -> Want {
     Want {
         url: url.to_string(),
         location: location.to_string(),
-        usr: usr.to_string(),
+        user_id: user_id.to_string(),
     }
 }
 
-fn live_seen(hub: &Hub, member: proto::Member, dmg: u64) -> bool {
-    hub.poll().snaps.iter().any(|s| {
-        s.entries
+fn is_live_seen(hub: &Hub, member: proto::Member, damage: u64) -> bool {
+    hub.poll().snapshots.iter().any(|snapshot| {
+        snapshot
+            .entries
             .iter()
-            .any(|(m, t)| *m == member && t.dealt == dmg)
+            .any(|(entry_member, totals)| *entry_member == member && totals.dealt == damage)
     })
 }
 
@@ -292,8 +296,8 @@ pub(crate) fn connect(hub: &Hub) -> u64 {
     hub.set_link(Link::Connected)
 }
 
-pub(crate) fn push(hub: &Hub, id: u64, snap: Snap) {
-    hub.push_snap(id, snap);
+pub(crate) fn push(hub: &Hub, id: u64, snapshot: Snapshot) {
+    hub.push_snapshot(id, snapshot);
 }
 
 pub(crate) fn drop_link(hub: &Hub) {

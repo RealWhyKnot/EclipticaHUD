@@ -7,7 +7,7 @@ mod game;
 mod history;
 mod hud;
 mod music;
-mod num;
+mod numeric;
 mod process;
 mod relay;
 mod scan;
@@ -19,9 +19,9 @@ mod vrchat;
 fn main() {
     std::panic::set_hook(Box::new(|info| {
         if let Some(base) = std::env::var_os("APPDATA") {
-            let dir = std::path::PathBuf::from(base).join("EclipticaHUD");
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(dir.join("crash.txt"), info.to_string());
+            let directory = std::path::PathBuf::from(base).join("EclipticaHUD");
+            let _ = std::fs::create_dir_all(&directory);
+            let _ = std::fs::write(directory.join("crash.txt"), info.to_string());
         }
     }));
     let mut args = std::env::args().skip(1);

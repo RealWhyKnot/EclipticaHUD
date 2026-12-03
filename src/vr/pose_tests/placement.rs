@@ -4,11 +4,11 @@ use super::*;
 fn every_transform_is_a_proper_rotation() {
     for place in [Place::Old, Place::Back, Place::Inside] {
         for hand in [Hand::Left, Hand::Right] {
-            for (_, fam) in FAMILIES {
-                let grip = for_hand(&component(fam.0, fam.1), hand);
+            for (_, family) in FAMILIES {
+                let grip = for_hand(&component(family.0, family.1), hand);
                 assert_rigid(&grip);
-                for wh in [FULL, BACK, INSIDE] {
-                    assert_rigid(&overlay_transform(place, hand, &grip, wh.0, wh.1));
+                for size in [FULL, BACK, INSIDE] {
+                    assert_rigid(&overlay_transform(place, hand, &grip, size.0, size.1));
                 }
             }
         }
@@ -17,32 +17,36 @@ fn every_transform_is_a_proper_rotation() {
 
 #[test]
 fn component_rotation_matches_the_render_model_meshes() {
-    let g = component(TOUCH_GRIP.0, TOUCH_GRIP.1);
-    let up_handle = scale(axis(&g, 2), -1.0);
+    let grip = component(TOUCH_GRIP.0, TOUCH_GRIP.1);
+    let up_handle = scale(axis(&grip, 2), -1.0);
     assert!((up_handle[1] - 20.6f32.to_radians().sin()).abs() < 1e-4);
     assert!((up_handle[2] + 20.6f32.to_radians().cos()).abs() < 1e-4);
-    let back = invert(&g);
-    let p = point(&back, point(&g, [0.01, 0.02, 0.03]));
-    assert!(sub(p, [0.01, 0.02, 0.03]).iter().all(|d| d.abs() < 1e-5));
+    let back = invert(&grip);
+    let round_trip = point(&back, point(&grip, [0.01, 0.02, 0.03]));
+    assert!(
+        subtract(round_trip, [0.01, 0.02, 0.03])
+            .iter()
+            .all(|delta| delta.abs() < 1e-5)
+    );
 }
 
 #[test]
 fn old_panel_cannot_face_the_eye_from_a_watch_check() {
     for hand in [Hand::Left, Hand::Right] {
-        for (name, fam) in FAMILIES {
+        for (name, family) in FAMILIES {
             for arm in [WATCH, WATCH_HIGH, WATCH_LOW] {
-                let c = case(Place::Old, hand, fam, arm, FULL);
+                let result = case(Place::Old, hand, family, arm, FULL);
                 assert!(
-                    c.natural.facing > 80.0,
+                    result.natural.facing > 80.0,
                     "{name} {} natural {}",
                     arm.name,
-                    c.natural.facing
+                    result.natural.facing
                 );
                 assert!(
-                    c.best_facing > 50.0,
+                    result.best_facing > 50.0,
                     "{name} {} best {}",
                     arm.name,
-                    c.best_facing
+                    result.best_facing
                 );
             }
         }
@@ -52,22 +56,26 @@ fn old_panel_cannot_face_the_eye_from_a_watch_check() {
 #[test]
 fn back_panel_faces_the_eye_from_a_watch_check() {
     for hand in [Hand::Left, Hand::Right] {
-        for (name, fam) in FAMILIES {
+        for (name, family) in FAMILIES {
             for arm in WATCHES {
-                let c = case(Place::Back, hand, fam, arm, BACK);
+                let result = case(Place::Back, hand, family, arm, BACK);
                 assert!(
-                    c.natural.facing < LIMIT_DEG,
+                    result.natural.facing < LIMIT_DEGREES,
                     "{name} {} {}",
                     arm.name,
-                    c.natural.facing
+                    result.natural.facing
                 );
                 assert!(
-                    c.natural.roll.abs() < LIMIT_DEG,
+                    result.natural.roll.abs() < LIMIT_DEGREES,
                     "{name} {} roll {}",
                     arm.name,
-                    c.natural.roll
+                    result.natural.roll
                 );
-                assert!(c.best_roll_delta.abs() < LIMIT_DEG, "{name} {}", arm.name);
+                assert!(
+                    result.best_roll_delta.abs() < LIMIT_DEGREES,
+                    "{name} {}",
+                    arm.name
+                );
             }
         }
     }
@@ -76,16 +84,20 @@ fn back_panel_faces_the_eye_from_a_watch_check() {
 #[test]
 fn inside_panel_faces_the_eye_with_the_palm_toward_the_face() {
     for hand in [Hand::Left, Hand::Right] {
-        for (name, fam) in FAMILIES {
+        for (name, family) in FAMILIES {
             for arm in FACES {
-                let c = case(Place::Inside, hand, fam, arm, INSIDE);
-                assert!(c.natural.facing < LIMIT_DEG, "{name} {}", c.natural.facing);
+                let result = case(Place::Inside, hand, family, arm, INSIDE);
                 assert!(
-                    c.natural.roll.abs() < LIMIT_DEG,
-                    "{name} roll {}",
-                    c.natural.roll
+                    result.natural.facing < LIMIT_DEGREES,
+                    "{name} {}",
+                    result.natural.facing
                 );
-                assert!(c.best_roll_delta.abs() < LIMIT_DEG, "{name}");
+                assert!(
+                    result.natural.roll.abs() < LIMIT_DEGREES,
+                    "{name} roll {}",
+                    result.natural.roll
+                );
+                assert!(result.best_roll_delta.abs() < LIMIT_DEGREES, "{name}");
             }
         }
     }
@@ -94,13 +106,22 @@ fn inside_panel_faces_the_eye_with_the_palm_toward_the_face() {
 #[test]
 fn right_hand_is_the_mirror_of_the_left() {
     for place in [Place::Old, Place::Back, Place::Inside] {
-        for (name, fam) in FAMILIES {
+        for (name, family) in FAMILIES {
             for arm in [WATCH, FACE] {
-                let l = case(place, Hand::Left, fam, arm, size_of(place));
-                let r = case(place, Hand::Right, fam, arm, size_of(place));
-                assert!((l.natural.facing - r.natural.facing).abs() < 0.5, "{name}");
-                assert!((l.natural.roll + r.natural.roll).abs() < 0.5, "{name}");
-                assert!((l.pronation - r.pronation).abs() < 0.6, "{name}");
+                let left_case = case(place, Hand::Left, family, arm, size_of(place));
+                let right_case = case(place, Hand::Right, family, arm, size_of(place));
+                assert!(
+                    (left_case.natural.facing - right_case.natural.facing).abs() < 0.5,
+                    "{name}"
+                );
+                assert!(
+                    (left_case.natural.roll + right_case.natural.roll).abs() < 0.5,
+                    "{name}"
+                );
+                assert!(
+                    (left_case.pronation - right_case.pronation).abs() < 0.6,
+                    "{name}"
+                );
             }
         }
     }
@@ -108,29 +129,29 @@ fn right_hand_is_the_mirror_of_the_left() {
 
 #[test]
 fn new_placement_does_not_depend_on_the_controller() {
-    let nat = natural_roll(WATCH);
-    let base = panel_world(Place::Back, Hand::Left, TOUCH_GRIP, WATCH, nat, BACK);
-    for (_, fam) in FAMILIES {
-        let p = panel_world(Place::Back, Hand::Left, fam, WATCH, nat, BACK);
-        let d = sub(origin(&p), origin(&base));
-        assert!(angle_deg(axis(&p, 2), axis(&base, 2)) < 0.05);
-        assert!(dot(d, d) < 1e-8);
+    let natural = natural_roll(WATCH);
+    let base = panel_world(Place::Back, Hand::Left, TOUCH_GRIP, WATCH, natural, BACK);
+    for (_, family) in FAMILIES {
+        let panel = panel_world(Place::Back, Hand::Left, family, WATCH, natural, BACK);
+        let delta = subtract(origin(&panel), origin(&base));
+        assert!(angle_degrees(axis(&panel, 2), axis(&base, 2)) < 0.05);
+        assert!(dot(delta, delta) < 1e-8);
     }
 }
 
 #[test]
 fn wrong_controller_guess_stays_within_a_few_degrees() {
-    let nat = natural_roll(WATCH);
+    let natural = natural_roll(WATCH);
     for (name, real) in FAMILIES {
-        let g = grip_world(WATCH, Hand::Left, nat, FOREARM_TILT_DEG);
-        let raw = mul(&g, &invert(&component(real.0, real.1)));
+        let grip = grip_world(WATCH, Hand::Left, natural, FOREARM_TILT_DEGREES);
+        let raw = multiply(&grip, &invert(&component(real.0, real.1)));
         let guess = component(TOUCH_GRIP.0, TOUCH_GRIP.1);
-        let p = mul(
+        let panel = multiply(
             &raw,
             &overlay_transform(Place::Back, Hand::Left, &guess, BACK.0, BACK.1),
         );
-        let v = view(&p);
-        assert!(v.facing < 25.0, "{name} {}", v.facing);
+        let seen = view(&panel);
+        assert!(seen.facing < 25.0, "{name} {}", seen.facing);
     }
 }
 
@@ -138,8 +159,8 @@ fn wrong_controller_guess_stays_within_a_few_degrees() {
 fn panel_keeps_clear_of_the_wrist_and_off_the_hand() {
     for place in [Place::Back, Place::Inside] {
         for hand in [Hand::Left, Hand::Right] {
-            for wh in [BACK, INSIDE, FULL] {
-                let m = panel_in_grip(place, hand, wh.0, wh.1);
+            for size in [BACK, INSIDE, FULL] {
+                let panel = panel_in_grip(place, hand, size.0, size.1);
                 let out = if place == Place::Back {
                     dorsal(hand)
                 } else {
@@ -147,16 +168,19 @@ fn panel_keeps_clear_of_the_wrist_and_off_the_hand() {
                 };
                 let mut lowest = f32::MAX;
                 let mut nearest = f32::MAX;
-                for p in corners(&m, wh) {
-                    let rel = sub(p, wrist(hand));
-                    lowest = lowest.min(dot(rel, out));
-                    nearest = nearest.min(dot(rel, forearm()));
+                for corner in corners(&panel, size) {
+                    let relative = subtract(corner, wrist(hand));
+                    lowest = lowest.min(dot(relative, out));
+                    nearest = nearest.min(dot(relative, forearm()));
                 }
                 assert!(
-                    (lowest - (SKIN_M + CLEAR_M)).abs() < 1e-4,
+                    (lowest - (SKIN_METERS + CLEAR_METERS)).abs() < 1e-4,
                     "{place:?} {lowest}"
                 );
-                assert!((nearest - WRIST_GAP_M).abs() < 1e-4, "{place:?} {nearest}");
+                assert!(
+                    (nearest - WRIST_GAP_METERS).abs() < 1e-4,
+                    "{place:?} {nearest}"
+                );
             }
         }
     }
@@ -165,8 +189,8 @@ fn panel_keeps_clear_of_the_wrist_and_off_the_hand() {
 #[test]
 fn back_panel_reads_left_to_right_toward_the_hand() {
     for hand in [Hand::Left, Hand::Right] {
-        let m = panel_in_grip_with(Place::Back, hand, BACK.0, BACK.1, 0.0, 0.0);
-        let toward_hand = dot(axis(&m, 0), scale(forearm(), -1.0));
+        let panel = panel_in_grip_with(Place::Back, hand, BACK.0, BACK.1, 0.0, 0.0);
+        let toward_hand = dot(axis(&panel, 0), scale(forearm(), -1.0));
         let want = if hand == Hand::Left { 1.0 } else { -1.0 };
         assert!((toward_hand - want).abs() < 1e-5);
     }
@@ -174,23 +198,29 @@ fn back_panel_reads_left_to_right_toward_the_hand() {
 
 #[test]
 fn party_panel_keeps_its_old_spot_with_the_old_transform() {
-    let main_h = |s: f32| 0.28 * s * 640.0 / 360.0;
-    let party_h = |s: f32| 0.28 * s * 392.0 / 360.0;
-    for s in [0.5f32, 1.0, 1.5, 2.0] {
-        let m = OLD_TRANSFORM;
-        let p = party(
-            &m,
+    let main_height = |scale: f32| 0.28 * scale * 640.0 / 360.0;
+    let party_height = |scale: f32| 0.28 * scale * 392.0 / 360.0;
+    for scale in [0.5f32, 1.0, 1.5, 2.0] {
+        let matrix = OLD_TRANSFORM;
+        let party_transform = party(
+            &matrix,
             Place::Old,
             Hand::Left,
-            (0.28 * s, main_h(s)),
-            (0.28 * s, party_h(s)),
-            SIDE_GAP_M * s,
+            (0.28 * scale, main_height(scale)),
+            (0.28 * scale, party_height(scale)),
+            SIDE_GAP_METERS * scale,
         );
-        assert!((p[0][3] - 0.30 * s).abs() < 1e-5, "{s}");
-        assert!((p[2][3] - (0.10 + 0.0965 * s)).abs() < 1e-3, "{s}");
-        for r in 0..3 {
-            for c in 0..3 {
-                assert_eq!(m[r][c], p[r][c]);
+        assert!(
+            (party_transform[0][3] - 0.30 * scale).abs() < 1e-5,
+            "{scale}"
+        );
+        assert!(
+            (party_transform[2][3] - (0.10 + 0.0965 * scale)).abs() < 1e-3,
+            "{scale}"
+        );
+        for row in 0..3 {
+            for column in 0..3 {
+                assert_eq!(matrix[row][column], party_transform[row][column]);
             }
         }
     }
@@ -201,41 +231,51 @@ fn party_panel_keeps_its_old_spot_with_the_old_transform() {
 fn print_comfort_table() {
     let mut out = String::new();
     let arms = [WATCH, WATCH_HIGH, WATCH_LOW, FACE, FACE_LOW];
-    for (place, wh) in [
+    for (place, size) in [
         (Place::Old, FULL),
         (Place::Back, BACK),
         (Place::Inside, INSIDE),
     ] {
-        for (name, fam) in FAMILIES {
+        for (name, family) in FAMILIES {
             for arm in arms {
                 for hand in [Hand::Left, Hand::Right] {
-                    let c = case(place, hand, fam, arm, wh);
+                    let result = case(place, hand, family, arm, size);
                     let _ = writeln!(
                         out,
                         "{place:?}\t{name}\t{hand:?}\t{}\tfacing {:.1}\timage roll {:.1}\tdist {:.2}\tbest facing {:.1}\textra pronation {:.1}",
                         arm.name,
-                        c.natural.facing,
-                        c.natural.roll,
-                        c.natural.dist,
-                        c.best_facing,
-                        c.pronation
+                        result.natural.facing,
+                        result.natural.roll,
+                        result.natural.dist,
+                        result.best_facing,
+                        result.pronation
                     );
                 }
             }
         }
     }
-    for t in [0.0f32, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0] {
+    for tilt in [0.0f32, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0] {
         let mut worst = 0.0f32;
         for arm in [WATCH, WATCH_HIGH, WATCH_LOW] {
-            let nat = natural_roll(arm);
-            let g = grip_world(arm, Hand::Left, nat, t);
-            let p = mul(&g, &panel_in_grip(Place::Back, Hand::Left, BACK.0, BACK.1));
-            worst = worst.max(view(&p).facing);
+            let natural = natural_roll(arm);
+            let grip = grip_world(arm, Hand::Left, natural, tilt);
+            let panel = multiply(
+                &grip,
+                &panel_in_grip(Place::Back, Hand::Left, BACK.0, BACK.1),
+            );
+            worst = worst.max(view(&panel).facing);
         }
-        let _ = writeln!(out, "true forearm tilt {t}\tworst back facing {worst:.1}");
+        let _ = writeln!(
+            out,
+            "true forearm tilt {tilt}\tworst back facing {worst:.1}"
+        );
     }
     crate::console::say(format_args!("{out}"));
-    if let Some(dir) = std::env::var_os("EHUD_VR_OUT") {
-        std::fs::write(std::path::Path::new(&dir).join("comfort_table.txt"), out).unwrap();
+    if let Some(directory) = std::env::var_os("EHUD_VR_OUT") {
+        std::fs::write(
+            std::path::Path::new(&directory).join("comfort_table.txt"),
+            out,
+        )
+        .unwrap();
     }
 }

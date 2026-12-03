@@ -9,71 +9,80 @@ impl History {
     }
 
     fn try_usage_start(&mut self) -> rusqlite::Result<()> {
-        let tx = self.db.transaction()?;
-        tx.execute(
+        let transaction = self.database.transaction()?;
+        transaction.execute(
             "INSERT INTO usage_cursor (name, n) \
              SELECT name, upto + (name < (SELECT MAX(name) FROM logs)) FROM log_ends WHERE true \
              ON CONFLICT (name) DO UPDATE SET n = MAX(n, excluded.n)",
             [],
         )?;
-        tx.execute(
+        transaction.execute(
             "INSERT INTO usage_cursor (name, n) \
              SELECT '#party', COALESCE(MAX(seq), 0) FROM party_saves WHERE true \
              ON CONFLICT (name) DO UPDATE SET n = MAX(n, excluded.n)",
             [],
         )?;
-        tx.execute(
+        transaction.execute(
             "INSERT OR REPLACE INTO usage_floor (name, n) \
              SELECT name, n FROM usage_cursor WHERE name NOT IN ('', '#party')",
             [],
         )?;
-        tx.execute(
+        transaction.execute(
             "INSERT OR REPLACE INTO meta (key, value) \
              SELECT 'party_floor', COALESCE(MAX(end_ts), 0) FROM logs",
             [],
         )?;
-        tx.execute(
+        transaction.execute(
             "INSERT INTO usage_cursor (name, n) \
              SELECT '', MAX(COALESCE((SELECT MAX(at) FROM party_fights), 0), \
                  COALESCE((SELECT MAX(end_ts) FROM logs), 0)) WHERE true \
              ON CONFLICT (name) DO UPDATE SET n = MAX(n, excluded.n)",
             [],
         )?;
-        tx.commit()
+        transaction.commit()
     }
 
     pub(crate) fn log_ends(&self) -> Vec<(String, u64)> {
-        let Ok(mut q) = self
-            .db
+        let Ok(mut query) = self
+            .database
             .prepare("SELECT name, upto FROM log_ends ORDER BY name")
         else {
             return Vec::new();
         };
-        q.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.cast_unsigned())))
+        query
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get::<_, i64>(1)?.cast_unsigned()))
+            })
             .map_or_default(|rows| rows.flatten().collect())
     }
 
     pub(crate) fn usage_cursors(&self) -> HashMap<String, u64> {
-        let Ok(mut q) = self.db.prepare("SELECT name, n FROM usage_cursor") else {
+        let Ok(mut query) = self.database.prepare("SELECT name, n FROM usage_cursor") else {
             return HashMap::new();
         };
-        q.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.cast_unsigned())))
+        query
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get::<_, i64>(1)?.cast_unsigned()))
+            })
             .map_or_default(|rows| rows.flatten().collect())
     }
 
     pub(crate) fn usage_floors(&self) -> HashMap<String, u64> {
-        let Ok(mut q) = self.db.prepare("SELECT name, n FROM usage_floor") else {
+        let Ok(mut query) = self.database.prepare("SELECT name, n FROM usage_floor") else {
             return HashMap::new();
         };
-        q.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.cast_unsigned())))
+        query
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get::<_, i64>(1)?.cast_unsigned()))
+            })
             .map_or_default(|rows| rows.flatten().collect())
     }
 
-    pub(crate) fn snapshot<T>(&self, f: impl FnOnce() -> T) -> T {
-        let began = self.db.execute_batch("BEGIN").is_ok();
-        let out = f();
-        if began && self.db.execute_batch("COMMIT").is_err() {
-            let _ = self.db.execute_batch("ROLLBACK");
+    pub(crate) fn snapshot<T>(&self, action: impl FnOnce() -> T) -> T {
+        let has_begun = self.database.execute_batch("BEGIN").is_ok();
+        let out = action();
+        if has_begun && self.database.execute_batch("COMMIT").is_err() {
+            let _ = self.database.execute_batch("ROLLBACK");
         }
         out
     }
@@ -83,21 +92,21 @@ impl History {
     }
 
     fn try_usage_commit(&mut self, cursors: &[(String, u64)]) -> rusqlite::Result<()> {
-        let tx = self.db.transaction()?;
+        let transaction = self.database.transaction()?;
         {
-            let mut put = tx.prepare_cached(
+            let mut put = transaction.prepare_cached(
                 "INSERT INTO usage_cursor (name, n) VALUES (?1, ?2) \
                  ON CONFLICT (name) DO UPDATE SET n = MAX(n, excluded.n)",
             )?;
-            for (name, n) in cursors {
-                put.execute(params![name, (*n).cast_signed()])?;
+            for (name, cursor) in cursors {
+                put.execute(params![name, (*cursor).cast_signed()])?;
             }
         }
-        tx.commit()
+        transaction.commit()
     }
 
-    pub(crate) fn party_saved_after(&self, seq: u64, limit: usize) -> Vec<(u64, PartyRecord)> {
-        let Ok(mut q) = self.db.prepare(
+    pub(crate) fn party_saved_after(&self, sequence: u64, limit: usize) -> Vec<(u64, PartyRecord)> {
+        let Ok(mut query) = self.database.prepare(
             "SELECT party_fights.at, boss, progress, secs, down, here, last FROM party_fights \
              JOIN (SELECT at, MAX(seq) AS last FROM party_saves GROUP BY at) AS s \
              ON s.at = party_fights.at WHERE last > ?1 AND party_fights.at > COALESCE( \
@@ -106,32 +115,33 @@ impl History {
         ) else {
             return Vec::new();
         };
-        let heads: Vec<(u64, PartyRecord)> = q
-            .query_map(params![seq.cast_signed(), crate::num::to_i64(limit)], |r| {
-                Ok((r.get::<_, i64>(6)?.cast_unsigned(), party_head(r)?))
-            })
+        let heads: Vec<(u64, PartyRecord)> = query
+            .query_map(
+                params![sequence.cast_signed(), crate::numeric::to_i64(limit)],
+                |row| Ok((row.get::<_, i64>(6)?.cast_unsigned(), party_head(row)?)),
+            )
             .map_or_default(|rows| rows.flatten().collect());
         heads
             .into_iter()
-            .map(|(seq, head)| {
+            .map(|(sequence, head)| {
                 let rows = self.party_rows(head.at, "slot");
-                (seq, PartyRecord { rows, ..head })
+                (sequence, PartyRecord { rows, ..head })
             })
             .collect()
     }
 
     pub(crate) fn known_names(&self) -> (Vec<String>, Vec<String>) {
-        let mut me = Vec::new();
+        let mut own_names = Vec::new();
         let mut names = Vec::new();
-        if let Ok(mut q) = self.db.prepare(
+        if let Ok(mut query) = self.database.prepare(
             "SELECT text FROM msgs WHERE text LIKE 'User Authenticated: %' \
              OR text LIKE '[Behaviour] OnPlayerJoined %' OR text LIKE '[Behaviour] OnPlayerLeft %' \
              OR text LIKE 'ownership of % transferred to %'",
-        ) && let Ok(rows) = q.query_map([], |r| r.get::<_, String>(0))
+        ) && let Ok(rows) = query.query_map([], |row| row.get::<_, String>(0))
         {
-            for msg in rows.flatten() {
-                match crate::game::event::parse_msg(&msg) {
-                    Some(Event::SelfName { name, .. }) => me.push(name),
+            for message in rows.flatten() {
+                match crate::game::event::parse_message(&message) {
+                    Some(Event::SelfName { name, .. }) => own_names.push(name),
                     Some(
                         Event::PlayerJoined { name, .. }
                         | Event::PlayerLeft { name, .. }
@@ -141,44 +151,51 @@ impl History {
                 }
             }
         }
-        if let Ok(mut q) = self.db.prepare("SELECT DISTINCT name, you FROM party_rows")
-            && let Ok(rows) =
-                q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
+        if let Ok(mut query) = self
+            .database
+            .prepare("SELECT DISTINCT name, you FROM party_rows")
+            && let Ok(rows) = query.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })
         {
-            for (name, you) in rows.flatten() {
-                if you {
-                    me.push(name);
+            for (name, is_local_player) in rows.flatten() {
+                if is_local_player {
+                    own_names.push(name);
                 } else {
                     names.push(name);
                 }
             }
         }
-        me.sort();
-        me.dedup();
+        own_names.sort();
+        own_names.dedup();
         names.sort();
         names.dedup();
-        names.retain(|n| me.binary_search(n).is_err());
-        (me, names)
+        names.retain(|known| own_names.binary_search(known).is_err());
+        (own_names, names)
     }
 
     pub(crate) fn salt(&self) -> String {
         let found = self
-            .db
-            .query_row("SELECT value FROM meta WHERE key = 'salt'", [], |r| {
-                r.get::<_, String>(0)
+            .database
+            .query_row("SELECT value FROM meta WHERE key = 'salt'", [], |row| {
+                row.get::<_, String>(0)
             })
             .ok();
         if let Some(salt) = found {
             return salt;
         }
-        let salt = format!("{:016x}{:016x}", crate::relay::rand(), crate::relay::rand());
-        let _ = self.db.execute(
+        let salt = format!(
+            "{:016x}{:016x}",
+            crate::relay::random(),
+            crate::relay::random()
+        );
+        let _ = self.database.execute(
             "INSERT OR IGNORE INTO meta (key, value) VALUES ('salt', ?1)",
             [&salt],
         );
-        self.db
-            .query_row("SELECT value FROM meta WHERE key = 'salt'", [], |r| {
-                r.get(0)
+        self.database
+            .query_row("SELECT value FROM meta WHERE key = 'salt'", [], |row| {
+                row.get(0)
             })
             .unwrap_or(salt)
     }

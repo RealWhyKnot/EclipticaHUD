@@ -5,10 +5,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 pub(crate) const VERSION: &str = match option_env!("EHUD_VERSION") {
-    Some(v) => v,
+    Some(version) => version,
     None => "dev",
 };
-pub(crate) const REPO: &str = "RealWhyKnot/EclipticaHUD";
+pub(crate) const REPOSITORY: &str = "RealWhyKnot/EclipticaHUD";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CHECK_RETRY_SECS: [u64; 4] = [10, 60, 300, 900];
 const FETCH_RETRY_SECS: [u64; 3] = [5, 20, 60];
@@ -47,13 +47,13 @@ fn status() -> std::sync::MutexGuard<'static, Status> {
 pub(crate) fn badge() -> Badge {
     match &*status() {
         Status::Idle => Badge::None,
-        Status::Available(i) => Badge::Ready(i.tag.clone()),
-        Status::Installing(t) | Status::Restart(t) => Badge::Installing(t.clone()),
-        Status::Failed(i) => Badge::Failed(i.tag.clone()),
+        Status::Available(info) => Badge::Ready(info.tag.clone()),
+        Status::Installing(tag) | Status::Restart(tag) => Badge::Installing(tag.clone()),
+        Status::Failed(info) => Badge::Failed(info.tag.clone()),
     }
 }
 
-pub(crate) fn restart_pending() -> bool {
+pub(crate) fn is_restart_pending() -> bool {
     matches!(*status(), Status::Restart(_))
 }
 
@@ -71,20 +71,22 @@ pub(crate) fn spawn_check(skipped: Option<String>) {
         let found = retry(&CHECK_RETRY_SECS, std::thread::sleep, check)
             .ok()
             .flatten();
-        if let Some(info) = found.filter(|i| Some(&i.tag) != skipped.as_ref()) {
+        if let Some(info) = found.filter(|candidate| Some(&candidate.tag) != skipped.as_ref()) {
             *status() = Status::Available(info);
         }
     });
 }
 
 pub(crate) fn spawn_install() {
-    let mut s = status();
-    let (next, info) = match std::mem::replace(&mut *s, Status::Idle) {
-        Status::Available(i) | Status::Failed(i) => (Status::Installing(i.tag.clone()), Some(i)),
+    let mut current = status();
+    let (next, info) = match std::mem::replace(&mut *current, Status::Idle) {
+        Status::Available(available) | Status::Failed(available) => {
+            (Status::Installing(available.tag.clone()), Some(available))
+        }
         other => (other, None),
     };
-    *s = next;
-    drop(s);
+    *current = next;
+    drop(current);
     let Some(info) = info else {
         return;
     };
@@ -99,11 +101,11 @@ pub(crate) fn spawn_install() {
 }
 
 pub(crate) fn skip() -> Option<String> {
-    let mut s = status();
-    match std::mem::replace(&mut *s, Status::Idle) {
-        Status::Available(i) | Status::Failed(i) => Some(i.tag),
+    let mut current = status();
+    match std::mem::replace(&mut *current, Status::Idle) {
+        Status::Available(info) | Status::Failed(info) => Some(info.tag),
         other => {
-            *s = other;
+            *current = other;
             None
         }
     }
@@ -118,15 +120,15 @@ pub(crate) fn relaunch() {
 fn retry<T>(
     delays: &[u64],
     mut sleep: impl FnMut(Duration),
-    mut op: impl FnMut() -> Result<T, ()>,
+    mut operation: impl FnMut() -> Result<T, ()>,
 ) -> Result<T, ()> {
     for &secs in delays {
-        if let Ok(v) = op() {
-            return Ok(v);
+        if let Ok(value) = operation() {
+            return Ok(value);
         }
         sleep(Duration::from_secs(secs));
     }
-    op()
+    operation()
 }
 
 fn check() -> Result<Option<UpdateInfo>, ()> {
@@ -143,35 +145,39 @@ fn check() -> Result<Option<UpdateInfo>, ()> {
             "Accept: application/vnd.github+json",
             "-A",
             concat!("EclipticaHUD/", env!("CARGO_PKG_VERSION")),
-            &format!("https://api.github.com/repos/{REPO}/releases/latest"),
+            &format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),
         ],
     )
     .ok_or(())?;
     let tag = json_str(&body, "tag_name").ok_or(())?;
-    if parse_version(&tag).is_none_or(|v| v <= own) {
+    if parse_version(&tag).is_none_or(|version| version <= own) {
         return Ok(None);
     }
-    let (url, digest) = pick_exe_asset(&body).ok_or(())?;
+    let (url, digest) = pick_executable_asset(&body).ok_or(())?;
     Ok(Some(UpdateInfo { tag, url, digest }))
 }
 
-fn fetch(info: &UpdateInfo, tmp: &Path) -> Result<(), ()> {
-    let fetched = sys_cmd("curl.exe")
+fn fetch(info: &UpdateInfo, temporary_path: &Path) -> Result<(), ()> {
+    let fetched = system_command("curl.exe")
         .args(["-fsL", "--max-time", "600", "-o"])
-        .arg(tmp)
+        .arg(temporary_path)
         .arg(&info.url)
         .status()
-        .is_ok_and(|s| s.success());
-    if fetched && sha256(tmp).as_deref() == Some(&info.digest.to_ascii_lowercase()) {
+        .is_ok_and(|exit_status| exit_status.success());
+    if fetched && sha256(temporary_path).as_deref() == Some(&info.digest.to_ascii_lowercase()) {
         return Ok(());
     }
-    let _ = std::fs::remove_file(tmp);
+    let _ = std::fs::remove_file(temporary_path);
     Err(())
 }
 
 fn install(info: &UpdateInfo) -> bool {
-    let tmp = std::env::temp_dir().join(format!("ecliptica-hud-{}.exe", info.tag));
-    if retry(&FETCH_RETRY_SECS, std::thread::sleep, || fetch(info, &tmp)).is_err() {
+    let temporary_path = std::env::temp_dir().join(format!("ecliptica-hud-{}.exe", info.tag));
+    if retry(&FETCH_RETRY_SECS, std::thread::sleep, || {
+        fetch(info, &temporary_path)
+    })
+    .is_err()
+    {
         return false;
     }
     let Ok(exe) = std::env::current_exe() else {
@@ -182,26 +188,26 @@ fn install(info: &UpdateInfo) -> bool {
     if std::fs::rename(&exe, &old).is_err() {
         return false;
     }
-    if std::fs::copy(&tmp, &exe).is_err() {
+    if std::fs::copy(&temporary_path, &exe).is_err() {
         let _ = std::fs::rename(&old, &exe);
         return false;
     }
-    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&temporary_path);
     true
 }
 
-pub(crate) fn sys_cmd(exe: &str) -> Command {
+pub(crate) fn system_command(exe: &str) -> Command {
     let path = match std::env::var_os("SystemRoot") {
         Some(root) => PathBuf::from(root).join("System32").join(exe),
         None => PathBuf::from(exe),
     };
-    let mut cmd = Command::new(path);
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd
+    let mut command = Command::new(path);
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
 }
 
 fn run_capture(exe: &str, args: &[&str]) -> Option<String> {
-    let out = sys_cmd(exe).args(args).output().ok()?;
+    let out = system_command(exe).args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -209,7 +215,7 @@ fn run_capture(exe: &str, args: &[&str]) -> Option<String> {
 }
 
 fn sha256(path: &Path) -> Option<String> {
-    let out = sys_cmd("certutil.exe")
+    let out = system_command("certutil.exe")
         .arg("-hashfile")
         .arg(path)
         .arg("SHA256")
@@ -220,29 +226,36 @@ fn sha256(path: &Path) -> Option<String> {
     }
     String::from_utf8_lossy(&out.stdout)
         .split_whitespace()
-        .find(|t| t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit()))
+        .find(|token| {
+            token.len() == 64 && token.chars().all(|character| character.is_ascii_hexdigit())
+        })
         .map(str::to_ascii_lowercase)
 }
 
-fn parse_version(s: &str) -> Option<[u64; 4]> {
-    let s = s.trim_start_matches(['v', 'V']);
-    let s = s.split('-').next()?;
-    let mut it = s.split('.').map(|p| p.parse().ok());
-    let v = [it.next()??, it.next()??, it.next()??, it.next()??];
-    if it.next().is_some() {
+fn parse_version(text: &str) -> Option<[u64; 4]> {
+    let text = text.trim_start_matches(['v', 'V']);
+    let text = text.split('-').next()?;
+    let mut parts = text.split('.').map(|part| part.parse().ok());
+    let version = [
+        parts.next()??,
+        parts.next()??,
+        parts.next()??,
+        parts.next()??,
+    ];
+    if parts.next().is_some() {
         return None;
     }
-    Some(v)
+    Some(version)
 }
 
 pub(crate) fn json_str(body: &str, key: &str) -> Option<String> {
-    let pat = format!("\"{key}\":");
-    let i = body.find(&pat)? + pat.len();
-    let rest = body[i..].trim_start().strip_prefix('"')?;
+    let pattern = format!("\"{key}\":");
+    let start = body.find(&pattern)? + pattern.len();
+    let rest = body[start..].trim_start().strip_prefix('"')?;
     let mut out = String::new();
     let mut chars = rest.chars();
-    while let Some(c) = chars.next() {
-        match c {
+    while let Some(character) = chars.next() {
+        match character {
             '"' => return Some(out),
             '\\' => match chars.next()? {
                 'n' => out.push('\n'),
@@ -256,34 +269,36 @@ pub(crate) fn json_str(body: &str, key: &str) -> Option<String> {
                 }
                 other => out.push(other),
             },
-            c => out.push(c),
+            character => out.push(character),
         }
     }
     None
 }
 
-fn pick_exe_asset(body: &str) -> Option<(String, String)> {
+fn pick_executable_asset(body: &str) -> Option<(String, String)> {
     let mut digest: Option<String> = None;
-    let mut pos = 0;
+    let mut position = 0;
     loop {
-        let d = body[pos..].find("\"digest\":");
-        let u = body[pos..].find("\"browser_download_url\":");
-        match (d, u) {
-            (Some(di), ui) if ui.is_none_or(|ui| di < ui) => {
-                digest = json_str(&body[pos + di..], "digest");
-                pos += di + 9;
+        let digest_at = body[position..].find("\"digest\":");
+        let url_at = body[position..].find("\"browser_download_url\":");
+        match (digest_at, url_at) {
+            (Some(digest_index), url_index)
+                if url_index.is_none_or(|url_index| digest_index < url_index) =>
+            {
+                digest = json_str(&body[position + digest_index..], "digest");
+                position += digest_index + 9;
             }
-            (_, Some(ui)) => {
-                let url = json_str(&body[pos + ui..], "browser_download_url")?;
+            (_, Some(url_index)) => {
+                let url = json_str(&body[position + url_index..], "browser_download_url")?;
                 if std::path::Path::new(&url)
                     .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
                 {
                     let sha = digest.take()?.strip_prefix("sha256:")?.to_string();
                     return Some((url, sha));
                 }
                 digest = None;
-                pos += ui + 23;
+                position += url_index + 23;
             }
             _ => return None,
         }
@@ -333,7 +348,7 @@ mod tests {
             "\"browser_download_url\":\"https://x/ecliptica-hud-2026.9.9.1.exe\"}]}"
         );
         assert_eq!(json_str(body, "tag_name").as_deref(), Some("v2026.9.9.1"));
-        let (url, sha) = pick_exe_asset(body).unwrap();
+        let (url, sha) = pick_executable_asset(body).unwrap();
         assert_eq!(url, "https://x/ecliptica-hud-2026.9.9.1.exe");
         assert_eq!(
             sha,
@@ -347,7 +362,7 @@ mod tests {
         let mut calls = 0;
         let out = retry(
             &[1, 2, 3],
-            |d| slept.push(d.as_secs()),
+            |delay| slept.push(delay.as_secs()),
             || {
                 calls += 1;
                 if calls < 3 { Err(()) } else { Ok(calls) }
@@ -363,7 +378,7 @@ mod tests {
         let mut calls = 0;
         let out: Result<(), ()> = retry(
             &[1, 2],
-            |d| slept.push(d.as_secs()),
+            |delay| slept.push(delay.as_secs()),
             || {
                 calls += 1;
                 Err(())
@@ -388,6 +403,6 @@ mod tests {
             "{\"assets\":[{\"name\":\"e.exe\",\"digest\":null,",
             "\"browser_download_url\":\"https://x/e.exe\"}]}"
         );
-        assert_eq!(pick_exe_asset(body), None);
+        assert_eq!(pick_executable_asset(body), None);
     }
 }

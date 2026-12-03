@@ -1,5 +1,5 @@
 use super::tracks::{self, Track, track_for};
-use crate::game::run::{base_name, phase_num};
+use crate::game::run::{base_name, phase_number};
 use crate::game::state::{GameState, Mode};
 
 pub(crate) const FADE_IN_MS: u32 = 1000;
@@ -14,7 +14,7 @@ pub(crate) struct Scene<'a> {
     pub stage: &'a str,
     pub stage_start_timestamp: u64,
     pub progress: f32,
-    pub stage_no: Option<u32>,
+    pub stage_number: Option<u32>,
     pub boss: Option<&'a str>,
     pub is_pre_boss: bool,
     pub is_jim_phase_three_killed: bool,
@@ -23,33 +23,33 @@ pub(crate) struct Scene<'a> {
 impl<'a> Scene<'a> {
     pub(crate) fn of(state: &'a GameState, is_wanted: bool) -> Scene<'a> {
         let boss = state.boss.as_deref().filter(|_| {
-            state.mode == Mode::Stage && state.fight_start >= state.stage_stats.start_ts
+            state.mode == Mode::Stage && state.fight_start >= state.stage_stats.start_timestamp
         });
         let is_killed_in_last = state.last_kill.as_ref().is_some_and(|kill| {
-            kill.ts >= state.stage_stats.start_ts
+            kill.timestamp >= state.stage_stats.start_timestamp
                 && base_name(&kill.boss) == "JimBringer"
-                && phase_num(&kill.boss) == 3
+                && phase_number(&kill.boss) == 3
         });
         let is_killed_in_fight = state
             .live_run()
             .and_then(|run| run.fights.last())
             .is_some_and(|fight| {
-                !fight.lost
-                    && fight
-                        .end_ts
-                        .is_some_and(|end_timestamp| end_timestamp >= state.stage_stats.start_ts)
+                !fight.is_lost
+                    && fight.end_timestamp.is_some_and(|end_timestamp| {
+                        end_timestamp >= state.stage_stats.start_timestamp
+                    })
                     && base_name(&fight.name) == "JimBringer"
-                    && phase_num(&fight.name) == 3
+                    && phase_number(&fight.name) == 3
             });
         Scene {
-            is_wanted: is_wanted && state.in_ecliptica(),
+            is_wanted: is_wanted && state.is_in_ecliptica(),
             mode: state.mode.clone(),
             stage: &state.stage,
-            stage_start_timestamp: state.stage_stats.start_ts,
+            stage_start_timestamp: state.stage_stats.start_timestamp,
             progress: state.progress,
-            stage_no: state.stage_no,
+            stage_number: state.stage_number,
             boss,
-            is_pre_boss: state.pre_boss(),
+            is_pre_boss: state.is_pre_boss(),
             is_jim_phase_three_killed: state.mode == Mode::Stage
                 && boss.is_none()
                 && (is_killed_in_last || is_killed_in_fight),
@@ -67,7 +67,7 @@ pub(crate) struct Cue {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tier {
     Early,
-    Mid,
+    Middle,
     Late,
 }
 
@@ -85,21 +85,21 @@ fn tier_for(progress: f32, stage_no: Option<u32>) -> Tier {
     if progress <= 0.0 {
         match stage_no.unwrap_or(1) {
             0..=4 => Tier::Early,
-            5..=8 => Tier::Mid,
+            5..=8 => Tier::Middle,
             _ => Tier::Late,
         }
     } else if progress < 0.33 {
         Tier::Early
     } else if progress < 0.67 {
-        Tier::Mid
+        Tier::Middle
     } else {
         Tier::Late
     }
 }
 
 fn pick_from_pool(cursor: &mut Option<usize>, pool: &[Track], seed: u64) -> Track {
-    let index =
-        cursor.unwrap_or_else(|| crate::num::to_usize(seed % crate::num::to_u64(pool.len())));
+    let index = cursor
+        .unwrap_or_else(|| crate::numeric::to_usize(seed % crate::numeric::to_u64(pool.len())));
     *cursor = Some((index + 1) % pool.len());
     pool[index]
 }
@@ -114,7 +114,7 @@ pub(crate) struct Director {
     stage_key: Option<(u64, String)>,
     stage_track: Option<Track>,
     early_cursor: Option<usize>,
-    mid_cursor: Option<usize>,
+    middle_cursor: Option<usize>,
     late_cursor: Option<usize>,
 }
 
@@ -148,15 +148,15 @@ impl Director {
                             *start_timestamp == scene.stage_start_timestamp && name == scene.stage
                         });
                 if !is_current_stage || self.stage_track.is_none() {
-                    let chosen = match tier_for(scene.progress, scene.stage_no) {
+                    let chosen = match tier_for(scene.progress, scene.stage_number) {
                         Tier::Early => pick_from_pool(
                             &mut self.early_cursor,
                             tracks::STAGE_EARLY,
                             scene.stage_start_timestamp,
                         ),
-                        Tier::Mid => pick_from_pool(
-                            &mut self.mid_cursor,
-                            tracks::STAGE_MID,
+                        Tier::Middle => pick_from_pool(
+                            &mut self.middle_cursor,
+                            tracks::STAGE_MIDDLE,
                             scene.stage_start_timestamp,
                         ),
                         Tier::Late => pick_from_pool(
@@ -196,7 +196,7 @@ impl Director {
                 Mode::Stage => {
                     if let Some(name) = scene.boss {
                         self.intermission_track = None;
-                        let (base, phase) = (base_name(name), phase_num(name));
+                        let (base, phase) = (base_name(name), phase_number(name));
                         if self.base.as_deref() == Some(base) {
                             self.phase = self.phase.max(phase);
                         } else {
@@ -342,7 +342,7 @@ mod tests {
             .cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade")
             .expect("stage music starts");
         assert_eq!(stage_cue.fade_ms, FADE_IN_MS);
-        assert!(tracks::STAGE_MID.contains(&stage_cue.track.expect("mid stage track")));
+        assert!(tracks::STAGE_MIDDLE.contains(&stage_cue.track.expect("mid stage track")));
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
             Some(play(corus_phase_one(), CROSSFADE_MS))
@@ -395,7 +395,7 @@ mod tests {
             stage: "OuterHeven",
             stage_start_timestamp: 0,
             progress: 0.4,
-            stage_no: Some(1),
+            stage_number: Some(1),
             boss: Some("CorusPhase2"),
             is_pre_boss: false,
             is_jim_phase_three_killed: false,
@@ -527,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn stage_tiers_pick_early_mid_late_and_avoid_repeats_within_tier() {
+    fn stage_tiers_pick_early_middle_late_and_avoid_repeats_within_tier() {
         let mut feed = Feed::new();
         assert_eq!(feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
         let early_one = feed
@@ -549,11 +549,11 @@ mod tests {
         assert!(tracks::STAGE_EARLY.contains(&early_two));
         assert_ne!(early_one, early_two);
 
-        let mid_cue = feed
+        let middle_cue = feed
             .cue("ECLIPTICA - now in stage: Stage_C on phase: 0.4 as class: Blade")
             .expect("stage 5 starts");
-        assert_eq!(mid_cue.fade_ms, CROSSFADE_MS);
-        assert!(tracks::STAGE_MID.contains(&mid_cue.track.expect("mid track")));
+        assert_eq!(middle_cue.fade_ms, CROSSFADE_MS);
+        assert!(tracks::STAGE_MIDDLE.contains(&middle_cue.track.expect("mid track")));
 
         let late_cue = feed
             .cue("ECLIPTICA - now in stage: Stage_D on phase: 0.8 as class: Blade")
@@ -615,7 +615,7 @@ mod tests {
             stage: "OuterHeven",
             stage_start_timestamp: 100,
             progress: 0.4,
-            stage_no: Some(5),
+            stage_number: Some(5),
             boss: None,
             is_pre_boss: true,
             is_jim_phase_three_killed: false,

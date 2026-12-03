@@ -7,20 +7,26 @@ fn header() -> Header {
         name: "Bear Hands".into(),
         party: 3,
         room: "0123456789abcdef0123456789abcdef".into(),
-        share_name: true,
+        should_share_name: true,
     }
 }
 
-fn lines(msgs: &[&str]) -> Vec<(u64, String)> {
-    msgs.iter()
+fn lines(messages: &[&str]) -> Vec<(u64, String)> {
+    messages
+        .iter()
         .enumerate()
-        .map(|(i, m)| (1_790_000_000 + crate::num::to_u64(i), m.to_string()))
+        .map(|(index, message)| {
+            (
+                1_790_000_000 + crate::numeric::to_u64(index),
+                message.to_string(),
+            )
+        })
         .collect()
 }
 
 #[test]
 fn streams_only_fight_lines() {
-    for m in [
+    for message in [
         "ECLIPTICA - now fighting boss: Nan(Clone) on phase: 0.25",
         "Dealing 120 STRIKE damage",
         "damage has been taken: 50, from source: attack_Spit",
@@ -33,9 +39,9 @@ fn streams_only_fight_lines() {
         "[Behaviour] OnLeftRoom",
         "VRCApplication: HandleApplicationQuit at 12",
     ] {
-        assert!(streams(m), "{m}");
+        assert!(is_streamed(message), "{message}");
     }
-    for m in [
+    for message in [
         "[Behaviour] OnPlayerJoined Bear Hands (usr_1234)",
         "[Behaviour] Joining wrld_abc:123~private(usr_1)",
         "ownership of Thing transferred to Bear Hands",
@@ -43,36 +49,49 @@ fn streams_only_fight_lines() {
         "User Authenticated: Bear Hands (usr_1)",
         "Removed player Bear Hands",
     ] {
-        assert!(!streams(m), "{m}");
+        assert!(!is_streamed(message), "{message}");
     }
 }
 
 #[test]
 fn body_has_header_labels_and_lines() {
-    let l = lines(&[
+    let log_lines = lines(&[
         "ECLIPTICA - now fighting boss: FlyLord(Clone) on phase: 0.25",
         "Dealing 5 STRIKE damage",
         "ECLIPTICA - now fighting boss: FlyLordPhase2(Clone) on phase: 0.25",
     ]);
-    let b = body(KEY, "00112233aabbccdd", 7, 1_790_000_003_250, &header(), &l);
+    let body_text = body(
+        KEY,
+        "00112233aabbccdd",
+        7,
+        1_790_000_003_250,
+        &header(),
+        &log_lines,
+    );
     let want = format!(
         "eboard 2\nkey {KEY}\nname Bear Hands\nstream 00112233aabbccdd\nseq 7\nnow 1790000003250\nparty 3\nroom 0123456789abcdef0123456789abcdef\nshare name\nlabel FlyLord\tBeelzebub\n1790000000\tECLIPTICA - now fighting boss: FlyLord(Clone) on phase: 0.25\n1790000001\tDealing 5 STRIKE damage\n1790000002\tECLIPTICA - now fighting boss: FlyLordPhase2(Clone) on phase: 0.25\n"
     );
-    assert_eq!(b, want);
+    assert_eq!(body_text, want);
 }
 
 #[test]
 fn the_name_is_shared_only_when_asked() {
-    let l = lines(&["Dealing 5 STRIKE damage"]);
-    let shared = body(KEY, "00112233aabbccdd", 0, 1, &header(), &l);
-    assert_eq!(shared.lines().filter(|l| *l == "share name").count(), 1);
+    let log_lines = lines(&["Dealing 5 STRIKE damage"]);
+    let shared = body(KEY, "00112233aabbccdd", 0, 1, &header(), &log_lines);
+    assert_eq!(
+        shared
+            .lines()
+            .filter(|log_lines| *log_lines == "share name")
+            .count(),
+        1
+    );
     let quiet = Header {
-        share_name: false,
+        should_share_name: false,
         ..header()
     };
-    let b = body(KEY, "00112233aabbccdd", 0, 1, &quiet, &l);
-    assert!(!b.contains("share name"), "{b}");
-    assert_eq!(b, shared.replace("share name\n", ""));
+    let body_text = body(KEY, "00112233aabbccdd", 0, 1, &quiet, &log_lines);
+    assert!(!body_text.contains("share name"), "{body_text}");
+    assert_eq!(body_text, shared.replace("share name\n", ""));
 }
 
 #[test]
@@ -97,15 +116,26 @@ fn unknown_bosses_still_get_a_label() {
 
 #[test]
 fn oversized_text_is_trimmed() {
-    let h = Header {
+    let custom_header = Header {
         name: "x".repeat(500),
         ..header()
     };
     let long = format!("Dealing {} STRIKE damage", "9".repeat(5000));
-    let b = body(KEY, "00112233aabbccdd", 0, 1, &h, &[(1, clean(&long))]);
-    let name = b.lines().nth(2).unwrap();
+    let body_text = body(
+        KEY,
+        "00112233aabbccdd",
+        0,
+        1,
+        &custom_header,
+        &[(1, clean(&long))],
+    );
+    let name = body_text.lines().nth(2).unwrap();
     assert_eq!(name.chars().count(), "name ".len() + MAX_TEXT);
-    assert!(b.lines().all(|l| l.chars().count() <= MAX_MSG + 12));
+    assert!(
+        body_text
+            .lines()
+            .all(|line| line.chars().count() <= MAX_MESSAGE + 12)
+    );
     assert_eq!(
         clean("Dealing 5\u{7} STRIKE damage \r"),
         "Dealing 5  STRIKE damage"
@@ -114,54 +144,59 @@ fn oversized_text_is_trimmed() {
 
 #[test]
 fn old_lines_are_not_sent() {
-    assert!(fresh(1000, 1060));
-    assert!(!fresh(1000, 1061));
+    assert!(is_fresh(1000, 1060));
+    assert!(!is_fresh(1000, 1061));
 }
 
 #[test]
-fn chunks_once_a_second_with_rising_seq() {
-    let mut o = Outbox::default();
-    let t = Instant::now();
-    o.push(lines(&["Dealing 1 STRIKE damage"]));
-    o.flush(KEY, header, 1, t);
-    o.push(lines(&["Dealing 2 STRIKE damage"]));
-    o.flush(KEY, header, 2, t + Duration::from_millis(400));
-    assert_eq!(o.queue.len(), 1);
-    o.flush(KEY, header, 3, t + Duration::from_millis(1000));
-    assert_eq!(o.queue.len(), 2);
-    assert!(o.queue[0].contains("\nseq 0\n"));
-    assert!(o.queue[1].contains("\nseq 1\n"));
-    assert!(o.queue[1].contains("Dealing 2"));
-    o.flush(KEY, header, 4, t + Duration::from_secs(5));
-    assert_eq!(o.queue.len(), 2);
+fn chunks_once_a_second_with_rising_sequence() {
+    let mut outbox = Outbox::default();
+    let start = Instant::now();
+    outbox.push(lines(&["Dealing 1 STRIKE damage"]));
+    outbox.flush(KEY, header, 1, start);
+    outbox.push(lines(&["Dealing 2 STRIKE damage"]));
+    outbox.flush(KEY, header, 2, start + Duration::from_millis(400));
+    assert_eq!(outbox.queue.len(), 1);
+    outbox.flush(KEY, header, 3, start + Duration::from_millis(1000));
+    assert_eq!(outbox.queue.len(), 2);
+    assert!(outbox.queue[0].contains("\nseq 0\n"));
+    assert!(outbox.queue[1].contains("\nseq 1\n"));
+    assert!(outbox.queue[1].contains("Dealing 2"));
+    outbox.flush(KEY, header, 4, start + Duration::from_secs(5));
+    assert_eq!(outbox.queue.len(), 2);
 }
 
 #[test]
 fn big_bursts_split_into_several_chunks() {
-    let mut o = Outbox::default();
-    o.push(
-        (0..crate::num::to_u64(MAX_LINES) + 5).map(|i| (i, "Dealing 1 STRIKE damage".to_string())),
+    let mut outbox = Outbox::default();
+    outbox.push(
+        (0..crate::numeric::to_u64(MAX_LINES) + 5)
+            .map(|index| (index, "Dealing 1 STRIKE damage".to_string())),
     );
-    o.flush(KEY, header, 1, Instant::now());
-    assert_eq!(o.queue.len(), 2);
+    outbox.flush(KEY, header, 1, Instant::now());
+    assert_eq!(outbox.queue.len(), 2);
     assert_eq!(
-        o.queue[1].lines().filter(|l| l.contains("Dealing")).count(),
+        outbox.queue[1]
+            .lines()
+            .filter(|line| line.contains("Dealing"))
+            .count(),
         5
     );
 }
 
 #[test]
 fn wide_lines_split_by_size() {
-    let mut o = Outbox::default();
-    let wide = clean(&"Ω".repeat(MAX_MSG + 50));
-    o.push((0..1000).map(|i| (i, wide.clone())));
-    o.flush(KEY, header, 1, Instant::now());
-    assert!(o.queue.len() >= 10);
-    assert!(o.queue.iter().all(|b| b.len() <= 256 * 1024));
+    let mut outbox = Outbox::default();
+    let wide = clean(&"Ω".repeat(MAX_MESSAGE + 50));
+    outbox.push((0..1000).map(|index| (index, wide.clone())));
+    outbox.flush(KEY, header, 1, Instant::now());
+    assert!(outbox.queue.len() >= 10);
+    assert!(outbox.queue.iter().all(|batch| batch.len() <= 256 * 1024));
     assert_eq!(
-        o.queue
+        outbox
+            .queue
             .iter()
-            .map(|b| b.lines().filter(|l| l.contains('Ω')).count())
+            .map(|batch| batch.lines().filter(|line| line.contains('Ω')).count())
             .sum::<usize>(),
         1000
     );
@@ -169,115 +204,115 @@ fn wide_lines_split_by_size() {
 
 #[test]
 fn header_is_built_only_when_a_chunk_is_due() {
-    let mut o = Outbox::default();
-    let t = Instant::now();
+    let mut outbox = Outbox::default();
+    let start = Instant::now();
     let mut built = 0;
-    o.flush(
+    outbox.flush(
         KEY,
         || {
             built += 1;
             header()
         },
         1,
-        t,
+        start,
     );
-    o.push(lines(&["Dealing 1 STRIKE damage"]));
-    o.flush(
+    outbox.push(lines(&["Dealing 1 STRIKE damage"]));
+    outbox.flush(
         KEY,
         || {
             built += 1;
             header()
         },
         1,
-        t,
+        start,
     );
-    o.push(lines(&["Dealing 2 STRIKE damage"]));
-    o.flush(
+    outbox.push(lines(&["Dealing 2 STRIKE damage"]));
+    outbox.flush(
         KEY,
         || {
             built += 1;
             header()
         },
         2,
-        t + Duration::from_millis(300),
+        start + Duration::from_millis(300),
     );
     assert_eq!(built, 1);
 }
 
 #[test]
 fn no_name_means_nothing_is_sent() {
-    let mut o = Outbox::default();
-    o.push(lines(&["Dealing 1 STRIKE damage"]));
-    let h = Header {
+    let mut outbox = Outbox::default();
+    outbox.push(lines(&["Dealing 1 STRIKE damage"]));
+    let custom_header = Header {
         name: String::new(),
         ..header()
     };
-    o.flush(KEY, || h, 1, Instant::now());
-    assert!(o.queue.is_empty());
-    assert_eq!(o.lines.len(), 0);
+    outbox.flush(KEY, || custom_header, 1, Instant::now());
+    assert!(outbox.queue.is_empty());
+    assert_eq!(outbox.lines.len(), 0);
 }
 
 #[test]
 fn failed_sends_retry_the_same_chunk_with_backoff() {
-    let mut o = Outbox::default();
-    o.push(lines(&["Dealing 1 STRIKE damage"]));
-    o.flush(KEY, header, 1, Instant::now());
-    let Some(Job::Send(first)) = o.job(true) else {
+    let mut outbox = Outbox::default();
+    outbox.push(lines(&["Dealing 1 STRIKE damage"]));
+    outbox.flush(KEY, header, 1, Instant::now());
+    let Some(Job::Send(first)) = outbox.job(true) else {
         panic!("no job")
     };
     let waits: Vec<_> = (0..5)
-        .map(|_| o.done(&Job::Send(first.clone()), Reply::Retry))
+        .map(|_| outbox.done(&Job::Send(first.clone()), Reply::Retry))
         .collect();
     assert_eq!(
         waits
             .iter()
-            .map(|w| w.1.unwrap().as_secs())
+            .map(|wait| wait.1.unwrap().as_secs())
             .collect::<Vec<_>>(),
         vec![1, 2, 4, 8, 8]
     );
-    assert!(waits.iter().all(|w| w.0 == FAILING));
-    let Some(Job::Send(again)) = o.job(true) else {
+    assert!(waits.iter().all(|wait| wait.0 == FAILING));
+    let Some(Job::Send(again)) = outbox.job(true) else {
         panic!("no job")
     };
     assert_eq!(again, first);
-    assert_eq!(o.done(&Job::Send(again), Reply::Done), (OK, None));
-    assert!(o.job(true).is_none());
+    assert_eq!(outbox.done(&Job::Send(again), Reply::Done), (OK, None));
+    assert!(outbox.job(true).is_none());
 }
 
 #[test]
 fn taken_name_is_reported() {
-    let mut o = Outbox::default();
-    o.push(lines(&["Dealing 1 STRIKE damage"]));
-    o.flush(KEY, header, 1, Instant::now());
-    let job = o.job(true).unwrap();
-    assert_eq!(o.done(&job, reply(Some(409))), (TAKEN, None));
-    assert!(o.job(true).is_none());
+    let mut outbox = Outbox::default();
+    outbox.push(lines(&["Dealing 1 STRIKE damage"]));
+    outbox.flush(KEY, header, 1, Instant::now());
+    let job = outbox.job(true).unwrap();
+    assert_eq!(outbox.done(&job, reply(Some(409))), (TAKEN, None));
+    assert!(outbox.job(true).is_none());
 }
 
 #[test]
 fn long_outage_starts_a_new_stream() {
-    let mut o = Outbox::default();
-    let first = o.stream.clone();
-    let t = Instant::now();
-    for i in 0..=crate::num::to_u64(MAX_QUEUE) {
-        o.push(lines(&["Dealing 1 STRIKE damage"]));
-        o.flush(KEY, header, i, t + Duration::from_secs(i));
+    let mut outbox = Outbox::default();
+    let first = outbox.stream.clone();
+    let start = Instant::now();
+    for index in 0..=crate::numeric::to_u64(MAX_QUEUE) {
+        outbox.push(lines(&["Dealing 1 STRIKE damage"]));
+        outbox.flush(KEY, header, index, start + Duration::from_secs(index));
     }
-    assert!(o.queue.is_empty());
-    assert_ne!(o.stream, first);
-    assert_eq!(o.seq, 0);
+    assert!(outbox.queue.is_empty());
+    assert_ne!(outbox.stream, first);
+    assert_eq!(outbox.sequence, 0);
 }
 
 #[test]
 fn forget_wins_and_clears_the_queue() {
-    let mut o = Outbox::default();
-    o.push(lines(&["Dealing 1 STRIKE damage"]));
-    o.flush(KEY, header, 1, Instant::now());
-    o.forget();
-    assert!(matches!(o.job(false), Some(Job::Forget)));
-    assert!(o.queue.is_empty());
-    o.done(&Job::Forget, Reply::Done);
-    assert!(o.job(false).is_none());
+    let mut outbox = Outbox::default();
+    outbox.push(lines(&["Dealing 1 STRIKE damage"]));
+    outbox.flush(KEY, header, 1, Instant::now());
+    outbox.forget();
+    assert!(matches!(outbox.job(false), Some(Job::Forget)));
+    assert!(outbox.queue.is_empty());
+    outbox.done(&Job::Forget, Reply::Done);
+    assert!(outbox.job(false).is_none());
     assert_eq!(forget_body(KEY), format!("eboard 2\nkey {KEY}\nforget\n"));
 }
 
@@ -293,10 +328,10 @@ fn replies_map_to_outcomes() {
 
 #[test]
 fn keys_and_stream_ids_are_random_hex() {
-    let a = new_key();
-    assert!(valid_key(&a));
-    assert_ne!(a, new_key());
-    let s = random_hex(8);
-    assert_eq!(s.len(), 16);
-    assert!(s.bytes().all(|b| b.is_ascii_hexdigit()));
+    let key = new_key();
+    assert!(is_valid_key(&key));
+    assert_ne!(key, new_key());
+    let hex = random_hex(8);
+    assert_eq!(hex.len(), 16);
+    assert!(hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
 }

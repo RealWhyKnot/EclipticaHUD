@@ -1,44 +1,48 @@
-use super::MAX_STR;
+use super::MAX_STRING;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) struct Scrub {
-    me: HashSet<String>,
+    own_names: HashSet<String>,
     names: Vec<String>,
     tags: HashMap<String, String>,
     pub salt: String,
 }
 
-fn edge(c: Option<char>) -> bool {
-    c.is_none_or(|c| !c.is_alphanumeric())
+fn is_word_edge(character: Option<char>) -> bool {
+    character.is_none_or(|character| !character.is_alphanumeric())
 }
 
-fn find_word(s: &str, name: &str, mut from: usize) -> Option<usize> {
-    let open = name.chars().next().is_some_and(char::is_alphanumeric);
-    let close = name.chars().next_back().is_some_and(char::is_alphanumeric);
-    while let Some(i) = s.get(from..)?.find(name) {
-        let at = from + i;
+fn find_word(text: &str, name: &str, mut from: usize) -> Option<usize> {
+    let is_word_start = name.chars().next().is_some_and(char::is_alphanumeric);
+    let is_word_end = name.chars().next_back().is_some_and(char::is_alphanumeric);
+    while let Some(index) = text.get(from..)?.find(name) {
+        let at = from + index;
         let end = at + name.len();
-        if (!open || edge(s[..at].chars().next_back())) && (!close || edge(s[end..].chars().next()))
+        if (!is_word_start || is_word_edge(text[..at].chars().next_back()))
+            && (!is_word_end || is_word_edge(text[end..].chars().next()))
         {
             return Some(at);
         }
-        from = at + s[at..].chars().next().map_or(1, char::len_utf8);
+        from = at + text[at..].chars().next().map_or(1, char::len_utf8);
     }
     None
 }
 
 impl Scrub {
-    pub(crate) fn new(me: &[String], others: &[String]) -> Scrub {
-        let mut names: Vec<String> = me
+    pub(crate) fn new(own_names: &[String], others: &[String]) -> Scrub {
+        let mut names: Vec<String> = own_names
             .iter()
             .chain(others)
-            .map(|n| n.trim().to_string())
-            .filter(|n| !n.is_empty())
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
             .collect();
-        names.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        names.sort_by(|left, right| right.len().cmp(&left.len()).then_with(|| left.cmp(right)));
         names.dedup();
         Scrub {
-            me: me.iter().map(|n| n.trim().to_string()).collect(),
+            own_names: own_names
+                .iter()
+                .map(|name| name.trim().to_string())
+                .collect(),
             names,
             tags: HashMap::new(),
             salt: String::new(),
@@ -51,22 +55,28 @@ impl Scrub {
 
     pub(crate) fn who(&mut self, name: &str) -> String {
         let name = name.trim();
-        if self.me.contains(name) {
+        if self.own_names.contains(name) {
             return "you".to_string();
         }
         let next = format!("P{}", self.tags.len() + 1);
         self.tags.entry(name.to_string()).or_insert(next).clone()
     }
 
-    pub(crate) fn clean(&mut self, s: &str) -> String {
-        let mut out: String = s
+    pub(crate) fn clean(&mut self, text: &str) -> String {
+        let mut out: String = text
             .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
+            .map(|character| {
+                if character.is_control() {
+                    ' '
+                } else {
+                    character
+                }
+            })
             .collect();
         let hits: Vec<String> = self
             .names
             .iter()
-            .filter(|n| out.contains(n.as_str()))
+            .filter(|found| out.contains(found.as_str()))
             .cloned()
             .collect();
         for name in hits {
@@ -80,20 +90,22 @@ impl Scrub {
         }
         out = drop_ids(&out);
         out.chars()
-            .take(MAX_STR)
+            .take(MAX_STRING)
             .collect::<String>()
             .trim()
             .to_string()
     }
 }
 
-fn drop_ids(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find("usr_") {
-        out.push_str(&rest[..i]);
+fn drop_ids(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find("usr_") {
+        out.push_str(&rest[..index]);
         out.push_str("usr");
-        rest = rest[i + 4..].trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '-');
+        rest = rest[index + 4..].trim_start_matches(|character: char| {
+            character.is_ascii_alphanumeric() || character == '-'
+        });
     }
     out.push_str(rest);
     out

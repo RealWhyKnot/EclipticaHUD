@@ -28,18 +28,18 @@ impl Visit for Message {
     }
 }
 
-impl<S: Subscriber, F: Fn(&str) + Send + Sync + 'static> Layer<S> for TextLayer<F> {
-    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+impl<Inner: Subscriber, F: Fn(&str) + Send + Sync + 'static> Layer<Inner> for TextLayer<F> {
+    fn on_event(&self, event: &Event<'_>, _: Context<'_, Inner>) {
         let mut message = Message::default();
         event.record(&mut message);
         (self.0)(&log_line(&message.0));
     }
 }
 
-fn layer<S: Subscriber + for<'span> LookupSpan<'span>>(
+fn layer<Inner: Subscriber + for<'span> LookupSpan<'span>>(
     target: &'static str,
     sink: impl Fn(&str) + Send + Sync + 'static,
-) -> impl Layer<S> {
+) -> impl Layer<Inner> {
     TextLayer(sink).with_filter(filter_fn(move |metadata| {
         metadata.target().starts_with(target)
     }))
@@ -63,13 +63,13 @@ fn append(name: &str, line: &str) {
         return;
     };
     let path = PathBuf::from(base).join("EclipticaHUD").join(name);
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
+    if std::fs::metadata(&path).is_ok_and(|metadata| metadata.len() > MAX_BYTES) {
         let _ = std::fs::remove_file(&path);
     }
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
         let secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
+            .map_or(0, |age| age.as_secs());
         let _ = writeln!(file, "{secs} {line}");
     }
 }

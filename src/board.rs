@@ -1,4 +1,4 @@
-use crate::game::event::{Event, parse_msg};
+use crate::game::event::{Event, parse_message};
 use crate::game::names::boss_name;
 use crate::game::run::base_name;
 use std::collections::{BTreeMap, VecDeque};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 const MAGIC: &str = "eboard 2";
 const MAX_TEXT: usize = 40;
-const MAX_MSG: usize = 1000;
+const MAX_MESSAGE: usize = 1000;
 const MAX_LINES: usize = 4000;
 const MAX_BYTES: usize = 200 * 1024;
 const MAX_QUEUE: usize = 900;
@@ -43,42 +43,51 @@ pub(crate) const OK: u8 = 0;
 pub(crate) const FAILING: u8 = 1;
 pub(crate) const TAKEN: u8 = 2;
 
-pub(crate) static ON: AtomicBool = AtomicBool::new(false);
+pub(crate) static IS_ENABLED: AtomicBool = AtomicBool::new(false);
 pub(crate) static STATUS: AtomicU8 = AtomicU8::new(OK);
-pub(crate) static DELETING: AtomicBool = AtomicBool::new(false);
+pub(crate) static IS_DELETING: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn streams(msg: &str) -> bool {
-    STREAM.iter().any(|p| msg.starts_with(p))
+pub(crate) fn is_streamed(message: &str) -> bool {
+    STREAM.iter().any(|prefix| message.starts_with(prefix))
 }
 
-fn clean(msg: &str) -> String {
-    msg.trim_end()
+fn clean(message: &str) -> String {
+    message
+        .trim_end()
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(MAX_MSG)
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .take(MAX_MESSAGE)
         .collect()
 }
 
-fn short(s: &str) -> String {
-    s.trim()
+fn short(text: &str) -> String {
+    text.trim()
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|character| !character.is_control())
         .take(MAX_TEXT)
         .collect::<String>()
         .trim()
         .to_string()
 }
 
-pub(crate) fn label(msg: &str) -> Option<(String, String)> {
-    let Some(Event::BossFight { name, .. }) = parse_msg(msg) else {
+pub(crate) fn label(message: &str) -> Option<(String, String)> {
+    let Some(Event::BossFight { name, .. }) = parse_message(message) else {
         return None;
     };
     let base = base_name(&name);
-    let ok = !base.is_empty()
+    let is_ok = !base.is_empty()
         && base.len() <= MAX_TEXT
-        && base.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        && base
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
     let shown = short(&boss_name(base));
-    (ok && !shown.is_empty()).then(|| (base.to_string(), shown))
+    (is_ok && !shown.is_empty()).then(|| (base.to_string(), shown))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,11 +95,11 @@ pub(crate) struct Header {
     pub name: String,
     pub party: u32,
     pub room: String,
-    pub share_name: bool,
+    pub should_share_name: bool,
 }
 
 impl Header {
-    pub(crate) fn ok(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         !self.name.is_empty() && !self.name.to_ascii_lowercase().contains("usr_")
     }
 }
@@ -100,24 +109,27 @@ pub(crate) fn body(
     stream: &str,
     seq: u64,
     now_ms: u64,
-    h: &Header,
+    header: &Header,
     lines: &[(u64, String)],
 ) -> String {
     let mut out = format!(
         "{MAGIC}\nkey {key}\nname {}\nstream {stream}\nseq {seq}\nnow {now_ms}\nparty {}\nroom {}\n",
-        short(&h.name),
-        h.party.max(1),
-        h.room
+        short(&header.name),
+        header.party.max(1),
+        header.room
     );
-    if h.share_name {
+    if header.should_share_name {
         out.push_str("share name\n");
     }
-    let labels: BTreeMap<String, String> = lines.iter().filter_map(|(_, m)| label(m)).collect();
+    let labels: BTreeMap<String, String> = lines
+        .iter()
+        .filter_map(|(_, message)| label(message))
+        .collect();
     for (base, shown) in labels {
         let _ = writeln!(out, "label {base}\t{shown}");
     }
-    for (ts, m) in lines {
-        let _ = writeln!(out, "{ts}\t{m}");
+    for (timestamp, message) in lines {
+        let _ = writeln!(out, "{timestamp}\t{message}");
     }
     out
 }
@@ -126,8 +138,8 @@ pub(crate) fn forget_body(key: &str) -> String {
     format!("{MAGIC}\nkey {key}\nforget\n")
 }
 
-pub(crate) fn valid_key(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+pub(crate) fn is_valid_key(key: &str) -> bool {
+    key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 pub(crate) fn random_hex(bytes: usize) -> String {
@@ -140,14 +152,14 @@ pub(crate) fn random_hex(bytes: usize) -> String {
         BCryptGenRandom(
             std::ptr::null_mut(),
             buf.as_mut_ptr(),
-            crate::num::to_u32(buf.len()),
+            crate::numeric::to_u32(buf.len()),
             BCRYPT_USE_SYSTEM_PREFERRED_RNG,
         )
     };
     if status != 0 {
         for chunk in buf.chunks_mut(8) {
-            let r = crate::relay::rand().to_le_bytes();
-            chunk.copy_from_slice(&r[..chunk.len()]);
+            let random_bytes = crate::relay::random().to_le_bytes();
+            chunk.copy_from_slice(&random_bytes[..chunk.len()]);
         }
     }
     crate::relay::sha256::hex(&buf)
@@ -176,11 +188,11 @@ pub(crate) fn reply(status: Option<u32>) -> Reply {
 
 pub(crate) struct Outbox {
     stream: String,
-    seq: u64,
+    sequence: u64,
     lines: Vec<(u64, String)>,
     flushed: Option<Instant>,
     queue: VecDeque<String>,
-    forget: bool,
+    should_forget: bool,
     fails: usize,
 }
 
@@ -188,11 +200,11 @@ impl Default for Outbox {
     fn default() -> Outbox {
         Outbox {
             stream: random_hex(8),
-            seq: 0,
+            sequence: 0,
             lines: Vec::new(),
             flushed: None,
             queue: VecDeque::new(),
-            forget: false,
+            should_forget: false,
             fails: 0,
         }
     }
@@ -206,7 +218,7 @@ pub(crate) enum Job {
 impl Outbox {
     pub(crate) fn restart(&mut self) {
         self.stream = random_hex(8);
-        self.seq = 0;
+        self.sequence = 0;
         self.lines.clear();
         self.queue.clear();
     }
@@ -222,31 +234,41 @@ impl Outbox {
         now_ms: u64,
         at: Instant,
     ) {
-        if self.lines.is_empty() || self.flushed.is_some_and(|t| at.duration_since(t) < EVERY) {
+        if self.lines.is_empty()
+            || self
+                .flushed
+                .is_some_and(|flushed_at| at.duration_since(flushed_at) < EVERY)
+        {
             return;
         }
         self.flushed = Some(at);
-        let h = header();
-        if !h.ok() {
+        let built = header();
+        if !built.is_valid() {
             self.lines.clear();
             return;
         }
         while !self.lines.is_empty() {
             let mut bytes = 0;
-            let n = self
+            let count = self
                 .lines
                 .iter()
                 .take(MAX_LINES)
-                .take_while(|(_, m)| {
-                    bytes += m.len() + 24;
+                .take_while(|(_, message)| {
+                    bytes += message.len() + 24;
                     bytes <= MAX_BYTES
                 })
                 .count()
                 .max(1);
-            let part: Vec<(u64, String)> = self.lines.drain(..n).collect();
-            self.queue
-                .push_back(body(key, &self.stream, self.seq, now_ms, &h, &part));
-            self.seq += 1;
+            let part: Vec<(u64, String)> = self.lines.drain(..count).collect();
+            self.queue.push_back(body(
+                key,
+                &self.stream,
+                self.sequence,
+                now_ms,
+                &built,
+                &part,
+            ));
+            self.sequence += 1;
         }
         if self.queue.len() > MAX_QUEUE {
             self.restart();
@@ -255,35 +277,35 @@ impl Outbox {
 
     pub(crate) fn forget(&mut self) {
         self.restart();
-        self.forget = true;
+        self.should_forget = true;
     }
 
-    pub(crate) fn job(&self, on: bool) -> Option<Job> {
-        if self.forget {
+    pub(crate) fn job(&self, is_enabled: bool) -> Option<Job> {
+        if self.should_forget {
             return Some(Job::Forget);
         }
-        if !on {
+        if !is_enabled {
             return None;
         }
         self.queue.front().cloned().map(Job::Send)
     }
 
-    pub(crate) fn done(&mut self, job: &Job, r: Reply) -> (u8, Option<Duration>) {
-        if r == Reply::Retry {
+    pub(crate) fn done(&mut self, job: &Job, reply: Reply) -> (u8, Option<Duration>) {
+        if reply == Reply::Retry {
             let wait = BACKOFF[self.fails.min(BACKOFF.len() - 1)];
             self.fails += 1;
             return (FAILING, Some(Duration::from_secs(wait)));
         }
         self.fails = 0;
         match job {
-            Job::Forget => self.forget = false,
+            Job::Forget => self.should_forget = false,
             Job::Send(text) => {
                 if self.queue.front() == Some(text) {
                     self.queue.pop_front();
                 }
             }
         }
-        (if r == Reply::Taken { TAKEN } else { OK }, None)
+        (if reply == Reply::Taken { TAKEN } else { OK }, None)
     }
 }
 
@@ -291,12 +313,12 @@ static OUTBOX: Mutex<Option<Outbox>> = Mutex::new(None);
 static KEY: Mutex<String> = Mutex::new(String::new());
 static WAKE: Condvar = Condvar::new();
 
-fn with<T>(f: impl FnOnce(&mut Outbox) -> T) -> T {
-    let mut g = OUTBOX
+fn with<T>(action: impl FnOnce(&mut Outbox) -> T) -> T {
+    let mut guard = OUTBOX
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let out = f(g.get_or_insert_with(Outbox::default));
-    drop(g);
+    let out = action(guard.get_or_insert_with(Outbox::default));
+    drop(guard);
     WAKE.notify_all();
     out
 }
@@ -304,45 +326,45 @@ fn with<T>(f: impl FnOnce(&mut Outbox) -> T) -> T {
 fn unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| crate::num::to_u64(d.as_millis()))
+        .map_or(0, |elapsed| crate::numeric::to_u64(elapsed.as_millis()))
 }
 
-pub(crate) fn fresh(utc: u64, now: u64) -> bool {
+pub(crate) fn is_fresh(utc: u64, now: u64) -> bool {
     utc + FRESH >= now
 }
 
 pub(crate) fn feed(kept: &[(u64, String)], header: impl FnOnce() -> Header) {
-    if !ON.load(Ordering::Relaxed) {
+    if !IS_ENABLED.load(Ordering::Relaxed) {
         return;
     }
     let now_ms = unix_ms();
     let now = now_ms / 1000;
     let lines: Vec<(u64, String)> = kept
         .iter()
-        .filter(|(_, m)| streams(m))
-        .map(|(ts, m)| (crate::usage::utc_unix(*ts), clean(m)))
-        .filter(|(utc, _)| fresh(*utc, now))
+        .filter(|(_, message)| is_streamed(message))
+        .map(|(timestamp, message)| (crate::usage::utc_unix(*timestamp), clean(message)))
+        .filter(|(utc, _)| is_fresh(*utc, now))
         .collect();
     let key = KEY
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    let mut g = OUTBOX
+    let mut guard = OUTBOX
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let o = g.get_or_insert_with(Outbox::default);
-    o.push(lines);
-    let had = o.queue.len();
-    o.flush(&key, header, now_ms, Instant::now());
-    let grew = o.queue.len() != had;
-    drop(g);
-    if grew {
+    let outbox = guard.get_or_insert_with(Outbox::default);
+    outbox.push(lines);
+    let had = outbox.queue.len();
+    outbox.flush(&key, header, now_ms, Instant::now());
+    let has_grown = outbox.queue.len() != had;
+    drop(guard);
+    if has_grown {
         WAKE.notify_all();
     }
 }
 
 pub(crate) fn forget() {
-    DELETING.store(true, Ordering::Relaxed);
+    IS_DELETING.store(true, Ordering::Relaxed);
     with(Outbox::forget);
 }
 
@@ -353,32 +375,32 @@ pub(crate) fn spawn(key: String, forgot: impl Fn() + Send + 'static) {
     let _ = std::thread::Builder::new()
         .name("board".into())
         .spawn(move || {
-            let mut g = OUTBOX
+            let mut guard = OUTBOX
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut until = Some(Instant::now());
             loop {
-                g = match until {
-                    Some(t) => {
-                        WAKE.wait_timeout(g, t.saturating_duration_since(Instant::now()))
+                guard = match until {
+                    Some(deadline) => {
+                        WAKE.wait_timeout(guard, deadline.saturating_duration_since(Instant::now()))
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .0
                     }
                     None => WAKE
-                        .wait(g)
+                        .wait(guard)
                         .unwrap_or_else(std::sync::PoisonError::into_inner),
                 };
-                if until.is_some_and(|t| Instant::now() < t) {
+                if until.is_some_and(|deadline| Instant::now() < deadline) {
                     continue;
                 }
-                let o = g.get_or_insert_with(Outbox::default);
-                let on = ON.load(Ordering::Relaxed);
-                if !on && !o.forget {
-                    o.restart();
+                let outbox = guard.get_or_insert_with(Outbox::default);
+                let is_enabled = IS_ENABLED.load(Ordering::Relaxed);
+                if !is_enabled && !outbox.should_forget {
+                    outbox.restart();
                 }
-                let Some(job) = o.job(on) else {
+                let Some(job) = outbox.job(is_enabled) else {
                     until = None;
-                    if !on {
+                    if !is_enabled {
                         STATUS.store(OK, Ordering::Relaxed);
                     }
                     continue;
@@ -387,21 +409,21 @@ pub(crate) fn spawn(key: String, forgot: impl Fn() + Send + 'static) {
                     Job::Forget => forget_body(&key),
                     Job::Send(text) => text.clone(),
                 };
-                drop(g);
-                let r = reply(crate::relay::post_board(text.as_bytes()));
-                g = OUTBOX
+                drop(guard);
+                let outcome = reply(crate::relay::post_board(text.as_bytes()));
+                guard = OUTBOX
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let o = g.get_or_insert_with(Outbox::default);
-                let (status, retry) = o.done(&job, r);
-                let gone = matches!(job, Job::Forget) && !o.forget;
+                let outbox = guard.get_or_insert_with(Outbox::default);
+                let (status, retry) = outbox.done(&job, outcome);
+                let was_forgotten = matches!(job, Job::Forget) && !outbox.should_forget;
                 STATUS.store(status, Ordering::Relaxed);
                 until = Some(Instant::now() + retry.unwrap_or(Duration::ZERO));
-                if gone {
-                    DELETING.store(false, Ordering::Relaxed);
-                    drop(g);
+                if was_forgotten {
+                    IS_DELETING.store(false, Ordering::Relaxed);
+                    drop(guard);
                     forgot();
-                    g = OUTBOX
+                    guard = OUTBOX
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                 }

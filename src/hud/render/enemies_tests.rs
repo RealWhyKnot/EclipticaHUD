@@ -1,6 +1,6 @@
 use super::enemies::*;
-use super::tests::{frame, pix, png};
-use super::theme::{AMBER, DIM, F_BOSS, F_LABEL};
+use super::tests::{frame, pixel_at, png};
+use super::theme::{AMBER, DIM, FONT_BOSS, FONT_LABEL};
 use super::*;
 use crate::discord::Link;
 use crate::game::state::GameState;
@@ -13,17 +13,19 @@ const DPIS: [u32; 6] = [48, 72, 96, 120, 144, 192];
 const CARD_TOP: i32 = 82;
 const CARD_BOTTOM: i32 = 178;
 
-fn line(t: u64, m: &str) -> String {
+fn line(seconds: u64, message: &str) -> String {
     format!(
-        "2026.10.22 {:02}:{:02}:{:02} Debug      -  {m}",
-        16 + t / 3600,
-        t / 60 % 60,
-        t % 60
+        "2026.10.22 {:02}:{:02}:{:02} Debug      -  {message}",
+        16 + seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
     )
 }
 
-fn ts(t: u64) -> u64 {
-    crate::game::event::split_line(&line(t, "x")).unwrap().ts
+fn timestamp(seconds: u64) -> u64 {
+    crate::game::event::split_line(&line(seconds, "x"))
+        .unwrap()
+        .timestamp
 }
 
 const CASES: [(&str, usize, Option<u64>); 4] = [
@@ -33,10 +35,10 @@ const CASES: [(&str, usize, Option<u64>); 4] = [
     ("clear", 1, Some(250)),
 ];
 
-fn stage_gs(spawns: usize, retire: Option<u64>) -> GameState {
-    let mut gs = GameState::default();
-    let mut feed = |t: u64, m: &str| {
-        gs.feed(&line(t, m));
+fn stage_game_state(spawns: usize, retire: Option<u64>) -> GameState {
+    let mut game_state = GameState::default();
+    let mut feed = |seconds: u64, message: &str| {
+        game_state.feed(&line(seconds, message));
     };
     feed(0, "User Authenticated: Me (Alt) (usr_1)");
     feed(0, "[Behaviour] Joining wrld_1:1~hidden(usr_1)~region(use)");
@@ -62,22 +64,22 @@ fn stage_gs(spawns: usize, retire: Option<u64>) -> GameState {
     );
     for slot in 0..spawns {
         feed(
-            140 + crate::num::to_u64(slot) / 10,
+            140 + crate::numeric::to_u64(slot) / 10,
             &format!("Initializing Enemy POOL ID{slot} as ENEMY ID 1"),
         );
     }
-    if let Some(t) = retire {
-        feed(t, "Retiring Enemy POOL ID0");
+    if let Some(seconds) = retire {
+        feed(seconds, "Retiring Enemy POOL ID0");
     }
-    for t in 260..300 {
-        feed(t, "Dealing 420 STRIKE damage");
+    for seconds in 260..300 {
+        feed(seconds, "Dealing 420 STRIKE damage");
     }
-    gs
+    game_state
 }
 
 fn stage_frame() -> Frame {
     Frame {
-        now: ts(300),
+        now: timestamp(300),
         view_run: Some(0),
         view_group: None,
         group_pages: 2,
@@ -88,16 +90,16 @@ fn stage_frame() -> Frame {
     }
 }
 
-fn text_size(r: &Renderer, font: usize, s: &str) -> (i32, i32) {
-    let buf: Vec<u16> = s.encode_utf16().collect();
+fn text_size(renderer: &Renderer, font: usize, text: &str) -> (i32, i32) {
+    let buf: Vec<u16> = text.encode_utf16().collect();
     let mut size = SIZE { cx: 0, cy: 0 };
     // SAFETY: the DC and font belong to the live renderer, and the pointer and length describe `buf`.
     unsafe {
-        SelectObject(r.dc, r.fonts[font].cast());
+        SelectObject(renderer.device_context, renderer.fonts[font].cast());
         GetTextExtentPoint32W(
-            r.dc,
+            renderer.device_context,
             buf.as_ptr(),
-            crate::num::to_i32(buf.len()),
+            crate::numeric::to_i32(buf.len()),
             &raw mut size,
         );
     }
@@ -106,80 +108,95 @@ fn text_size(r: &Renderer, font: usize, s: &str) -> (i32, i32) {
 
 #[derive(Clone, Copy, Debug)]
 struct Box2 {
-    l: i32,
-    t: i32,
-    r: i32,
-    b: i32,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
 }
 
-fn ink(r: &Renderer, s: &Slot) -> (Box2, i32) {
-    let (cx, cy) = text_size(r, s.font, &s.text);
-    let (left, right) = (r.px(s.x), r.px(s.x + s.w));
-    let (l, rr) = if s.flags & DT_RIGHT != 0 {
-        (right - cx, right)
+fn ink(renderer: &Renderer, slot: &Slot) -> (Box2, i32) {
+    let (text_width, text_height) = text_size(renderer, slot.font, &slot.text);
+    let (left, right) = (
+        renderer.device_pixels(slot.left),
+        renderer.device_pixels(slot.left + slot.width),
+    );
+    let (ink_left, ink_right) = if slot.flags & DT_RIGHT != 0 {
+        (right - text_width, right)
     } else {
-        (left, left + cx)
+        (left, left + text_width)
     };
-    let top = r.px(s.y);
-    let t = if s.flags & DT_VCENTER != 0 {
-        top + (r.px(s.h) - cy) / 2
+    let top = renderer.device_pixels(slot.top);
+    let ink_top = if slot.flags & DT_VCENTER != 0 {
+        top + (renderer.device_pixels(slot.height) - text_height) / 2
     } else {
         top
     };
     (
         Box2 {
-            l,
-            t,
-            r: rr,
-            b: t + cy,
+            left: ink_left,
+            top: ink_top,
+            right: ink_right,
+            bottom: ink_top + text_height,
         },
-        right - left - cx,
+        right - left - text_width,
     )
 }
 
-fn gap(a: Box2, b: Box2) -> i32 {
-    let dx = (b.l - a.r).max(a.l - b.r);
-    let dy = (b.t - a.b).max(a.t - b.b);
-    dx.max(dy)
+fn gap(first: Box2, second: Box2) -> i32 {
+    let gap_x = (second.left - first.right).max(first.left - second.right);
+    let gap_y = (second.top - first.bottom).max(first.top - second.bottom);
+    gap_x.max(gap_y)
 }
 
 const SHOWN: [Shown; 8] = [
-    Shown { n: 0, clear: false },
-    Shown { n: 0, clear: true },
-    Shown { n: 1, clear: false },
-    Shown { n: 3, clear: false },
     Shown {
-        n: 20,
-        clear: false,
+        count: 0,
+        is_clear: false,
     },
     Shown {
-        n: 999,
-        clear: false,
+        count: 0,
+        is_clear: true,
     },
     Shown {
-        n: 1000,
-        clear: false,
+        count: 1,
+        is_clear: false,
     },
     Shown {
-        n: usize::MAX,
-        clear: false,
+        count: 3,
+        is_clear: false,
+    },
+    Shown {
+        count: 20,
+        is_clear: false,
+    },
+    Shown {
+        count: 999,
+        is_clear: false,
+    },
+    Shown {
+        count: 1000,
+        is_clear: false,
+    },
+    Shown {
+        count: usize::MAX,
+        is_clear: false,
     },
 ];
 
 fn inputs() -> Vec<ClearingIn> {
-    let mut v = Vec::new();
+    let mut cases = Vec::new();
     for secs in [0, 59, 3_599, 359_999, u64::from(u32::MAX)] {
         for tokens in [None, Some((0, 1)), Some((2, 3)), Some((999, 999))] {
-            for e in SHOWN {
-                v.push(ClearingIn {
+            for enemies in SHOWN {
+                cases.push(ClearingIn {
                     secs,
                     tokens,
-                    enemies: Some(e),
+                    enemies: Some(enemies),
                 });
             }
         }
     }
-    v
+    cases
 }
 
 struct Worst {
@@ -188,82 +205,98 @@ struct Worst {
     slack: i32,
 }
 
-fn measure(r: &Renderer, c: &ClearingIn) -> Worst {
-    let slots = clearing_slots(c);
-    let (cl, ct, cr, cb) = (r.px(M), r.px(CARD_TOP), r.px(M + W), r.px(CARD_BOTTOM));
-    let pager_b = r.px(FIGHT_PREV_HIT.1 + FIGHT_PREV_HIT.3);
+fn measure(renderer: &Renderer, clearing: &ClearingIn) -> Worst {
+    let slots = clearing_slots(clearing);
+    let (card_left, card_top, card_right, card_bottom) = (
+        renderer.device_pixels(MARGIN),
+        renderer.device_pixels(CARD_TOP),
+        renderer.device_pixels(MARGIN + CONTENT_WIDTH),
+        renderer.device_pixels(CARD_BOTTOM),
+    );
+    let pager_bottom = renderer.device_pixels(FIGHT_PREVIOUS_HIT.1 + FIGHT_PREVIOUS_HIT.3);
     let mut boxes = Vec::new();
-    let mut w = Worst {
+    let mut worst = Worst {
         edge: i32::MAX,
         pair: i32::MAX,
         slack: i32::MAX,
     };
-    for s in &slots {
-        let (b, slack) = ink(r, s);
-        w.slack = w.slack.min(slack);
-        w.edge = w
+    for slot in &slots {
+        let (bounds, slack) = ink(renderer, slot);
+        worst.slack = worst.slack.min(slack);
+        worst.edge = worst
             .edge
-            .min(b.l - cl)
-            .min(cr - b.r)
-            .min(b.t - ct)
-            .min(cb - b.b)
-            .min(b.t - pager_b);
-        boxes.push(b);
+            .min(bounds.left - card_left)
+            .min(card_right - bounds.right)
+            .min(bounds.top - card_top)
+            .min(card_bottom - bounds.bottom)
+            .min(bounds.top - pager_bottom);
+        boxes.push(bounds);
     }
-    for i in 0..boxes.len() {
-        for j in (i + 1).max(2)..boxes.len() {
-            w.pair = w.pair.min(gap(boxes[i], boxes[j]));
+    for first in 0..boxes.len() {
+        for second in (first + 1).max(2)..boxes.len() {
+            worst.pair = worst.pair.min(gap(boxes[first], boxes[second]));
         }
     }
-    w
+    worst
 }
 
 #[test]
 fn enemy_count_caps_at_999_plus() {
-    assert_eq!(enemy_num(0), "0");
-    assert_eq!(enemy_num(999), "999");
-    assert_eq!(enemy_num(1000), "999+");
-    assert_eq!(enemy_num(usize::MAX), "999+");
+    assert_eq!(enemy_number(0), "0");
+    assert_eq!(enemy_number(999), "999");
+    assert_eq!(enemy_number(1000), "999+");
+    assert_eq!(enemy_number(usize::MAX), "999+");
 }
 
 #[test]
 fn enemy_count_reads_naturally() {
-    let t = |n, clear| enemies_text(Shown { n, clear });
-    assert_eq!(t(0, false), "0 enemies left");
-    assert_eq!(t(1, false), "1 enemy left");
-    assert_eq!(t(3, false), "3 enemies left");
-    assert_eq!(t(1000, false), "999+ enemies left");
-    assert_eq!(t(0, true), "all clear");
+    let text_of = |count, is_clear| enemies_text(Shown { count, is_clear });
+    assert_eq!(text_of(0, false), "0 enemies left");
+    assert_eq!(text_of(1, false), "1 enemy left");
+    assert_eq!(text_of(3, false), "3 enemies left");
+    assert_eq!(text_of(1000, false), "999+ enemies left");
+    assert_eq!(text_of(0, true), "all clear");
 }
 
 #[test]
 fn enemy_counter_never_clips_or_overlaps() {
     for dpi in DPIS {
-        let r = Renderer::new(dpi, LOGICAL_W, LOGICAL_H);
-        let min_gap = r.px(2).max(1);
-        for c in inputs() {
-            let w = measure(&r, &c);
-            let ctx = format!("dpi {dpi} secs {} {:?} {:?}", c.secs, c.tokens, c.enemies);
-            assert!(
-                w.slack >= 0,
-                "{ctx}: text wider than its slot by {}",
-                -w.slack
+        let renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        let min_gap = renderer.device_pixels(2).max(1);
+        for clearing in inputs() {
+            let worst = measure(&renderer, &clearing);
+            let context = format!(
+                "dpi {dpi} secs {} {:?} {:?}",
+                clearing.secs, clearing.tokens, clearing.enemies
             );
-            assert!(w.edge >= 0, "{ctx}: {} px past the card edge", -w.edge);
-            assert!(w.pair >= min_gap, "{ctx}: items {} px apart", w.pair);
+            assert!(
+                worst.slack >= 0,
+                "{context}: text wider than its slot by {}",
+                -worst.slack
+            );
+            assert!(
+                worst.edge >= 0,
+                "{context}: {} px past the card edge",
+                -worst.edge
+            );
+            assert!(
+                worst.pair >= min_gap,
+                "{context}: items {} px apart",
+                worst.pair
+            );
         }
     }
 }
 
 #[test]
 fn enemy_counter_does_not_move_anything_else() {
-    for c in inputs() {
+    for clearing in inputs() {
         let base = clearing_slots(&ClearingIn {
-            secs: c.secs,
-            tokens: c.tokens,
+            secs: clearing.secs,
+            tokens: clearing.tokens,
             enemies: None,
         });
-        let with = clearing_slots(&c);
+        let with = clearing_slots(&clearing);
         assert_eq!(with.len(), base.len() + 1);
         assert_eq!(with[..base.len()], base[..]);
     }
@@ -271,44 +304,55 @@ fn enemy_counter_does_not_move_anything_else() {
 
 #[test]
 fn without_enemies_the_card_matches_the_old_layout() {
-    let c = ClearingIn {
+    let clearing = ClearingIn {
         secs: 75,
         tokens: Some((1, 3)),
         enemies: None,
     };
-    let got: Vec<_> = clearing_slots(&c)
+    let got: Vec<_> = clearing_slots(&clearing)
         .into_iter()
-        .map(|s| (s.x, s.y, s.w, s.h, s.font, s.color, s.flags, s.text))
+        .map(|slot| {
+            (
+                slot.left,
+                slot.top,
+                slot.width,
+                slot.height,
+                slot.font,
+                slot.color,
+                slot.flags,
+                slot.text,
+            )
+        })
         .collect();
     assert_eq!(
         got,
         [
             (
-                M + 12,
+                MARGIN + 12,
                 114,
-                W - 24,
+                CONTENT_WIDTH - 24,
                 40,
-                F_LABEL,
+                FONT_LABEL,
                 DIM,
                 DT_LEFT,
                 "CLEARING".to_string()
             ),
             (
-                M + 12,
+                MARGIN + 12,
                 128,
-                W - 24,
+                CONTENT_WIDTH - 24,
                 40,
-                F_BOSS,
+                FONT_BOSS,
                 AMBER,
                 DT_LEFT,
                 "1m 15s".to_string()
             ),
             (
-                M + 12,
+                MARGIN + 12,
                 128,
-                W - 24,
+                CONTENT_WIDTH - 24,
                 22,
-                F_TINY,
+                FONT_TINY,
                 DIM,
                 DT_RIGHT | DT_VCENTER,
                 "1/3 tokens".to_string()
@@ -319,99 +363,120 @@ fn without_enemies_the_card_matches_the_old_layout() {
 
 #[test]
 fn enemy_counter_hides_outside_clearing() {
-    let c = ClearingIn {
+    let clearing = ClearingIn {
         secs: 10,
         tokens: None,
         enemies: None,
     };
-    assert_eq!(clearing_slots(&c).len(), 2);
+    assert_eq!(clearing_slots(&clearing).len(), 2);
 }
 
 #[test]
 fn live_state_reaches_the_card() {
-    let at = ts(300);
-    let shown = |i: usize| {
-        let (_, n, retire) = CASES[i];
-        enemies_shown(&stage_gs(n, retire), at)
+    let at = timestamp(300);
+    let shown = |case: usize| {
+        let (_, spawns, retire) = CASES[case];
+        enemies_shown(&stage_game_state(spawns, retire), at)
     };
-    assert_eq!(shown(0), Some(Shown { n: 0, clear: false }));
-    assert_eq!(shown(1), Some(Shown { n: 3, clear: false }));
-    assert_eq!(shown(2).map(|s| s.n), Some(1000));
-    assert_eq!(shown(3), Some(Shown { n: 0, clear: true }));
+    assert_eq!(
+        shown(0),
+        Some(Shown {
+            count: 0,
+            is_clear: false
+        })
+    );
+    assert_eq!(
+        shown(1),
+        Some(Shown {
+            count: 3,
+            is_clear: false
+        })
+    );
+    assert_eq!(shown(2).map(|result| result.count), Some(1000));
+    assert_eq!(
+        shown(3),
+        Some(Shown {
+            count: 0,
+            is_clear: true
+        })
+    );
 }
 
-fn out_dir() -> std::path::PathBuf {
-    let dir = std::env::var("EHUD_ENEMIES_OUT").map_or_else(
+fn output_directory() -> std::path::PathBuf {
+    let directory = std::env::var("EHUD_ENEMIES_OUT").map_or_else(
         |_| std::env::temp_dir().join("ehud-enemies").join("final"),
         std::path::PathBuf::from,
     );
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
 }
 
-fn save_png(r: &Renderer, path: &std::path::Path) {
+fn save_png(renderer: &Renderer, path: &std::path::Path) {
     // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
     unsafe { GdiFlush() };
-    let (w, h) = (r.width.cast_unsigned(), r.height.cast_unsigned());
-    let mut rgb = Vec::with_capacity(crate::num::to_usize(w * h * 3));
-    for y in 0..h.cast_signed() {
-        for x in 0..w.cast_signed() {
-            let c = pix(r, x, y);
+    let (width, height) = (
+        renderer.width.cast_unsigned(),
+        renderer.height.cast_unsigned(),
+    );
+    let mut rgb = Vec::with_capacity(crate::numeric::to_usize(width * height * 3));
+    for row in 0..height.cast_signed() {
+        for column in 0..width.cast_signed() {
+            let color = pixel_at(renderer, column, row);
             rgb.extend_from_slice(&[
-                crate::num::to_u8(c & 0xff),
-                crate::num::to_u8((c >> 8) & 0xff),
-                crate::num::to_u8((c >> 16) & 0xff),
+                crate::numeric::to_u8(color & 0xff),
+                crate::numeric::to_u8((color >> 8) & 0xff),
+                crate::numeric::to_u8((color >> 16) & 0xff),
             ]);
         }
     }
-    std::fs::write(path, png(w, h, &rgb)).unwrap();
+    std::fs::write(path, png(width, height, &rgb)).unwrap();
 }
 
 #[test]
 #[ignore = "writes images for review"]
 fn write_enemy_counter_images() {
-    let dir = out_dir();
+    let directory = output_directory();
     let mut boxes = String::new();
     for dpi in [48u32, 192] {
-        let scale = format!("scale{:.1}", crate::num::to_f32(dpi) / 96.0);
-        for (name, n, retire) in CASES {
-            let gs = stage_gs(n, retire);
-            let f = stage_frame();
-            let mut r = Renderer::new(dpi, LOGICAL_W, LOGICAL_H);
-            r.draw_main(&gs, &f);
-            save_png(&r, &dir.join(format!("A_{name}_{scale}.png")));
-            let c = ClearingIn {
-                secs: gs.stage_secs(f.now),
-                tokens: gs.tokens_shown(),
-                enemies: enemies_shown(&gs, f.now),
+        let scale = format!("scale{:.1}", crate::numeric::to_f32(dpi) / 96.0);
+        for (name, spawns, retire) in CASES {
+            let game_state = stage_game_state(spawns, retire);
+            let frame = stage_frame();
+            let mut renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+            renderer.draw_main(&game_state, &frame);
+            save_png(&renderer, &directory.join(format!("A_{name}_{scale}.png")));
+            let clearing = ClearingIn {
+                secs: game_state.stage_secs(frame.now),
+                tokens: game_state.tokens_shown(),
+                enemies: enemies_shown(&game_state, frame.now),
             };
-            let slots = clearing_slots(&c);
-            let (b, _) = ink(&r, slots.last().unwrap());
-            let dy = r.px(BODY_DY);
+            let slots = clearing_slots(&clearing);
+            let (bounds, _) = ink(&renderer, slots.last().unwrap());
+            let offset_y = renderer.device_pixels(BODY_OFFSET_Y);
             let _ = writeln!(
                 boxes,
                 "A_{name}_{scale} {} {} {} {}",
-                b.l,
-                b.t + dy,
-                b.r,
-                b.b + dy
+                bounds.left,
+                bounds.top + offset_y,
+                bounds.right,
+                bounds.bottom + offset_y
             );
         }
     }
-    std::fs::write(dir.join("counter_boxes.txt"), boxes).unwrap();
+    std::fs::write(directory.join("counter_boxes.txt"), boxes).unwrap();
 }
 
 #[test]
 #[ignore = "prints numbers for review"]
 fn print_enemy_layout_numbers() {
-    let probe = |n: usize, clear: bool, secs: u64, tokens: Option<(u32, u32)>| ClearingIn {
+    let probe = |count: usize, is_clear: bool, secs: u64, tokens: Option<(u32, u32)>| ClearingIn {
         secs,
         tokens,
-        enemies: Some(Shown { n, clear }),
+        enemies: Some(Shown { count, is_clear }),
     };
     for dpi in DPIS {
-        let r = Renderer::new(dpi, LOGICAL_W, LOGICAL_H);
-        for (tag, c) in [
+        let renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        for (tag, clearing) in [
             ("0", probe(0, false, 75, Some((1, 3)))),
             ("3", probe(3, false, 75, Some((1, 3)))),
             ("999+", probe(1000, false, 75, Some((1, 3)))),
@@ -421,19 +486,22 @@ fn print_enemy_layout_numbers() {
                 probe(usize::MAX, false, u64::from(u32::MAX), Some((999, 999))),
             ),
         ] {
-            let w = measure(&r, &c);
-            let items: Vec<String> = clearing_slots(&c)
+            let worst = measure(&renderer, &clearing);
+            let items: Vec<String> = clearing_slots(&clearing)
                 .iter()
-                .map(|s| {
-                    let (b, _) = ink(&r, s);
-                    format!("'{}' x{}..{} y{}..{}", s.text, b.l, b.r, b.t, b.b)
+                .map(|slot| {
+                    let (bounds, _) = ink(&renderer, slot);
+                    format!(
+                        "'{}' x{}..{} y{}..{}",
+                        slot.text, bounds.left, bounds.right, bounds.top, bounds.bottom
+                    )
                 })
                 .collect();
             crate::console::say(format_args!(
                 "dpi {dpi:3} {tag:5} edge {:3}px pair {:3}px slack {:4}px | {}",
-                w.edge,
-                w.pair,
-                w.slack,
+                worst.edge,
+                worst.pair,
+                worst.slack,
                 items.join(" ; ")
             ));
         }

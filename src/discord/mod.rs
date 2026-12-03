@@ -4,15 +4,15 @@ mod log;
 mod redact;
 
 pub(crate) use activity::activity;
-use activity::{clip, esc, valid_location};
-use ipc::{Conn, DIAG_CLIP, set_activity_cmd};
+use activity::{clip, escape_json, is_valid_location};
+use ipc::{Connection, DIAGNOSTIC_CLIP, set_activity_command};
 pub(crate) use log::init as log_init;
 use redact::redact;
 
 use crate::game::names::{boss_name, phase_name, stage_name};
 use crate::game::run::base_name;
 use crate::game::state::{GameState, Life, Mode};
-use crate::update::{REPO, json_str};
+use crate::update::{REPOSITORY, json_str};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -49,20 +49,20 @@ pub(crate) fn link() -> Link {
     }
 }
 
-pub(super) fn set_link(l: Link) {
-    let v = match l {
+pub(super) fn set_link(link: Link) {
+    let value = match link {
         Link::Off => 0,
         Link::Waiting => 1,
         Link::Connected => 2,
         Link::Rejected => 3,
     };
-    if LINK.swap(v, Ordering::Relaxed) != v {
-        info!("link {l:?}");
+    if LINK.swap(value, Ordering::Relaxed) != value {
+        info!("link {link:?}");
     }
 }
 
 fn launch_vrchat(location: &str) {
-    if !valid_location(location) {
+    if !is_valid_location(location) {
         info!("ignored join with an unexpected location");
         return;
     }
@@ -70,83 +70,86 @@ fn launch_vrchat(location: &str) {
     #[cfg(not(test))]
     {
         let uri = format!("vrchat://launch?ref=vrchat.com&id={location}");
-        if let Err(e) = std::process::Command::new("explorer.exe").arg(uri).spawn() {
-            info!("launching VRChat failed: {e}");
+        if let Err(error) = std::process::Command::new("explorer.exe").arg(uri).spawn() {
+            info!("launching VRChat failed: {error}");
         }
     }
 }
 
-fn connect() -> Option<Conn> {
-    if cfg!(test) { None } else { Conn::open() }
+fn connect() -> Option<Connection> {
+    if cfg!(test) { None } else { Connection::open() }
 }
 
 #[derive(Clone, PartialEq)]
-enum Msg {
+enum Message {
     Show(Option<String>),
     Off,
 }
 
 pub(crate) struct Presence {
-    tx: Sender<Msg>,
-    last: Msg,
+    sender: Sender<Message>,
+    last: Message,
 }
 
 impl Presence {
     pub(crate) fn new() -> Presence {
-        let (tx, rx) = channel();
-        std::thread::spawn(move || worker(&rx));
-        Presence { tx, last: Msg::Off }
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || worker(&receiver));
+        Presence {
+            sender,
+            last: Message::Off,
+        }
     }
 
     pub(crate) fn show(&mut self, activity: Option<String>) {
-        let next = Msg::Show(activity);
+        let next = Message::Show(activity);
         if self.last != next {
-            let _ = self.tx.send(next.clone());
+            let _ = self.sender.send(next.clone());
             self.last = next;
         }
     }
 
     pub(crate) fn off(&mut self) {
-        let _ = self.tx.send(Msg::Off);
-        self.last = Msg::Off;
+        let _ = self.sender.send(Message::Off);
+        self.last = Message::Off;
     }
 }
 
-fn worker(rx: &Receiver<Msg>) {
-    let mut want = Msg::Off;
-    let mut sent = Msg::Off;
-    let mut conn: Option<Conn> = None;
+fn worker(receiver: &Receiver<Message>) {
+    let mut want = Message::Off;
+    let mut sent = Message::Off;
+    let mut connection: Option<Connection> = None;
     let mut next_try = Instant::now();
     let mut next_send = Instant::now();
     loop {
-        match rx.recv_timeout(POLL) {
-            Ok(msg) => {
-                want = msg;
-                while let Ok(newer) = rx.try_recv() {
+        match receiver.recv_timeout(POLL) {
+            Ok(message) => {
+                want = message;
+                while let Ok(newer) = receiver.try_recv() {
                     want = newer;
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        let Msg::Show(activity) = &want else {
-            if let Some(mut c) = conn.take() {
-                if matches!(sent, Msg::Show(Some(_))) {
-                    let pid = std::process::id();
-                    let _ = c.command(|n| set_activity_cmd(pid, n, None));
+        let Message::Show(activity) = &want else {
+            if let Some(mut active) = connection.take() {
+                if matches!(sent, Message::Show(Some(_))) {
+                    let process_id = std::process::id();
+                    let _ = active.command(|nonce| set_activity_command(process_id, nonce, None));
                 }
-                sent = Msg::Off;
+                sent = Message::Off;
             }
             set_link(Link::Off);
             continue;
         };
-        if conn.is_none() {
+        if connection.is_none() {
             if Instant::now() < next_try {
                 continue;
             }
-            if let Some(c) = connect() {
-                conn = Some(c);
-                sent = Msg::Off;
+            if let Some(active) = connect() {
+                connection = Some(active);
+                sent = Message::Off;
                 set_link(Link::Connected);
             } else {
                 next_try = Instant::now() + RETRY;
@@ -154,32 +157,34 @@ fn worker(rx: &Receiver<Msg>) {
                 continue;
             }
         }
-        let Some(c) = conn.as_mut() else {
+        let Some(active) = connection.as_mut() else {
             continue;
         };
-        let result = c.pump().and_then(|joins| {
-            for j in &joins {
-                launch_vrchat(j);
+        let result = active.pump().and_then(|joins| {
+            for join in &joins {
+                launch_vrchat(join);
             }
-            let shown = matches!(&sent, Msg::Show(shown) if shown == activity);
-            if !shown && Instant::now() >= next_send {
-                let pid = std::process::id();
-                c.command(|n| set_activity_cmd(pid, n, activity.as_deref()))?;
+            let is_shown = matches!(&sent, Message::Show(shown) if shown == activity);
+            if !is_shown && Instant::now() >= next_send {
+                let process_id = std::process::id();
+                active.command(|nonce| {
+                    set_activity_command(process_id, nonce, activity.as_deref())
+                })?;
                 info!(
                     "set_activity {}",
                     activity.as_deref().map_or_else(
                         || "clear".to_string(),
-                        |a| redact(a).chars().take(DIAG_CLIP).collect()
+                        |detail| redact(detail).chars().take(DIAGNOSTIC_CLIP).collect()
                     )
                 );
-                sent = Msg::Show(activity.clone());
+                sent = Message::Show(activity.clone());
                 next_send = Instant::now() + SEND_GAP;
             }
             Ok(())
         });
-        if let Err(e) = result {
-            info!("connection lost: {e}");
-            conn = None;
+        if let Err(error) = result {
+            info!("connection lost: {error}");
+            connection = None;
             next_try = Instant::now() + RETRY;
             set_link(Link::Waiting);
         }
@@ -188,21 +193,21 @@ fn worker(rx: &Receiver<Msg>) {
 
 pub(crate) fn join_listener() {
     let deadline = Instant::now() + JOIN_WAIT;
-    let mut conn = None;
+    let mut connection = None;
     while Instant::now() < deadline {
-        if conn.is_none() {
-            conn = connect();
+        if connection.is_none() {
+            connection = connect();
         }
-        match conn.as_mut().map(Conn::pump) {
+        match connection.as_mut().map(Connection::pump) {
             Some(Ok(joins)) => {
-                if let Some(j) = joins.first() {
-                    launch_vrchat(j);
+                if let Some(join) = joins.first() {
+                    launch_vrchat(join);
                     return;
                 }
             }
-            Some(Err(e)) => {
-                info!("join listener lost Discord: {e}");
-                conn = None;
+            Some(Err(error)) => {
+                info!("join listener lost Discord: {error}");
+                connection = None;
             }
             None => {}
         }
@@ -231,7 +236,7 @@ pub(crate) fn register_scheme() {
             format!("\"{exe}\" --discord-join"),
         ),
     ];
-    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(std::iter::once(0)).collect() };
     for (sub, name, data) in values {
         let sub = wide(&sub);
         let name = name.map(wide);
@@ -245,7 +250,7 @@ pub(crate) fn register_scheme() {
                     .map_or(std::ptr::null(), std::vec::Vec::as_ptr),
                 REG_SZ,
                 data.as_ptr().cast(),
-                crate::num::to_u32(data.len() * 2),
+                crate::numeric::to_u32(data.len() * 2),
             )
         };
         if status != 0 {

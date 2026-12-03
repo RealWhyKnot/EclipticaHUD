@@ -10,8 +10,8 @@ pub(crate) enum Event {
     StrikeTotal(u64),
     NonStrikeTotal(u64),
     Dealt {
-        n: u64,
-        strike: bool,
+        amount: u64,
+        is_strike: bool,
     },
     DamageTaken {
         amount: u64,
@@ -37,7 +37,7 @@ pub(crate) enum Event {
     RoomLeft,
     PlayerDead,
     TokenSpawn {
-        rune: bool,
+        is_rune: bool,
         chance: u32,
     },
     SessionSave(String),
@@ -45,15 +45,15 @@ pub(crate) enum Event {
     RoomEnter(String),
     SelfName {
         name: String,
-        usr: String,
+        user_id: String,
     },
     PlayerJoined {
         name: String,
-        usr: String,
+        user_id: String,
     },
     PlayerLeft {
         name: String,
-        usr: String,
+        user_id: String,
     },
     WorldLine(String),
 }
@@ -114,59 +114,64 @@ impl Event {
 }
 
 pub(crate) struct Line<'a> {
-    pub ts: u64,
-    pub msg: &'a str,
+    pub timestamp: u64,
+    pub message: &'a str,
 }
 
 pub(crate) fn split_line(raw: &str) -> Option<Line<'_>> {
-    let b = raw.as_bytes();
-    if b.len() < 34 || b[4] != b'.' || b[7] != b'.' || b[10] != b' ' {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 34 || bytes[4] != b'.' || bytes[7] != b'.' || bytes[10] != b' ' {
         return None;
     }
-    let ts = parse_ts(&raw[..19])?;
+    let timestamp = parse_timestamp(&raw[..19])?;
     let rest = &raw[19..];
-    let sep = rest.find("-  ")?;
+    let separator = rest.find("-  ")?;
     Some(Line {
-        ts,
-        msg: &rest[sep + 3..],
+        timestamp,
+        message: &rest[separator + 3..],
     })
 }
 
-fn parse_ts(s: &str) -> Option<u64> {
-    let num = |r: &str| r.parse::<u64>().ok();
-    let y = num(s.get(0..4)?)?;
-    let mo = num(s.get(5..7)?)?;
-    let d = num(s.get(8..10)?)?;
-    let h = num(s.get(11..13)?)?;
-    let mi = num(s.get(14..16)?)?;
-    let sec = num(s.get(17..19)?)?;
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+fn parse_timestamp(text: &str) -> Option<u64> {
+    let number = |digits: &str| digits.parse::<u64>().ok();
+    let year = number(text.get(0..4)?)?;
+    let month = number(text.get(5..7)?)?;
+    let day = number(text.get(8..10)?)?;
+    let hour = number(text.get(11..13)?)?;
+    let minute = number(text.get(14..16)?)?;
+    let second = number(text.get(17..19)?)?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    let (y, mo) = if mo <= 2 { (y - 1, mo + 12) } else { (y, mo) };
-    let era_days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * (mo + 1)) / 5 + d - 1;
-    Some(era_days * 86400 + h * 3600 + mi * 60 + sec)
+    let (year, month) = if month <= 2 {
+        (year - 1, month + 12)
+    } else {
+        (year, month)
+    };
+    let era_days =
+        365 * year + year / 4 - year / 100 + year / 400 + (153 * (month + 1)) / 5 + day - 1;
+    Some(era_days * 86400 + hour * 3600 + minute * 60 + second)
 }
 
-pub(crate) fn parse_msg(msg: &str) -> Option<Event> {
-    parse_known(msg).or_else(|| {
-        let msg = msg.trim_end();
+pub(crate) fn parse_message(message: &str) -> Option<Event> {
+    parse_known(message).or_else(|| {
+        let message = message.trim_end();
         WORLD_PREFIXES
             .iter()
-            .any(|p| msg.starts_with(p))
-            .then(|| Event::WorldLine(msg.to_string()))
+            .any(|prefix| message.starts_with(prefix))
+            .then(|| Event::WorldLine(message.to_string()))
     })
 }
 
-fn parse_known(msg: &str) -> Option<Event> {
-    parse_damage(msg)
-        .or_else(|| parse_mode(msg))
-        .or_else(|| parse_room(msg))
-        .or_else(|| parse_spawn(msg))
+fn parse_known(message: &str) -> Option<Event> {
+    parse_damage(message)
+        .or_else(|| parse_mode(message))
+        .or_else(|| parse_room(message))
+        .or_else(|| parse_spawn(message))
 }
 
-fn parse_damage(msg: &str) -> Option<Event> {
-    if let Some(rest) = msg.strip_prefix("ownership of ") {
+fn parse_damage(message: &str) -> Option<Event> {
+    if let Some(rest) = message.strip_prefix("ownership of ") {
         let (object, player) = rest.split_once(" transferred to ")?;
         let player = player.trim_end();
         if player.is_empty() {
@@ -177,19 +182,19 @@ fn parse_damage(msg: &str) -> Option<Event> {
             player: player.to_string(),
         });
     }
-    if let Some(rest) = msg.strip_prefix("Dealing ") {
-        let (n, kind) = rest.split_once(' ')?;
-        let strike = match kind.trim_end() {
+    if let Some(rest) = message.strip_prefix("Dealing ") {
+        let (amount, kind) = rest.split_once(' ')?;
+        let is_strike = match kind.trim_end() {
             "STRIKE damage" => true,
             "NON-STRIKE damage" => false,
             _ => return None,
         };
         return Some(Event::Dealt {
-            n: n.parse().ok()?,
-            strike,
+            amount: amount.parse().ok()?,
+            is_strike,
         });
     }
-    if let Some(rest) = msg.strip_prefix("damage has been taken: ") {
+    if let Some(rest) = message.strip_prefix("damage has been taken: ") {
         let (amount, source) = rest.split_once(", from source:")?;
         return Some(Event::DamageTaken {
             amount: amount.parse().ok()?,
@@ -199,11 +204,13 @@ fn parse_damage(msg: &str) -> Option<Event> {
     None
 }
 
-fn parse_mode(msg: &str) -> Option<Event> {
-    if let Some(rest) = msg.strip_prefix("ECLIPTICA - now ") {
+fn parse_mode(message: &str) -> Option<Event> {
+    if let Some(rest) = message.strip_prefix("ECLIPTICA - now ") {
         if let Some(rest) = rest.strip_prefix("fighting boss: ") {
             let (name, rest) = rest.split_once("(Clone)")?;
-            let phase = rest.split_once(" on phase: ").map_or("", |(_, p)| p.trim());
+            let phase = rest
+                .split_once(" on phase: ")
+                .map_or("", |(_, phase)| phase.trim());
             return Some(Event::BossFight {
                 name: name.to_string(),
                 phase: phase.to_string(),
@@ -227,7 +234,7 @@ fn parse_mode(msg: &str) -> Option<Event> {
         }
         return None;
     }
-    if let Some(rest) = msg.strip_prefix("Boss ") {
+    if let Some(rest) = message.strip_prefix("Boss ") {
         let name = rest
             .strip_suffix("dead, personal damage dealt: ")?
             .trim_end();
@@ -238,124 +245,134 @@ fn parse_mode(msg: &str) -> Option<Event> {
     None
 }
 
-fn parse_room(msg: &str) -> Option<Event> {
-    if let Some(rest) = msg.strip_prefix("[Behaviour] Entering Room: ") {
+fn parse_room(message: &str) -> Option<Event> {
+    if let Some(rest) = message.strip_prefix("[Behaviour] Entering Room: ") {
         return Some(Event::RoomEnter(rest.trim_end().to_string()));
     }
-    if let Some(rest) = msg.strip_prefix("[Behaviour] Joining wrld_") {
+    if let Some(rest) = message.strip_prefix("[Behaviour] Joining wrld_") {
         return Some(Event::RoomJoin(format!("wrld_{}", rest.trim_end())));
     }
-    if let Some(rest) = msg.strip_prefix("User Authenticated: ") {
-        let (name, usr) = name_and_usr(rest)?;
-        return Some(Event::SelfName { name, usr });
+    if let Some(rest) = message.strip_prefix("User Authenticated: ") {
+        let (name, user_id) = name_and_user_id(rest)?;
+        return Some(Event::SelfName { name, user_id });
     }
-    if let Some(rest) = msg.strip_prefix("[Behaviour] OnPlayerJoined ") {
-        let (name, usr) = name_and_usr(rest)?;
-        return Some(Event::PlayerJoined { name, usr });
+    if let Some(rest) = message.strip_prefix("[Behaviour] OnPlayerJoined ") {
+        let (name, user_id) = name_and_user_id(rest)?;
+        return Some(Event::PlayerJoined { name, user_id });
     }
-    if let Some(rest) = msg.strip_prefix("[Behaviour] OnPlayerLeft ") {
-        let (name, usr) = name_and_usr(rest)?;
-        return Some(Event::PlayerLeft { name, usr });
+    if let Some(rest) = message.strip_prefix("[Behaviour] OnPlayerLeft ") {
+        let (name, user_id) = name_and_user_id(rest)?;
+        return Some(Event::PlayerLeft { name, user_id });
     }
-    if let Some(rest) = msg.strip_prefix("ECLIPTICA saving SESSION ID ") {
+    if let Some(rest) = message.strip_prefix("ECLIPTICA saving SESSION ID ") {
         return Some(Event::SessionSave(rest.trim().to_string()));
     }
-    if msg.trim_end() == "[Behaviour] OnLeftRoom"
-        || msg.starts_with("VRCApplication: HandleApplicationQuit")
+    if message.trim_end() == "[Behaviour] OnLeftRoom"
+        || message.starts_with("VRCApplication: HandleApplicationQuit")
     {
         return Some(Event::RoomLeft);
     }
-    if msg.trim_end() == "Local controller dead, switching off." {
+    if message.trim_end() == "Local controller dead, switching off." {
         return Some(Event::PlayerDead);
     }
     None
 }
 
-fn parse_spawn(msg: &str) -> Option<Event> {
-    if let Some(rest) = msg.strip_prefix("spawn token, ") {
-        let (b, n) = rest.split_once(", ")?;
-        let rune = match b {
+fn parse_spawn(message: &str) -> Option<Event> {
+    if let Some(rest) = message.strip_prefix("spawn token, ") {
+        let (rune_flag, chance) = rest.split_once(", ")?;
+        let is_rune = match rune_flag {
             "True" => true,
             "False" => false,
             _ => return None,
         };
         return Some(Event::TokenSpawn {
-            rune,
-            chance: n.trim().parse().ok()?,
+            is_rune,
+            chance: chance.trim().parse().ok()?,
         });
     }
-    if let Some(rest) = msg.strip_prefix("STRIKE DMG: ") {
+    if let Some(rest) = message.strip_prefix("STRIKE DMG: ") {
         return Some(Event::StrikeTotal(rest.trim().parse().ok()?));
     }
-    if let Some(rest) = msg.strip_prefix("NON-STRIKE DMG: ") {
+    if let Some(rest) = message.strip_prefix("NON-STRIKE DMG: ") {
         return Some(Event::NonStrikeTotal(rest.trim().parse().ok()?));
     }
-    if let Some(rest) = msg.strip_prefix("Initializing Enemy POOL ID") {
+    if let Some(rest) = message.strip_prefix("Initializing Enemy POOL ID") {
         let (slot, kind) = rest.split_once(" as ENEMY ID ")?;
         return Some(Event::EnemySpawn {
             slot: slot.parse().ok()?,
             kind: kind.trim().parse().ok()?,
         });
     }
-    if let Some(rest) = msg.strip_prefix("Retiring Enemy POOL ID") {
+    if let Some(rest) = message.strip_prefix("Retiring Enemy POOL ID") {
         return Some(Event::EnemyRetire(rest.trim().parse().ok()?));
     }
-    if let Some(rest) = msg.strip_prefix("[Behaviour] No targets to encode on ") {
+    if let Some(rest) = message.strip_prefix("[Behaviour] No targets to encode on ") {
         let name = rest.trim_end().strip_suffix("(Clone)")?;
         return Some(Event::EnemyName(name.to_string()));
     }
     None
 }
 
-fn name_and_usr(rest: &str) -> Option<(String, String)> {
+fn name_and_user_id(rest: &str) -> Option<(String, String)> {
     let (name, id) = rest.trim_end().rsplit_once(" (usr_")?;
     let id = id.strip_suffix(')')?;
     let name = name.trim();
     if name.is_empty()
         || id.is_empty()
         || id.len() > 64
-        || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        || !id
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
     {
         return None;
     }
     Some((name.to_string(), format!("usr_{id}")))
 }
 
-pub(crate) fn fmt_clock(ts: u64) -> String {
-    format!("{:02}:{:02}:{:02}", ts / 3600 % 24, ts / 60 % 60, ts % 60)
+pub(crate) fn format_clock(timestamp: u64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}",
+        timestamp / 3600 % 24,
+        timestamp / 60 % 60,
+        timestamp % 60
+    )
 }
 
-fn month_start(y: u64, mo: u64) -> u64 {
-    365 * y + y / 4 - y / 100 + y / 400 + (153 * (mo + 1)) / 5
+fn month_start(year: u64, month: u64) -> u64 {
+    365 * year + year / 4 - year / 100 + year / 400 + (153 * (month + 1)) / 5
 }
 
-pub(crate) fn civil(ts: u64) -> (u64, u64, u64) {
-    let days = ts / 86400;
-    let mut y = days * 400 / 146_097;
-    while month_start(y + 1, 3) <= days {
-        y += 1;
+pub(crate) fn civil(timestamp: u64) -> (u64, u64, u64) {
+    let days = timestamp / 86400;
+    let mut year = days * 400 / 146_097;
+    while month_start(year + 1, 3) <= days {
+        year += 1;
     }
-    while y > 0 && month_start(y, 3) > days {
-        y -= 1;
+    while year > 0 && month_start(year, 3) > days {
+        year -= 1;
     }
-    let mo = (3..=14)
+    let month = (3..=14)
         .rev()
-        .find(|&m| month_start(y, m) <= days)
+        .find(|&candidate| month_start(year, candidate) <= days)
         .unwrap_or(3);
-    let d = days - month_start(y, mo) + 1;
-    if mo > 12 {
-        (y + 1, mo - 12, d)
+    let day = days - month_start(year, month) + 1;
+    if month > 12 {
+        (year + 1, month - 12, day)
     } else {
-        (y, mo, d)
+        (year, month, day)
     }
 }
 
-pub(crate) fn fmt_date(ts: u64) -> String {
+pub(crate) fn format_date(timestamp: u64) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let (y, mo, d) = civil(ts);
-    format!("{} {d} {y}", MONTHS[(crate::num::to_usize(mo) - 1).min(11)])
+    let (year, month, day) = civil(timestamp);
+    format!(
+        "{} {day} {year}",
+        MONTHS[(crate::numeric::to_usize(month) - 1).min(11)]
+    )
 }
 
 #[cfg(test)]
@@ -363,39 +380,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn civil_round_trips_parse_ts() {
-        for y in [1999u64, 2000, 2024, 2026, 2100] {
-            for mo in 1..=12u64 {
-                for d in [1u64, 15, 28] {
-                    let s = format!("{y:04}.{mo:02}.{d:02} 23:59:58");
-                    let ts = parse_ts(&s).unwrap();
-                    assert_eq!(civil(ts), (y, mo, d), "{s}");
+    fn civil_round_trips_parse_timestamp() {
+        for year in [1999u64, 2000, 2024, 2026, 2100] {
+            for month in 1..=12u64 {
+                for day in [1u64, 15, 28] {
+                    let text = format!("{year:04}.{month:02}.{day:02} 23:59:58");
+                    let timestamp = parse_timestamp(&text).unwrap();
+                    assert_eq!(civil(timestamp), (year, month, day), "{text}");
                 }
             }
         }
-        let leap = parse_ts("2024.02.29 00:00:00").unwrap();
-        assert_eq!(civil(leap), (2024, 2, 29));
-        assert_eq!(civil(leap + 86400), (2024, 3, 1));
-        let eve = parse_ts("2026.12.31 12:00:00").unwrap();
-        assert_eq!(civil(eve + 86400), (2027, 1, 1));
+        let leap_day = parse_timestamp("2024.02.29 00:00:00").unwrap();
+        assert_eq!(civil(leap_day), (2024, 2, 29));
+        assert_eq!(civil(leap_day + 86400), (2024, 3, 1));
+        let new_years_eve = parse_timestamp("2026.12.31 12:00:00").unwrap();
+        assert_eq!(civil(new_years_eve + 86400), (2027, 1, 1));
         assert_eq!(
-            fmt_date(parse_ts("2026.10.22 14:05:00").unwrap()),
+            format_date(parse_timestamp("2026.10.22 14:05:00").unwrap()),
             "Oct 22 2026"
         );
     }
 
     #[test]
     fn ownership_unicode() {
-        let ev = parse_msg("ownership of ManalyteBig transferred to Be\u{430}rHands").unwrap();
+        let event =
+            parse_message("ownership of ManalyteBig transferred to Be\u{430}rHands").unwrap();
         assert_eq!(
-            ev,
+            event,
             Event::Ownership {
                 object: "ManalyteBig".into(),
                 player: "Be\u{430}rHands".into()
             }
         );
-        let ev = parse_msg("ownership of BigWolf transferred to \u{1d04}\u{29c}\u{1d07}\u{1d05}\u{1d1c}\u{493} \u{6c17}\u{307e}\u{3050}\u{308c}").unwrap();
-        match ev {
+        let event = parse_message("ownership of BigWolf transferred to \u{1d04}\u{29c}\u{1d07}\u{1d05}\u{1d1c}\u{493} \u{6c17}\u{307e}\u{3050}\u{308c}").unwrap();
+        match event {
             Event::Ownership { player, .. } => assert_eq!(player.chars().count(), 11),
             _ => panic!(),
         }
@@ -404,31 +422,33 @@ mod tests {
     #[test]
     fn boss_lines() {
         assert_eq!(
-            parse_msg("ECLIPTICA - now fighting boss: ObisidusPhase2(Clone) on phase: 0.7223684"),
+            parse_message(
+                "ECLIPTICA - now fighting boss: ObisidusPhase2(Clone) on phase: 0.7223684"
+            ),
             Some(Event::BossFight {
                 name: "ObisidusPhase2".into(),
                 phase: "0.7223684".into()
             })
         );
         assert_eq!(
-            parse_msg("ECLIPTICA - now fighting boss: Hakli(Clone) (UnityEngine.GameObject)"),
+            parse_message("ECLIPTICA - now fighting boss: Hakli(Clone) (UnityEngine.GameObject)"),
             Some(Event::BossFight {
                 name: "Hakli".into(),
                 phase: String::new()
             })
         );
         assert_eq!(
-            parse_msg("Boss Kakarot dead, personal damage dealt: "),
+            parse_message("Boss Kakarot dead, personal damage dealt: "),
             Some(Event::BossDead {
                 name: "Kakarot".into()
             })
         );
         assert_eq!(
-            parse_msg("STRIKE DMG: 4793"),
+            parse_message("STRIKE DMG: 4793"),
             Some(Event::StrikeTotal(4793))
         );
         assert_eq!(
-            parse_msg("NON-STRIKE DMG: 0"),
+            parse_message("NON-STRIKE DMG: 0"),
             Some(Event::NonStrikeTotal(0))
         );
     }
@@ -436,36 +456,36 @@ mod tests {
     #[test]
     fn damage_lines() {
         assert_eq!(
-            parse_msg("Dealing 140 STRIKE damage"),
+            parse_message("Dealing 140 STRIKE damage"),
             Some(Event::Dealt {
-                n: 140,
-                strike: true
+                amount: 140,
+                is_strike: true
             })
         );
         assert_eq!(
-            parse_msg("Dealing 5 NON-STRIKE damage"),
+            parse_message("Dealing 5 NON-STRIKE damage"),
             Some(Event::Dealt {
-                n: 5,
-                strike: false
+                amount: 5,
+                is_strike: false
             })
         );
         assert_eq!(parse_known("Dealing 5 MAGIC damage"), None);
         assert_eq!(
-            parse_msg("damage has been taken: 12, from source: (Khepri) attack_Claws2"),
+            parse_message("damage has been taken: 12, from source: (Khepri) attack_Claws2"),
             Some(Event::DamageTaken {
                 amount: 12,
                 source: "(Khepri) attack_Claws2".into()
             })
         );
         assert_eq!(
-            parse_msg("damage has been taken: 2, from source: "),
+            parse_message("damage has been taken: 2, from source: "),
             Some(Event::DamageTaken {
                 amount: 2,
                 source: String::new()
             })
         );
         assert_eq!(
-            parse_msg("damage has been taken: 2, from source:"),
+            parse_message("damage has been taken: 2, from source:"),
             Some(Event::DamageTaken {
                 amount: 2,
                 source: String::new()
@@ -475,12 +495,12 @@ mod tests {
 
     #[test]
     fn stage_line() {
-        let ev = parse_msg(
+        let event = parse_message(
             "ECLIPTICA - now in stage: Stage_Hall of Beginnings on phase: 0 as class: Spellhammer",
         )
         .unwrap();
         assert_eq!(
-            ev,
+            event,
             Event::Stage {
                 name: "Hall of Beginnings".into(),
                 progress: 0.0,
@@ -488,18 +508,21 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_msg("ECLIPTICA - now in intermission"),
+            parse_message("ECLIPTICA - now in intermission"),
             Some(Event::Intermission)
         );
-        assert_eq!(parse_msg("ECLIPTICA - now in lobby"), Some(Event::Lobby));
+        assert_eq!(
+            parse_message("ECLIPTICA - now in lobby"),
+            Some(Event::Lobby)
+        );
     }
 
     #[test]
     fn room_left() {
-        let l = split_line("2026.09.06 21:44:44 Debug      -  [Behaviour] OnLeftRoom").unwrap();
-        assert_eq!(parse_msg(l.msg), Some(Event::RoomLeft));
+        let line = split_line("2026.09.06 21:44:44 Debug      -  [Behaviour] OnLeftRoom").unwrap();
+        assert_eq!(parse_message(line.message), Some(Event::RoomLeft));
         assert_eq!(
-            parse_msg("VRCApplication: HandleApplicationQuit at 8111.613"),
+            parse_message("VRCApplication: HandleApplicationQuit at 8111.613"),
             Some(Event::RoomLeft)
         );
         assert!(
@@ -509,26 +532,26 @@ mod tests {
 
     #[test]
     fn player_dead() {
-        let l =
+        let line =
             split_line("2026.09.08 08:20:42 Debug      -  Local controller dead, switching off.")
                 .unwrap();
-        assert_eq!(parse_msg(l.msg), Some(Event::PlayerDead));
+        assert_eq!(parse_message(line.message), Some(Event::PlayerDead));
         assert_eq!(parse_known("Tracking boss as defeated in-run."), None);
     }
 
     #[test]
     fn token_spawn() {
         assert_eq!(
-            parse_msg("spawn token, False, 0"),
+            parse_message("spawn token, False, 0"),
             Some(Event::TokenSpawn {
-                rune: false,
+                is_rune: false,
                 chance: 0
             })
         );
         assert_eq!(
-            parse_msg("spawn token, True, 55"),
+            parse_message("spawn token, True, 55"),
             Some(Event::TokenSpawn {
-                rune: true,
+                is_rune: true,
                 chance: 55
             })
         );
@@ -538,7 +561,7 @@ mod tests {
     #[test]
     fn session_save_and_room_join() {
         assert_eq!(
-            parse_msg("ECLIPTICA saving SESSION ID 19854"),
+            parse_message("ECLIPTICA saving SESSION ID 19854"),
             Some(Event::SessionSave("19854".into()))
         );
         assert_eq!(
@@ -546,7 +569,7 @@ mod tests {
             None
         );
         assert_eq!(
-            parse_msg("[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:87887~hidden(usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1)~region(use)\r"),
+            parse_message("[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:87887~hidden(usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1)~region(use)\r"),
             Some(Event::RoomJoin(
                 "wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:87887~hidden(usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1)~region(use)".into()
             ))
@@ -556,33 +579,33 @@ mod tests {
             None
         );
         assert_eq!(
-            parse_msg("[Behaviour] Entering Room: Ecliptica - Demo Playtest\r"),
+            parse_message("[Behaviour] Entering Room: Ecliptica - Demo Playtest\r"),
             Some(Event::RoomEnter("Ecliptica - Demo Playtest".into()))
         );
         assert_eq!(
-            parse_msg("[Behaviour] Entering Room: Sky Dream"),
+            parse_message("[Behaviour] Entering Room: Sky Dream"),
             Some(Event::RoomEnter("Sky Dream".into()))
         );
     }
 
     #[test]
     fn self_name() {
-        let l = split_line(
+        let line = split_line(
             "2026.10.22 13:44:35 Debug      -  User Authenticated: WhyKnot (usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1)\r",
         )
         .unwrap();
         assert_eq!(
-            parse_msg(l.msg),
+            parse_message(line.message),
             Some(Event::SelfName {
                 name: "WhyKnot".into(),
-                usr: "usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1".into()
+                user_id: "usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1".into()
             })
         );
         assert_eq!(
-            parse_msg("User Authenticated: Be\u{430}r (Hands) (usr_1)"),
+            parse_message("User Authenticated: Be\u{430}r (Hands) (usr_1)"),
             Some(Event::SelfName {
                 name: "Be\u{430}r (Hands)".into(),
-                usr: "usr_1".into()
+                user_id: "usr_1".into()
             })
         );
         assert_eq!(parse_known("User Authenticated:  (usr_1)"), None);
@@ -592,55 +615,55 @@ mod tests {
         assert_eq!(parse_known("User Authenticated: WhyKnot (usr_a b)"), None);
     }
 
-    fn joined(name: &str, usr: &str) -> Event {
+    fn joined(name: &str, user_id: &str) -> Event {
         Event::PlayerJoined {
             name: name.into(),
-            usr: usr.into(),
+            user_id: user_id.into(),
         }
     }
 
-    fn left(name: &str, usr: &str) -> Event {
+    fn left(name: &str, user_id: &str) -> Event {
         Event::PlayerLeft {
             name: name.into(),
-            usr: usr.into(),
+            user_id: user_id.into(),
         }
     }
 
     #[test]
     fn player_joined_and_left() {
-        let l = split_line(
+        let line = split_line(
             "2026.10.22 13:44:49 Debug      -  [Behaviour] OnPlayerJoined WhyKnot (usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1)\r",
         )
         .unwrap();
         assert_eq!(
-            parse_msg(l.msg),
+            parse_message(line.message),
             Some(joined(
                 "WhyKnot",
                 "usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1"
             ))
         );
-        let l = split_line(
+        let line = split_line(
             "2026.10.22 13:48:37 Debug      -  [Behaviour] OnPlayerLeft WhyKnot (usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1)",
         )
         .unwrap();
         assert_eq!(
-            parse_msg(l.msg),
+            parse_message(line.message),
             Some(left("WhyKnot", "usr_4e64b21b-fbd0-4c12-8b55-c8c500b517b1"))
         );
         assert_eq!(
-            parse_msg("[Behaviour] OnPlayerJoined Be\u{430}r (Hands) (usr_97dd)"),
+            parse_message("[Behaviour] OnPlayerJoined Be\u{430}r (Hands) (usr_97dd)"),
             Some(joined("Be\u{430}r (Hands)", "usr_97dd"))
         );
         assert_eq!(
-            parse_msg("[Behaviour] OnPlayerJoined  two  spaces  (x) (usr_1)"),
+            parse_message("[Behaviour] OnPlayerJoined  two  spaces  (x) (usr_1)"),
             Some(joined("two  spaces  (x)", "usr_1"))
         );
         assert_eq!(
-            parse_msg("[Behaviour] OnPlayerLeft (usr_fake) (usr_2)"),
+            parse_message("[Behaviour] OnPlayerLeft (usr_fake) (usr_2)"),
             Some(left("(usr_fake)", "usr_2"))
         );
         assert_eq!(
-            parse_msg("[Behaviour] OnPlayerJoined \u{6c17}\u{307e}\u{3050}\u{308c} (usr_3)"),
+            parse_message("[Behaviour] OnPlayerJoined \u{6c17}\u{307e}\u{3050}\u{308c} (usr_3)"),
             Some(joined("\u{6c17}\u{307e}\u{3050}\u{308c}", "usr_3"))
         );
     }
@@ -675,19 +698,24 @@ mod tests {
         );
         assert_eq!(parse_known("OnPlayerJoined WhyKnot (usr_1)"), None);
         assert_eq!(
-            parse_msg(&format!(
+            parse_message(&format!(
                 "[Behaviour] OnPlayerJoined A (usr_{})",
                 "a".repeat(65)
             )),
             None
         );
-        assert_eq!(parse_msg("[Behaviour] OnLeftRoom"), Some(Event::RoomLeft));
+        assert_eq!(
+            parse_message("[Behaviour] OnLeftRoom"),
+            Some(Event::RoomLeft)
+        );
     }
 
     #[test]
     fn empty_class_parses() {
         assert_eq!(
-            parse_msg("ECLIPTICA - now in stage: Stage_ProtoColony on phase: 0.1220348 as class: "),
+            parse_message(
+                "ECLIPTICA - now in stage: Stage_ProtoColony on phase: 0.1220348 as class: "
+            ),
             Some(Event::Stage {
                 name: "ProtoColony".into(),
                 progress: 0.122_034_8,
@@ -699,19 +727,19 @@ mod tests {
     #[test]
     fn enemy_pool() {
         assert_eq!(
-            parse_msg("Retiring Enemy POOL ID19"),
+            parse_message("Retiring Enemy POOL ID19"),
             Some(Event::EnemyRetire(19))
         );
         assert_eq!(
-            parse_msg("Initializing Enemy POOL ID17 as ENEMY ID 87"),
+            parse_message("Initializing Enemy POOL ID17 as ENEMY ID 87"),
             Some(Event::EnemySpawn { slot: 17, kind: 87 })
         );
         assert_eq!(
-            parse_msg("[Behaviour] No targets to encode on Neko1(Clone)"),
+            parse_message("[Behaviour] No targets to encode on Neko1(Clone)"),
             Some(Event::EnemyName("Neko1".into()))
         );
         assert_eq!(
-            parse_msg("[Behaviour] No targets to encode on Ice Squid(Clone)"),
+            parse_message("[Behaviour] No targets to encode on Ice Squid(Clone)"),
             Some(Event::EnemyName("Ice Squid".into()))
         );
         assert_eq!(
@@ -724,7 +752,7 @@ mod tests {
 
     #[test]
     fn unparsed_world_lines_are_kept_whole() {
-        for msg in [
+        for message in [
             "Tracking boss as defeated in-run.",
             "Backup Active, swapping...",
             "No backup active, creating new.",
@@ -736,16 +764,20 @@ mod tests {
             "Removed player Lena",
             "[Behaviour] I am MASTER",
         ] {
-            assert_eq!(parse_msg(msg), Some(Event::WorldLine(msg.into())), "{msg}");
+            assert_eq!(
+                parse_message(message),
+                Some(Event::WorldLine(message.into())),
+                "{message}"
+            );
         }
-        for msg in [
+        for message in [
             "2.5",
             "[Behaviour] OnPlayerLeftRoom",
             "OnPlayerJoined WhyKnot (usr_1)",
             "[Behaviour] OnPlayerJoined WhyKnot",
             "Microphone device changed",
         ] {
-            assert_eq!(parse_msg(msg), None, "{msg}");
+            assert_eq!(parse_message(message), None, "{message}");
         }
     }
 
@@ -758,10 +790,12 @@ mod tests {
 
     #[test]
     fn line_split() {
-        let l = split_line("2026.09.07 09:03:54 Debug      -  Dealing 90 STRIKE damage").unwrap();
-        assert_eq!(l.msg, "Dealing 90 STRIKE damage");
-        let l2 = split_line("2026.09.07 09:03:55 Warning    -  ENEMY Kakarot INTRO SLAP.").unwrap();
-        assert_eq!(l2.ts, l.ts + 1);
+        let line =
+            split_line("2026.09.07 09:03:54 Debug      -  Dealing 90 STRIKE damage").unwrap();
+        assert_eq!(line.message, "Dealing 90 STRIKE damage");
+        let next_line =
+            split_line("2026.09.07 09:03:55 Warning    -  ENEMY Kakarot INTRO SLAP.").unwrap();
+        assert_eq!(next_line.timestamp, line.timestamp + 1);
         assert!(split_line("  at UnityEngine.EventSystems.ExecuteEvents.Execute").is_none());
         assert!(split_line("").is_none());
     }

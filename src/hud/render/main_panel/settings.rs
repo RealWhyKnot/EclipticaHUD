@@ -2,14 +2,14 @@ use super::super::Renderer;
 use super::super::frame::Frame;
 use super::super::hit::{DELETE_ARMED, DELETE_BUSY, Hit};
 use super::super::layout::{
-    ALPHA_DOWN_HIT, ALPHA_UP_HIT, BOARD_DELETE_HIT, BOARD_HIT, DISCORD_HIT, M, MAX_ALPHA,
+    ALPHA_DOWN_HIT, ALPHA_UP_HIT, BOARD_DELETE_HIT, BOARD_HIT, DISCORD_HIT, MARGIN, MAX_ALPHA,
     MAX_WINDOW, MIN_ALPHA, MIN_SCALE, MIN_WINDOW, MUSIC_HIT, MUSIC_TRACK, MUSIC_VALUE,
     MUSIC_VOLUME_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT, SETTING_VALUE, SETTINGS_CARD, SOUND_HIT,
     USAGE_HIT, WINDOW_DOWN_HIT, WINDOW_UP_HIT,
 };
 use super::super::theme::{
-    ACCENT, AMBER, BG, CARD, CARD_HI, DANGER, DIM, EDGE, F_BOSS, F_LABEL, GLYPH_MINUS, GLYPH_PLUS,
-    INK_OFF, TEXT, mix,
+    ACCENT, AMBER, BACKGROUND, CARD, CARD_HIGHLIGHT, DANGER, DIM, EDGE, FONT_BOSS, FONT_LABEL,
+    GLYPH_MINUS, GLYPH_PLUS, INK_OFF, TEXT, mix,
 };
 use crate::hud::flags::Flag;
 use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT, DT_VCENTER};
@@ -17,7 +17,7 @@ use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT, DT_VCENTER
 impl Renderer {
     pub(super) fn draw_settings(&self, frame: &Frame) {
         let (card_x, card_y, card_width, card_height) = SETTINGS_CARD;
-        self.rround(card_x, card_y, card_width, card_height, 8, CARD_HI);
+        self.fill_rounded(card_x, card_y, card_width, card_height, 8, CARD_HIGHLIGHT);
         self.draw_steppers(frame);
         self.draw_toggles(frame);
         self.status_dots(frame);
@@ -30,7 +30,7 @@ impl Renderer {
         let steppers = [
             (
                 "SIZE",
-                format!("{}%", crate::num::to_i32((frame.scale * 100.0).round())),
+                format!("{}%", crate::numeric::to_i32((frame.scale * 100.0).round())),
                 (
                     Hit::ScaleDown,
                     SCALE_DOWN_HIT,
@@ -59,23 +59,23 @@ impl Renderer {
         for (label, value, down, up) in steppers {
             let row_y = down.1.1;
             self.setting_label(row_y, label);
-            self.text_rect(
+            self.text_in_bounds(
                 (value_x, row_y, value_width, 24),
-                F_BOSS,
+                FONT_BOSS,
                 TEXT,
                 DT_CENTER | DT_VCENTER,
                 &value,
             );
-            for (hit, rect, is_enabled) in [down, up] {
+            for (hit, bounds, is_enabled) in [down, up] {
                 let glyph = if hit == down.0 {
                     GLYPH_MINUS
                 } else {
                     GLYPH_PLUS
                 };
                 self.glyph_button(
-                    rect,
+                    bounds,
                     frame
-                        .ctl(hit)
+                        .control(hit)
                         .usable(is_enabled && !frame.flags.has(Flag::PromptOpen)),
                     glyph,
                 );
@@ -84,7 +84,7 @@ impl Renderer {
     }
 
     fn draw_toggles(&self, frame: &Frame) {
-        for (label, hit, rect, is_enabled) in [
+        for (label, hit, bounds, is_enabled) in [
             (
                 "AGGRO SOUND",
                 Hit::Sound,
@@ -116,12 +116,12 @@ impl Renderer {
                 frame.flags.has(Flag::Board),
             ),
         ] {
-            self.setting_label(rect.1, label);
+            self.setting_label(bounds.1, label);
             let word = if is_enabled { "On" } else { "Off" };
             self.text_button(
-                rect,
+                bounds,
                 frame
-                    .ctl(hit)
+                    .control(hit)
                     .lit(is_enabled)
                     .usable(!frame.flags.has(Flag::PromptOpen)),
                 word,
@@ -158,21 +158,21 @@ impl Renderer {
                 } else {
                     DANGER
                 };
-                self.rround(button_x, button_y, width, height, 6, fill);
-                ("Sure?", BG)
+                self.fill_rounded(button_x, button_y, width, height, 6, fill);
+                ("Sure?", BACKGROUND)
             }
             _ if frame.flags.has(Flag::PromptOpen) => ("Delete", INK_OFF),
             _ => {
                 if is_hovered {
-                    self.rround(button_x, button_y, width, height, 6, mix(CARD, DANGER, 0.3));
+                    self.fill_rounded(button_x, button_y, width, height, 6, mix(CARD, DANGER, 0.3));
                 }
                 self.outline(button_x, button_y, width, height, 6, mix(EDGE, DANGER, 0.6));
                 ("Delete", DANGER)
             }
         };
-        self.text_rect(
+        self.text_in_bounds(
             (button_x, button_y, width, height),
-            F_LABEL,
+            FONT_LABEL,
             ink,
             DT_CENTER | DT_VCENTER,
             word,
@@ -194,8 +194,8 @@ impl Renderer {
         };
         self.bar_on((track_x, row_y + 9, track_width, 6), fraction, fill, CARD);
         let knob_diameter = if is_active { 16 } else { 14 };
-        let center =
-            track_x + crate::num::to_i32((crate::num::to_f32(track_width) * fraction).round());
+        let center = track_x
+            + crate::numeric::to_i32((crate::numeric::to_f32(track_width) * fraction).round());
         self.dot(
             center - knob_diameter / 2,
             row_y + 12 - knob_diameter / 2,
@@ -204,9 +204,9 @@ impl Renderer {
         );
         let (value_x, value_width) = MUSIC_VALUE;
         let ink = if is_usable { TEXT } else { INK_OFF };
-        self.text_rect(
+        self.text_in_bounds(
             (value_x, row_y, value_width, 24),
-            F_BOSS,
+            FONT_BOSS,
             ink,
             DT_RIGHT | DT_VCENTER,
             &format!("{}%", frame.music_volume.min(100)),
@@ -214,9 +214,9 @@ impl Renderer {
     }
 
     fn setting_label(&self, row_y: i32, label: &str) {
-        self.text_rect(
-            (M + 12, row_y, SCALE_DOWN_HIT.0 - M - 20, 24),
-            F_LABEL,
+        self.text_in_bounds(
+            (MARGIN + 12, row_y, SCALE_DOWN_HIT.0 - MARGIN - 20, 24),
+            FONT_LABEL,
             DIM,
             DT_LEFT | DT_VCENTER,
             label,

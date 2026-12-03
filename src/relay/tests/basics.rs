@@ -2,77 +2,92 @@ use super::*;
 
 #[test]
 fn backoff_doubles_to_sixty_with_bounded_jitter() {
-    let mut b = Backoff::default();
-    let bases: Vec<u64> = (0..8).map(|_| b.next_ms(0) / 1000).collect();
+    let mut backoff = Backoff::default();
+    let bases: Vec<u64> = (0..8).map(|_| backoff.next_ms(0) / 1000).collect();
     assert_eq!(bases, [2, 4, 8, 16, 32, 60, 60, 60]);
-    let mut b = Backoff::default();
+    let mut backoff = Backoff::default();
     for want in [2000u64, 4000, 8000, 16000, 32000, 60000, 60000] {
-        let got = b.next_ms(u64::MAX);
+        let got = backoff.next_ms(u64::MAX);
         assert!(got >= want && got <= want + want / 4, "{got} {want}");
     }
     let mut spread = std::collections::HashSet::new();
     for _ in 0..50 {
-        let mut b = Backoff::default();
-        let d = b.next_ms(rand());
-        assert!((2000..=2500).contains(&d));
-        spread.insert(d);
+        let mut backoff = Backoff::default();
+        let delay = backoff.next_ms(random());
+        assert!((2000..=2500).contains(&delay));
+        spread.insert(delay);
     }
     assert!(spread.len() > 1);
-    let mut b = Backoff { fails: u32::MAX };
-    assert_eq!(b.next_ms(0), 60_000);
-    b.reset();
-    assert_eq!(b.next_ms(0), 2000);
-    b.after_session(Duration::from_secs(5));
-    assert_eq!(b.next_ms(0), 4000);
-    b.after_session(Duration::from_secs(STABLE_SECS));
-    assert_eq!(b.next_ms(0), 2000);
+    let mut backoff = Backoff { fails: u32::MAX };
+    assert_eq!(backoff.next_ms(0), 60_000);
+    backoff.reset();
+    assert_eq!(backoff.next_ms(0), 2000);
+    backoff.after_session(Duration::from_secs(5));
+    assert_eq!(backoff.next_ms(0), 4000);
+    backoff.after_session(Duration::from_secs(STABLE_SECS));
+    assert_eq!(backoff.next_ms(0), 2000);
 }
 
 #[test]
 fn throttle_sends_a_change_in_taken_alone() {
-    let mut t = Throttle::default();
-    let a = Totals::from((50, 4));
-    let b = Totals::from((50, 9));
-    assert_eq!(t.due(0, Some(a)), Some(Msg::Dmg(a)));
-    assert_eq!(t.wait_ms(500, Some(b)), 500);
-    assert_eq!(t.due(1000, Some(b)), Some(Msg::Dmg(b)));
+    let mut throttle = Throttle::default();
+    let first = Totals::from((50, 4));
+    let second = Totals::from((50, 9));
+    assert_eq!(throttle.due(0, Some(first)), Some(Message::Damage(first)));
+    assert_eq!(throttle.wait_ms(500, Some(second)), 500);
+    assert_eq!(
+        throttle.due(1000, Some(second)),
+        Some(Message::Damage(second))
+    );
     let big = Totals::from((1, u64::MAX));
     assert_eq!(
-        t.due(2000, Some(big)),
-        Some(Msg::Dmg(Totals::from((1, MAX_DMG))))
+        throttle.due(2000, Some(big)),
+        Some(Message::Damage(Totals::from((1, MAX_DAMAGE))))
     );
 }
 
 #[test]
 fn throttle_sends_changes_at_most_once_a_second() {
-    let mut t = Throttle::default();
-    assert_eq!(t.due(0, None), None);
-    assert_eq!(t.wait_ms(0, None), 1000);
-    assert_eq!(t.wait_ms(0, Some(dealt(5))), 1);
-    assert_eq!(t.due(0, Some(dealt(5))), Some(Msg::Dmg(dealt(5))));
-    assert_eq!(t.due(10, Some(dealt(5))), None);
-    assert_eq!(t.wait_ms(10, Some(dealt(5))), 1000);
-    assert_eq!(t.due(300, Some(dealt(9))), None);
-    assert_eq!(t.wait_ms(300, Some(dealt(9))), 700);
-    assert_eq!(t.due(999, Some(dealt(12))), None);
-    assert_eq!(t.due(1000, Some(dealt(12))), Some(Msg::Dmg(dealt(12))));
-    assert_eq!(t.due(5000, Some(dealt(12))), None);
-    assert_eq!(t.wait_ms(5000, None), 1);
-    assert_eq!(t.due(5000, None), Some(Msg::End));
-    assert_eq!(t.due(7000, None), None);
-    assert_eq!(t.wait_ms(7000, None), 1000);
-    assert_eq!(t.due(7000, Some(dealt(0))), Some(Msg::Dmg(dealt(0))));
-    assert_eq!(t.due(7500, None), None);
-    assert_eq!(t.wait_ms(7500, None), 500);
-    assert_eq!(t.due(8000, None), Some(Msg::End));
+    let mut throttle = Throttle::default();
+    assert_eq!(throttle.due(0, None), None);
+    assert_eq!(throttle.wait_ms(0, None), 1000);
+    assert_eq!(throttle.wait_ms(0, Some(dealt(5))), 1);
     assert_eq!(
-        t.due(9000, Some(dealt(u64::MAX))),
-        Some(Msg::Dmg(dealt(MAX_DMG)))
+        throttle.due(0, Some(dealt(5))),
+        Some(Message::Damage(dealt(5)))
     );
-    assert_eq!(t.due(20000, Some(dealt(MAX_DMG + 7))), None);
+    assert_eq!(throttle.due(10, Some(dealt(5))), None);
+    assert_eq!(throttle.wait_ms(10, Some(dealt(5))), 1000);
+    assert_eq!(throttle.due(300, Some(dealt(9))), None);
+    assert_eq!(throttle.wait_ms(300, Some(dealt(9))), 700);
+    assert_eq!(throttle.due(999, Some(dealt(12))), None);
+    assert_eq!(
+        throttle.due(1000, Some(dealt(12))),
+        Some(Message::Damage(dealt(12)))
+    );
+    assert_eq!(throttle.due(5000, Some(dealt(12))), None);
+    assert_eq!(throttle.wait_ms(5000, None), 1);
+    assert_eq!(throttle.due(5000, None), Some(Message::End));
+    assert_eq!(throttle.due(7000, None), None);
+    assert_eq!(throttle.wait_ms(7000, None), 1000);
+    assert_eq!(
+        throttle.due(7000, Some(dealt(0))),
+        Some(Message::Damage(dealt(0)))
+    );
+    assert_eq!(throttle.due(7500, None), None);
+    assert_eq!(throttle.wait_ms(7500, None), 500);
+    assert_eq!(throttle.due(8000, None), Some(Message::End));
+    assert_eq!(
+        throttle.due(9000, Some(dealt(u64::MAX))),
+        Some(Message::Damage(dealt(MAX_DAMAGE)))
+    );
+    assert_eq!(throttle.due(20000, Some(dealt(MAX_DAMAGE + 7))), None);
     let mut sent = 0;
-    for ms in (0..10_000).step_by(16) {
-        if t.due(30_000 + ms, Some(dealt(ms))).is_some() {
+    for milliseconds in (0..10_000).step_by(16) {
+        if throttle
+            .due(30_000 + milliseconds, Some(dealt(milliseconds)))
+            .is_some()
+        {
             sent += 1;
         }
     }
@@ -81,8 +96,8 @@ fn throttle_sends_changes_at_most_once_a_second() {
 
 #[test]
 fn key_file_is_made_once_and_read_back() {
-    let dir = std::env::temp_dir().join(format!("ehud-key-{}", rand()));
-    let path = dir.join("EclipticaHUD").join("relay.key");
+    let directory = std::env::temp_dir().join(format!("ehud-key-{}", random()));
+    let path = directory.join("EclipticaHUD").join("relay.key");
     let made = load_or_make_key(Some(&path), || [7; 32]);
     assert_eq!(made, [7; 32]);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "07".repeat(32));
@@ -93,42 +108,42 @@ fn key_file_is_made_once_and_read_back() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "09".repeat(32));
     assert_eq!(load_or_make_key(None, || [3; 32]), [3; 32]);
     std::fs::remove_file(&path).unwrap();
-    std::fs::remove_dir(dir.join("EclipticaHUD")).unwrap();
-    std::fs::remove_dir(&dir).unwrap();
+    std::fs::remove_dir(directory.join("EclipticaHUD")).unwrap();
+    std::fs::remove_dir(&directory).unwrap();
 }
 
 #[test]
 fn key_hex_must_be_exactly_sixty_four_hex_digits() {
-    let k: [u8; 32] = std::array::from_fn(|i| crate::num::to_u8(i) * 7);
-    let h = crate::relay::sha256::hex(&k);
-    assert_eq!(key_from_hex(&h), Some(k));
+    let key: [u8; 32] = std::array::from_fn(|index| crate::numeric::to_u8(index) * 7);
+    let hex_text = crate::relay::sha256::hex(&key);
+    assert_eq!(key_from_hex(&hex_text), Some(key));
     assert_eq!(
-        key_from_hex(&format!("  {}\r\n", h.to_uppercase())),
-        Some(k)
+        key_from_hex(&format!("  {}\r\n", hex_text.to_uppercase())),
+        Some(key)
     );
-    assert_eq!(key_from_hex(&h[..62]), None);
-    assert_eq!(key_from_hex(&format!("{h}00")), None);
-    assert_eq!(key_from_hex(&format!("+f{}", &h[2..])), None);
-    assert_eq!(key_from_hex(&format!("zz{}", &h[2..])), None);
-    assert_eq!(key_from_hex(&format!("\u{e9}{}", &h[2..])), None);
+    assert_eq!(key_from_hex(&hex_text[..62]), None);
+    assert_eq!(key_from_hex(&format!("{hex_text}00")), None);
+    assert_eq!(key_from_hex(&format!("+f{}", &hex_text[2..])), None);
+    assert_eq!(key_from_hex(&format!("zz{}", &hex_text[2..])), None);
+    assert_eq!(key_from_hex(&format!("\u{e9}{}", &hex_text[2..])), None);
     assert_eq!(key_from_hex(""), None);
 }
 
 #[test]
-fn url_parsing_and_env_override() {
-    let u = Url::parse(DEFAULT_URL).unwrap();
+fn url_parsing_and_environment_override() {
+    let url = Url::parse(DEFAULT_URL).unwrap();
     assert_eq!(
-        u,
+        url,
         Url {
-            secure: true,
+            is_secure: true,
             host: "ecliptica.whyknot.dev".into(),
             port: 443,
             path: "/ws".into()
         }
     );
-    let l = Url::parse("ws://127.0.0.1:9001/ws").unwrap();
+    let loopback = Url::parse("ws://127.0.0.1:9001/ws").unwrap();
     assert_eq!(
-        (l.secure, l.host.as_str(), l.port),
+        (loopback.is_secure, loopback.host.as_str(), loopback.port),
         (false, "127.0.0.1", 9001)
     );
     assert_eq!(Url::parse("ws://localhost").unwrap().path, "/");
@@ -163,10 +178,10 @@ fn url_parsing_and_env_override() {
         "ws://127.8.0.1/ws",
         "ws://[::1]:9001/ws",
     ] {
-        assert!(!Url::parse(local).unwrap().secure, "{local}");
+        assert!(!Url::parse(local).unwrap().is_secure, "{local}");
     }
-    assert!(Url::parse("wss://evil.example/ws").unwrap().secure);
-    assert!(Url::parse("wss://10.0.0.1:9001/ws").unwrap().secure);
+    assert!(Url::parse("wss://evil.example/ws").unwrap().is_secure);
+    assert!(Url::parse("wss://10.0.0.1:9001/ws").unwrap().is_secure);
     assert_eq!(url_from(Some("ws://evil.example/ws")), DEFAULT_URL);
     assert_eq!(
         url_from(Some("wss://other.example/ws")),
@@ -182,40 +197,43 @@ fn url_parsing_and_env_override() {
 }
 
 #[test]
-fn want_needs_toggle_world_location_and_usr() {
-    let ok = want(true, Some(LOC), Some(USR)).unwrap();
-    assert_eq!((ok.location.as_str(), ok.usr.as_str()), (LOC, USR));
-    assert_eq!(ok.room(), room_hash(LOC));
-    assert_eq!(ok.member(), member_hash(LOC, USR));
-    assert_eq!(want(false, Some(LOC), Some(USR)), None);
-    assert_eq!(want(true, None, Some(USR)), None);
-    assert_eq!(want(true, Some(LOC), None), None);
-    assert_eq!(want(true, Some("garbage"), Some(USR)), None);
-    assert_eq!(want(true, Some(LOC), Some("WhyKnot")), None);
+fn want_needs_toggle_world_location_and_user_id() {
+    let wanted = want(true, Some(LOCATION), Some(USER_ID)).unwrap();
+    assert_eq!(
+        (wanted.location.as_str(), wanted.user_id.as_str()),
+        (LOCATION, USER_ID)
+    );
+    assert_eq!(wanted.room(), room_hash(LOCATION));
+    assert_eq!(wanted.member(), member_hash(LOCATION, USER_ID));
+    assert_eq!(want(false, Some(LOCATION), Some(USER_ID)), None);
+    assert_eq!(want(true, None, Some(USER_ID)), None);
+    assert_eq!(want(true, Some(LOCATION), None), None);
+    assert_eq!(want(true, Some("garbage"), Some(USER_ID)), None);
+    assert_eq!(want(true, Some(LOCATION), Some("WhyKnot")), None);
 }
 
 #[test]
 fn hub_queue_is_bounded_and_session_scoped() {
     let hub: &'static Hub = Box::leak(Box::new(Hub::new()));
     let id = hub.set_link(Link::Connected);
-    for i in 0..100u64 {
-        hub.push_snap(
+    for index in 0..100u64 {
+        hub.push_snapshot(
             id,
-            Snap {
+            Snapshot {
                 at: Instant::now(),
                 room: [0; 16],
-                entries: vec![([1; 8], dealt(i))],
+                entries: vec![([1; 8], dealt(index))],
             },
         );
     }
-    let p = hub.poll();
-    assert_eq!(p.link, Link::Connected);
-    assert_eq!(p.snaps.len(), SNAP_QUEUE);
-    assert_eq!(p.snaps.last().unwrap().entries[0].1, dealt(99));
-    assert!(hub.poll().snaps.is_empty());
-    hub.push_snap(
+    let polled = hub.poll();
+    assert_eq!(polled.link, Link::Connected);
+    assert_eq!(polled.snapshots.len(), SNAPSHOT_QUEUE);
+    assert_eq!(polled.snapshots.last().unwrap().entries[0].1, dealt(99));
+    assert!(hub.poll().snapshots.is_empty());
+    hub.push_snapshot(
         id,
-        Snap {
+        Snapshot {
             at: Instant::now(),
             room: [0; 16],
             entries: vec![([1; 8], dealt(7))],
@@ -223,18 +241,18 @@ fn hub_queue_is_bounded_and_session_scoped() {
     );
     let next = hub.set_link(Link::Retrying);
     assert_ne!(next, id);
-    let p = hub.poll();
-    assert_eq!((p.link, p.session), (Link::Retrying, next));
-    assert!(p.snaps.is_empty());
-    hub.push_snap(
+    let polled = hub.poll();
+    assert_eq!((polled.link, polled.session), (Link::Retrying, next));
+    assert!(polled.snapshots.is_empty());
+    hub.push_snapshot(
         id,
-        Snap {
+        Snapshot {
             at: Instant::now(),
             room: [0; 16],
             entries: Vec::new(),
         },
     );
-    assert!(hub.poll().snaps.is_empty());
+    assert!(hub.poll().snapshots.is_empty());
     assert!(hub.shutdown(Duration::from_millis(10)));
 }
 
@@ -245,6 +263,6 @@ fn fake_server_helpers() {
         "a9993e364706816aba3e25717850c26c9cd0d89d"
     );
     let nonce = "dGhlIHNhbXBsZSBub25jZQ==";
-    let acc = sha1(format!("{nonce}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
-    assert_eq!(b64(&acc), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    let accept_key = sha1(format!("{nonce}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
+    assert_eq!(base64(&accept_key), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
 }

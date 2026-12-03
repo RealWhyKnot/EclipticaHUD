@@ -2,12 +2,12 @@ use super::super::pcm::{Clip, ClipSplicer, Playback, RATE_HZ, SEAM_FRAMES, Splic
 use super::super::tracks::Track;
 use super::DecodeOutcome;
 
-pub(super) fn ms_to_frames(ms: u32) -> usize {
-    crate::num::to_usize(u64::from(ms) * u64::from(RATE_HZ) / 1000)
+pub(super) fn ms_to_frames(milliseconds: u32) -> usize {
+    crate::numeric::to_usize(u64::from(milliseconds) * u64::from(RATE_HZ) / 1000)
 }
 
 pub(super) fn frames_to_ms(frames: usize) -> u32 {
-    crate::num::to_u32(crate::num::to_u64(frames) * 1000 / u64::from(RATE_HZ))
+    crate::numeric::to_u32(crate::numeric::to_u64(frames) * 1000 / u64::from(RATE_HZ))
 }
 
 fn stamp_to_frame(stamp_100ns: i64) -> i64 {
@@ -18,7 +18,7 @@ fn stamp_to_frame(stamp_100ns: i64) -> i64 {
     } else {
         -((-stamp * rate + 5_000_000) / 10_000_000)
     };
-    crate::num::to_i64(frame)
+    crate::numeric::to_i64(frame)
 }
 
 fn skipped_before(time_ms: u32, track: Track) -> u32 {
@@ -48,7 +48,7 @@ pub(super) struct SampleWindow {
     pub(super) next_frame: i64,
     pub(super) start_offset: usize,
     pub(super) end_offset: usize,
-    pub(super) reached_end: bool,
+    pub(super) has_reached_end: bool,
 }
 
 pub(super) fn trim_sample_window(
@@ -63,10 +63,10 @@ pub(super) fn trim_sample_window(
         Some(expected) if anchored.abs_diff(expected) <= 2 => expected,
         _ => anchored,
     };
-    let frame_count_i64 = crate::num::to_i64(frame_count);
+    let frame_count_i64 = crate::numeric::to_i64(frame_count);
     let next_frame = frame_position.saturating_add(frame_count_i64);
     let start_offset = if frame_position < start_frame {
-        crate::num::to_usize(
+        crate::numeric::to_usize(
             start_frame
                 .saturating_sub(frame_position)
                 .min(frame_count_i64),
@@ -75,19 +75,19 @@ pub(super) fn trim_sample_window(
         0
     };
     let end_offset = match end_frame {
-        Some(limit) if next_frame > limit => crate::num::to_usize(
+        Some(limit) if next_frame > limit => crate::numeric::to_usize(
             limit
                 .saturating_sub(frame_position)
                 .clamp(0, frame_count_i64),
         ),
         _ => frame_count,
     };
-    let reached_end = end_frame.is_some_and(|limit| next_frame >= limit);
+    let has_reached_end = end_frame.is_some_and(|limit| next_frame >= limit);
     SampleWindow {
         next_frame,
         start_offset,
         end_offset,
-        reached_end,
+        has_reached_end,
     }
 }
 
@@ -101,7 +101,7 @@ pub(super) fn finish_splicer<F: FnMut()>(
     clip: &Clip,
     splicer: ClipSplicer<'_, F>,
     base_loop_start: usize,
-    trim_end: bool,
+    should_trim_end: bool,
     playback: Playback,
     mode: FinishMode,
 ) -> Option<DecodeOutcome> {
@@ -109,7 +109,7 @@ pub(super) fn finish_splicer<F: FnMut()>(
         drop(splicer);
         return None;
     }
-    match splicer.finish(base_loop_start, trim_end, playback) {
+    match splicer.finish(base_loop_start, should_trim_end, playback) {
         SpliceOutcome::Done => Some(DecodeOutcome::Done),
         SpliceOutcome::TooShort if !clip.read().has_audio() => None,
         SpliceOutcome::TooShort | SpliceOutcome::Silent => Some(DecodeOutcome::Silent),
@@ -157,8 +157,8 @@ mod tests {
         assert_eq!(loop_frame_offset(jim_phase_three), 0);
         assert_eq!(skipped_before(386_000, jim_phase_three), 40_210);
 
-        let o_one = Track::looped("VKfyq_hOL0c", 240, 31_050, 103_070);
-        assert_eq!(loop_frame_offset(o_one), ms_to_frames(31_050 - 240));
+        let looped_track = Track::looped("VKfyq_hOL0c", 240, 31_050, 103_070);
+        assert_eq!(loop_frame_offset(looped_track), ms_to_frames(31_050 - 240));
 
         let late_loop = Track::with_skip("test_track0", 500, 8_000, 20_000, 2_000, 5_000);
         assert_eq!(
@@ -178,32 +178,32 @@ mod tests {
         let skip_start = ms_to_frames(synth.skip_start_ms);
         let skip_end = ms_to_frames(synth.skip_end_ms);
         let end = ms_to_frames(synth.loop_end_ms);
-        let pre_len = skip_start - pre_start;
-        let post_start = post_skip_start_frame(synth.skip_end_ms, pre_len);
+        let lead_in_len = skip_start - pre_start;
+        let post_start = post_skip_start_frame(synth.skip_end_ms, lead_in_len);
         assert_eq!(post_start, skip_end - SEAM_FRAMES);
 
         let source_sample = |frame: usize| -> [i16; CHANNELS] {
-            let sample = crate::num::to_i16((frame % 10_000) + 100);
+            let sample = crate::numeric::to_i16((frame % 10_000) + 100);
             [sample, sample]
         };
         let clip = Clip::default();
         let mut splicer = ClipSplicer::new(&clip, false, 0, || {});
-        let pre: Vec<i16> = (pre_start..skip_start).flat_map(source_sample).collect();
-        splicer.push(&pre);
+        let lead_in: Vec<i16> = (pre_start..skip_start).flat_map(source_sample).collect();
+        splicer.push(&lead_in);
         splicer.begin_splice();
         let post: Vec<i16> = (post_start..end).flat_map(source_sample).collect();
         splicer.push(&post);
         let loop_base = loop_frame_offset(synth);
-        assert_eq!(loop_base, pre_len);
+        assert_eq!(loop_base, lead_in_len);
         assert_eq!(
             splicer.finish(loop_base, false, Playback::Loop),
             SpliceOutcome::Done
         );
 
         let body = clip.read();
-        assert_eq!(body.frames(), pre_len + (end - skip_end));
+        assert_eq!(body.frames(), lead_in_len + (end - skip_end));
         assert_eq!(
-            body.frame(pre_len).map(|frame| frame.0),
+            body.frame(lead_in_len).map(|frame| frame.0),
             Some(source_sample(skip_end))
         );
     }
@@ -217,7 +217,7 @@ mod tests {
                 next_frame: 1000,
                 start_offset: 1000,
                 end_offset: 1000,
-                reached_end: false,
+                has_reached_end: false,
             }
         );
 
@@ -229,7 +229,7 @@ mod tests {
                 next_frame: 2500,
                 start_offset: 1000,
                 end_offset: 1500,
-                reached_end: false,
+                has_reached_end: false,
             }
         );
 
@@ -246,7 +246,7 @@ mod tests {
                 next_frame: 3500,
                 start_offset: 0,
                 end_offset: 1000,
-                reached_end: false,
+                has_reached_end: false,
             }
         );
 
@@ -257,7 +257,7 @@ mod tests {
                 next_frame: 1000,
                 start_offset: 1000,
                 end_offset: 1000,
-                reached_end: false,
+                has_reached_end: false,
             }
         );
 
@@ -269,7 +269,7 @@ mod tests {
                 next_frame: 5500,
                 start_offset: 0,
                 end_offset: 500,
-                reached_end: true,
+                has_reached_end: true,
             }
         );
 
@@ -281,7 +281,7 @@ mod tests {
                 next_frame: 5500,
                 start_offset: 500,
                 end_offset: 3500,
-                reached_end: true,
+                has_reached_end: true,
             }
         );
 
@@ -298,17 +298,17 @@ mod tests {
                 next_frame: 6000,
                 start_offset: 0,
                 end_offset: 0,
-                reached_end: true,
+                has_reached_end: true,
             }
         );
 
         let max_stamp_window = trim_sample_window(None, i64::MAX, 1024, 0, None);
-        assert!(!max_stamp_window.reached_end);
+        assert!(!max_stamp_window.has_reached_end);
         assert_eq!(max_stamp_window.start_offset, 0);
         assert_eq!(max_stamp_window.end_offset, 1024);
 
         let min_stamp_window = trim_sample_window(None, i64::MIN, 1024, 0, Some(100));
-        assert!(!min_stamp_window.reached_end);
+        assert!(!min_stamp_window.has_reached_end);
         assert_eq!(min_stamp_window.start_offset, 1024);
         assert_eq!(min_stamp_window.end_offset, 1024);
     }

@@ -1,20 +1,23 @@
 use super::Renderer;
 use super::layout::{
-    ALPHA_DOWN_HIT, ALPHA_UP_HIT, BOARD_DELETE_HIT, BOARD_HIT, BODY_DY, CLOSE_BTN, CLOSE_HIT,
-    DISCORD_DOT, DISCORD_HIT, FIGHT_NEXT_HIT, FIGHT_PREV_HIT, GRAPH_DY, LOG_BTN, LOG_CLOSE_BUTTON,
-    LOG_CLOSE_HIT, LOG_COUNT, LOG_HIT, LOG_TAB_H, LOG_TAB_Y, LOG_TABS, LOG_TITLE, LOG_TRACK,
-    LOGICAL_H, LOGICAL_W, MUSIC_HIT, MUSIC_TRACK, MUSIC_VOLUME_HIT, MUTE_HIT, PARTY_BTN,
-    PARTY_CARD2, PARTY_CLOSE_BTN, PARTY_CLOSE_HIT, PARTY_HIT, PARTY_NEWER, PARTY_OLDER,
-    PARTY_TOGGLE, PIN_BTN, PIN_HIT, RUN_NEXT_HIT, RUN_PREV_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT,
-    SETTINGS_BTN, SETTINGS_CARD, SETTINGS_HIT, SOUND_HIT, SPLITS_CARD, STAGES_BTN, TAKEN_CARD_Y,
-    UPDATE_HIT, UPDATE_LATER_HIT, UPDATE_NOW_HIT, UPDATE_SKIP_HIT, USAGE_HIT, USAGE_NO_HIT,
-    USAGE_YES_HIT, WINDOW_DOWN_HIT, WINDOW_UP_HIT,
+    ALPHA_DOWN_HIT, ALPHA_UP_HIT, BOARD_DELETE_HIT, BOARD_HIT, BODY_OFFSET_Y, CLOSE_BUTTON,
+    CLOSE_HIT, DISCORD_DOT, DISCORD_HIT, FIGHT_NEXT_HIT, FIGHT_PREVIOUS_HIT, GRAPH_OFFSET_Y,
+    LOG_BUTTON, LOG_CLOSE_BUTTON, LOG_CLOSE_HIT, LOG_COUNT, LOG_HIT, LOG_TAB_HEIGHT, LOG_TAB_TOP,
+    LOG_TABS, LOG_TITLE, LOG_TRACK, LOGICAL_HEIGHT, LOGICAL_WIDTH, MUSIC_HIT, MUSIC_TRACK,
+    MUSIC_VOLUME_HIT, MUTE_HIT, PARTY_BUTTON, PARTY_CARD2, PARTY_CLOSE_BUTTON, PARTY_CLOSE_HIT,
+    PARTY_HIT, PARTY_NEWER, PARTY_OLDER, PARTY_TOGGLE, PIN_BUTTON, PIN_HIT, RUN_NEXT_HIT,
+    RUN_PREVIOUS_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT, SETTINGS_BUTTON, SETTINGS_CARD, SETTINGS_HIT,
+    SOUND_HIT, SPLITS_CARD, STAGES_BUTTON, TAKEN_CARD_TOP, UPDATE_HIT, UPDATE_LATER_HIT,
+    UPDATE_NOW_HIT, UPDATE_SKIP_HIT, USAGE_HIT, USAGE_NO_HIT, USAGE_YES_HIT, WINDOW_DOWN_HIT,
+    WINDOW_UP_HIT,
 };
 use crate::hud::flags::{Flag, Flags};
 use crate::hud::timeline::Filter;
 
-const UPDATE_RECT: (i32, i32, i32, i32) =
-    (UPDATE_HIT.0, UPDATE_HIT.1, LOGICAL_W - UPDATE_HIT.0, 32);
+const UPDATE_BOUNDS: (i32, i32, i32, i32) =
+    (UPDATE_HIT.0, UPDATE_HIT.1, LOGICAL_WIDTH - UPDATE_HIT.0, 32);
+const VERSION_BOUNDS: (i32, i32, i32, i32) =
+    (UPDATE_BOUNDS.0, UPDATE_BOUNDS.1, UPDATE_BOUNDS.2 - 14, 32);
 const TIP_DELAY_MS: u128 = 450;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,9 +47,9 @@ pub(crate) enum Hit {
     UsageNo,
     Mute,
     Sound,
-    RunPrev,
+    RunPrevious,
     RunNext,
-    FightPrev,
+    FightPrevious,
     FightNext,
     Stages,
     Splits,
@@ -77,8 +80,8 @@ pub(crate) enum Info {
     Version,
 }
 
-const BODY_OFFSET: i32 = BODY_DY;
-const TAKEN_OFFSET: i32 = TAKEN_CARD_Y + GRAPH_DY + BODY_DY;
+const BODY_OFFSET: i32 = BODY_OFFSET_Y;
+const TAKEN_OFFSET: i32 = TAKEN_CARD_TOP + GRAPH_OFFSET_Y + BODY_OFFSET_Y;
 
 pub(super) const INFO_REGIONS: [(Info, (i32, i32, i32, i32)); 26] = [
     (Info::Status, (14, 26 + BODY_OFFSET, 332, 20)),
@@ -103,40 +106,33 @@ pub(super) const INFO_REGIONS: [(Info, (i32, i32, i32, i32)); 26] = [
     (Info::TakenMore(1), (128, TAKEN_OFFSET + 124, 102, 38)),
     (Info::TakenMore(2), (230, TAKEN_OFFSET + 124, 102, 38)),
     (Info::TopAttacks, (14, TAKEN_OFFSET + 166, 332, 92)),
-    (Info::Vr, (14, LOGICAL_H - 30, 72, 24)),
-    (Info::LogDot, (86, LOGICAL_H - 30, 50, 24)),
+    (Info::Vr, (14, LOGICAL_HEIGHT - 30, 72, 24)),
+    (Info::LogDot, (86, LOGICAL_HEIGHT - 30, 50, 24)),
     (Info::Discord, DISCORD_DOT),
-    (
-        Info::Version,
-        (
-            UPDATE_HIT.0,
-            UPDATE_HIT.1,
-            LOGICAL_W - 14 - UPDATE_HIT.0,
-            32,
-        ),
-    ),
+    (Info::Version, VERSION_BOUNDS),
 ];
 
 impl Info {
-    pub(crate) fn under_settings(self) -> bool {
-        let (_, region_y, _, region_height) = self.rect();
+    pub(crate) fn is_under_settings(self) -> bool {
+        let (_, region_y, _, region_height) = self.bounds();
         let (_, card_y, _, card_height) = SETTINGS_CARD;
-        region_y + region_height > card_y + BODY_DY && region_y < card_y + card_height + BODY_DY
+        region_y + region_height > card_y + BODY_OFFSET_Y
+            && region_y < card_y + card_height + BODY_OFFSET_Y
     }
 
-    pub(crate) fn live_only(self) -> bool {
+    pub(crate) fn is_live_only(self) -> bool {
         matches!(self, Info::LastHit | Info::Target | Info::TakenMore(2))
     }
 
-    pub(crate) fn history_only(self) -> bool {
+    pub(crate) fn is_history_only(self) -> bool {
         matches!(self, Info::Result | Info::Pages | Info::Deaths)
     }
 
-    pub(super) fn rect(self) -> (i32, i32, i32, i32) {
+    pub(super) fn bounds(self) -> (i32, i32, i32, i32) {
         INFO_REGIONS
             .iter()
             .find(|(info, _)| *info == self)
-            .map_or((0, 0, 0, 0), |(_, rect)| *rect)
+            .map_or((0, 0, 0, 0), |(_, bounds)| *bounds)
     }
 
     pub(super) fn tip(self, is_live: bool) -> &'static str {
@@ -224,7 +220,7 @@ pub(crate) struct TooltipContext {
 }
 
 impl Hit {
-    pub(crate) fn clickable(self) -> bool {
+    pub(crate) fn is_clickable(self) -> bool {
         !matches!(self, Hit::Info(_) | Hit::Splits)
     }
 
@@ -288,9 +284,9 @@ impl Hit {
                 "Mute the sound that plays when the boss targets you"
             }
             Hit::Mute | Hit::Sound => "Unmute the sound that plays when the boss targets you",
-            Hit::RunPrev => "Show the previous run",
+            Hit::RunPrevious => "Show the previous run",
             Hit::RunNext => "Show the next run, or the live run after the newest",
-            Hit::FightPrev => "Show the previous stage or boss fight of this run",
+            Hit::FightPrevious => "Show the previous stage or boss fight of this run",
             Hit::FightNext => "Show the next stage or boss fight of this run",
             Hit::Stages if context.flags.has(Flag::Stages) => {
                 "Back to the damage cards for this page"
@@ -301,20 +297,20 @@ impl Hit {
         }
     }
 
-    pub(super) fn rect(self) -> (i32, i32, i32, i32) {
+    pub(super) fn bounds(self) -> (i32, i32, i32, i32) {
         if let Hit::Info(info) = self {
-            return info.rect();
+            return info.bounds();
         }
-        CONTROL_RECTS
+        CONTROL_BOUNDS
             .iter()
-            .chain(OVERLAY_RECTS.iter())
-            .chain(CHROME_RECTS.iter())
+            .chain(OVERLAY_BOUNDS.iter())
+            .chain(CHROME_BOUNDS.iter())
             .find(|(hit, _)| *hit == self)
-            .map_or((0, 0, 0, 0), |(_, rect)| *rect)
+            .map_or((0, 0, 0, 0), |(_, bounds)| *bounds)
     }
 }
 
-const CONTROL_RECTS: [(Hit, (i32, i32, i32, i32)); 19] = [
+const CONTROL_BOUNDS: [(Hit, (i32, i32, i32, i32)); 19] = [
     (Hit::ScaleDown, body(SCALE_DOWN_HIT)),
     (Hit::ScaleUp, body(SCALE_UP_HIT)),
     (Hit::AlphaDown, body(ALPHA_DOWN_HIT)),
@@ -329,14 +325,14 @@ const CONTROL_RECTS: [(Hit, (i32, i32, i32, i32)); 19] = [
     (Hit::Board, body(BOARD_HIT)),
     (Hit::BoardDelete, body(BOARD_DELETE_HIT)),
     (Hit::Mute, body(MUTE_HIT)),
-    (Hit::RunPrev, body(RUN_PREV_HIT)),
+    (Hit::RunPrevious, body(RUN_PREVIOUS_HIT)),
     (Hit::RunNext, body(RUN_NEXT_HIT)),
-    (Hit::FightPrev, body(FIGHT_PREV_HIT)),
+    (Hit::FightPrevious, body(FIGHT_PREVIOUS_HIT)),
     (Hit::FightNext, body(FIGHT_NEXT_HIT)),
-    (Hit::Stages, body(STAGES_BTN)),
+    (Hit::Stages, body(STAGES_BUTTON)),
 ];
 
-const OVERLAY_RECTS: [(Hit, (i32, i32, i32, i32)); 6] = [
+const OVERLAY_BOUNDS: [(Hit, (i32, i32, i32, i32)); 6] = [
     (Hit::Splits, body(SPLITS_CARD)),
     (Hit::UpdateNow, UPDATE_NOW_HIT),
     (Hit::UpdateLater, UPDATE_LATER_HIT),
@@ -345,20 +341,20 @@ const OVERLAY_RECTS: [(Hit, (i32, i32, i32, i32)); 6] = [
     (Hit::UsageNo, USAGE_NO_HIT),
 ];
 
-const CHROME_RECTS: [(Hit, (i32, i32, i32, i32)); 6] = [
-    (Hit::Pin, PIN_BTN),
-    (Hit::Settings, SETTINGS_BTN),
-    (Hit::Party, PARTY_BTN),
-    (Hit::Log, LOG_BTN),
-    (Hit::Close, CLOSE_BTN),
-    (Hit::Update, UPDATE_RECT),
+const CHROME_BOUNDS: [(Hit, (i32, i32, i32, i32)); 6] = [
+    (Hit::Pin, PIN_BUTTON),
+    (Hit::Settings, SETTINGS_BUTTON),
+    (Hit::Party, PARTY_BUTTON),
+    (Hit::Log, LOG_BUTTON),
+    (Hit::Close, CLOSE_BUTTON),
+    (Hit::Update, UPDATE_BOUNDS),
 ];
 
-const fn body((rect_x, rect_y, width, height): (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
-    (rect_x, rect_y + BODY_DY, width, height)
+const fn body((left, top, width, height): (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    (left, top + BODY_OFFSET_Y, width, height)
 }
 
-pub(crate) fn tip_ready(since: Option<std::time::Instant>) -> bool {
+pub(crate) fn is_tip_ready(since: Option<std::time::Instant>) -> bool {
     since.is_some_and(|instant| instant.elapsed().as_millis() >= TIP_DELAY_MS)
 }
 
@@ -373,7 +369,7 @@ pub(crate) enum LogHit {
 }
 
 impl LogHit {
-    pub(crate) fn clickable(self) -> bool {
+    pub(crate) fn is_clickable(self) -> bool {
         !matches!(self, LogHit::Title | LogHit::Count)
     }
 
@@ -390,13 +386,15 @@ impl LogHit {
         }
     }
 
-    pub(super) fn rect(self, thumb: Option<(i32, i32)>) -> (i32, i32, i32, i32) {
+    pub(super) fn bounds(self, thumb: Option<(i32, i32)>) -> (i32, i32, i32, i32) {
         match self {
             LogHit::Close => LOG_CLOSE_BUTTON,
             LogHit::Tab(filter) => LOG_TABS
                 .iter()
                 .find(|tab| tab.0 == filter)
-                .map_or(LOG_CLOSE_BUTTON, |tab| (tab.2, LOG_TAB_Y, tab.3, LOG_TAB_H)),
+                .map_or(LOG_CLOSE_BUTTON, |tab| {
+                    (tab.2, LOG_TAB_TOP, tab.3, LOG_TAB_HEIGHT)
+                }),
             LogHit::Thumb => {
                 let (track_x, track_y, track_width, _) = LOG_TRACK;
                 let (thumb_y, thumb_height) = thumb.unwrap_or((0, 24));
@@ -424,7 +422,7 @@ const PARTY_STATUS: (i32, i32, i32, i32) = (180, 44, 166, 24);
 const PARTY_RANK_AREA: (i32, i32, i32, i32) = (14, 68, 332, 48);
 
 impl PartyHit {
-    pub(crate) fn clickable(self) -> bool {
+    pub(crate) fn is_clickable(self) -> bool {
         matches!(
             self,
             PartyHit::Close | PartyHit::Toggle | PartyHit::Older | PartyHit::Newer
@@ -446,9 +444,9 @@ impl PartyHit {
         }
     }
 
-    pub(super) fn rect(self) -> (i32, i32, i32, i32) {
+    pub(super) fn bounds(self) -> (i32, i32, i32, i32) {
         match self {
-            PartyHit::Close => PARTY_CLOSE_BTN,
+            PartyHit::Close => PARTY_CLOSE_BUTTON,
             PartyHit::Toggle => PARTY_TOGGLE,
             PartyHit::Older => PARTY_OLDER,
             PartyHit::Newer => PARTY_NEWER,
@@ -466,18 +464,18 @@ pub(crate) enum Pointer {
 }
 
 impl Renderer {
-    fn in_rect(&self, rect: (i32, i32, i32, i32), point_x: i32, point_y: i32) -> bool {
-        point_x >= self.px(rect.0)
-            && point_x < self.px(rect.0 + rect.2)
-            && point_y >= self.px(rect.1)
-            && point_y < self.px(rect.1 + rect.3)
+    fn is_in_bounds(&self, bounds: (i32, i32, i32, i32), point_x: i32, point_y: i32) -> bool {
+        point_x >= self.device_pixels(bounds.0)
+            && point_x < self.device_pixels(bounds.0 + bounds.2)
+            && point_y >= self.device_pixels(bounds.1)
+            && point_y < self.device_pixels(bounds.1 + bounds.3)
     }
 
     pub(crate) fn music_slider(&self) -> (i32, i32) {
         let (track_x, width) = MUSIC_TRACK;
         (
-            self.px(track_x),
-            self.px(track_x + width) - self.px(track_x),
+            self.device_pixels(track_x),
+            self.device_pixels(track_x + width) - self.device_pixels(track_x),
         )
     }
 
@@ -492,7 +490,7 @@ impl Renderer {
         point_y: i32,
         is_allowed: impl Fn(Hit) -> bool,
     ) -> Option<Hit> {
-        if point_y < self.px(CLOSE_HIT.1 + CLOSE_HIT.3) {
+        if point_y < self.device_pixels(CLOSE_HIT.1 + CLOSE_HIT.3) {
             for (left, right, hit) in [
                 (CLOSE_HIT.0, None, Hit::Close),
                 (LOG_HIT.0, Some(CLOSE_HIT.0), Hit::Log),
@@ -500,28 +498,28 @@ impl Renderer {
                 (SETTINGS_HIT.0, Some(PIN_HIT.0), Hit::Settings),
                 (PARTY_HIT.0, Some(SETTINGS_HIT.0), Hit::Party),
             ] {
-                let in_right = right.is_none_or(|edge| point_x < self.px(edge));
-                if point_x >= self.px(left) && in_right && is_allowed(hit) {
+                let is_in_right = right.is_none_or(|edge| point_x < self.device_pixels(edge));
+                if point_x >= self.device_pixels(left) && is_in_right && is_allowed(hit) {
                     return Some(hit);
                 }
             }
         }
-        if point_x >= self.px(UPDATE_HIT.0)
-            && point_y >= self.px(UPDATE_HIT.1)
+        if point_x >= self.device_pixels(UPDATE_HIT.0)
+            && point_y >= self.device_pixels(UPDATE_HIT.1)
             && is_allowed(Hit::Update)
         {
             return Some(Hit::Update);
         }
-        CONTROL_RECTS
+        CONTROL_BOUNDS
             .iter()
-            .map(|(hit, rect)| (*rect, *hit))
+            .map(|(hit, bounds)| (*bounds, *hit))
             .chain(
                 INFO_REGIONS
                     .iter()
-                    .map(|(info, rect)| (*rect, Hit::Info(*info))),
+                    .map(|(info, bounds)| (*bounds, Hit::Info(*info))),
             )
-            .chain(OVERLAY_RECTS.iter().map(|(hit, rect)| (*rect, *hit)))
-            .find(|(rect, hit)| is_allowed(*hit) && self.in_rect(*rect, point_x, point_y))
+            .chain(OVERLAY_BOUNDS.iter().map(|(hit, bounds)| (*bounds, *hit)))
+            .find(|(bounds, hit)| is_allowed(*hit) && self.is_in_bounds(*bounds, point_x, point_y))
             .map(|(_, hit)| hit)
     }
 
@@ -531,36 +529,40 @@ impl Renderer {
         point_y: i32,
         thumb: Option<(i32, i32)>,
     ) -> Option<LogHit> {
-        if point_y < self.px(LOG_CLOSE_HIT.1 + LOG_CLOSE_HIT.3)
-            && point_x >= self.px(LOG_CLOSE_HIT.0)
+        if point_y < self.device_pixels(LOG_CLOSE_HIT.1 + LOG_CLOSE_HIT.3)
+            && point_x >= self.device_pixels(LOG_CLOSE_HIT.0)
         {
             return Some(LogHit::Close);
         }
         for (filter, _, tab_x, tab_width) in LOG_TABS {
-            if self.in_rect((tab_x, LOG_TAB_Y, tab_width, LOG_TAB_H), point_x, point_y) {
+            if self.is_in_bounds(
+                (tab_x, LOG_TAB_TOP, tab_width, LOG_TAB_HEIGHT),
+                point_x,
+                point_y,
+            ) {
                 return Some(LogHit::Tab(filter));
             }
         }
-        for (rect, hit) in [(LOG_TITLE, LogHit::Title), (LOG_COUNT, LogHit::Count)] {
-            if self.in_rect(rect, point_x, point_y) {
+        for (bounds, hit) in [(LOG_TITLE, LogHit::Title), (LOG_COUNT, LogHit::Count)] {
+            if self.is_in_bounds(bounds, point_x, point_y) {
                 return Some(hit);
             }
         }
         let (track_x, track_y, track_width, track_height) = LOG_TRACK;
         if let Some((offset_y, thumb_height)) = thumb
-            && self.in_rect(
+            && self.is_in_bounds(
                 (track_x - 6, track_y, track_width + 12, track_height),
                 point_x,
                 point_y,
             )
         {
-            let thumb_rect = (
+            let thumb_bounds = (
                 track_x - 6,
                 track_y + offset_y,
                 track_width + 12,
                 thumb_height,
             );
-            return Some(if self.in_rect(thumb_rect, point_x, point_y) {
+            return Some(if self.is_in_bounds(thumb_bounds, point_x, point_y) {
                 LogHit::Thumb
             } else {
                 LogHit::Track
@@ -585,13 +587,13 @@ impl Renderer {
             PartyHit::Board,
         ];
         let is_vr = pointer == Pointer::Laser;
-        if !is_vr && self.in_rect(PARTY_CLOSE_HIT, point_x, point_y) {
+        if !is_vr && self.is_in_bounds(PARTY_CLOSE_HIT, point_x, point_y) {
             return Some(PartyHit::Close);
         }
         PARTY_HITS
             .into_iter()
-            .filter(|hit| !is_vr || !hit.clickable())
+            .filter(|hit| !is_vr || !hit.is_clickable())
             .filter(|hit| has_pager || !matches!(hit, PartyHit::Older | PartyHit::Newer))
-            .find(|hit| self.in_rect(hit.rect(), point_x, point_y))
+            .find(|hit| self.is_in_bounds(hit.bounds(), point_x, point_y))
     }
 }

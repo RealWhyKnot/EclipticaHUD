@@ -1,15 +1,16 @@
 use super::Renderer;
-use super::fmt::{fmt_anim, group_digits};
+use super::format::{format_animated, group_digits};
 use super::frame::{Frame, RunSync};
 use super::hit::{Hit, TooltipContext};
 use super::layout::{
-    BODY_DY, CLOSE_BTN, DISCORD_DOT, GRAPH_DY, LOG_BTN, LOGICAL_H, LOGICAL_W, M, PARTY_BTN,
-    PIN_BTN, SETTINGS_BTN, STAGES_BTN, UPDATE_HIT, W,
+    BODY_OFFSET_Y, CLOSE_BUTTON, CONTENT_WIDTH, DISCORD_DOT, GRAPH_OFFSET_Y, LOG_BUTTON,
+    LOGICAL_HEIGHT, LOGICAL_WIDTH, MARGIN, PARTY_BUTTON, PIN_BUTTON, SETTINGS_BUTTON,
+    STAGES_BUTTON, UPDATE_HIT,
 };
 use super::theme::{
-    ACCENT, AMBER, BG, DANGER, DIM, F_BIG, F_BODY, F_BOSS, F_LABEL, F_TINY, GLYPH_CLOSE, GLYPH_LOG,
-    GLYPH_PARTY, GLYPH_PIN, GLYPH_SETTINGS, GLYPH_TABLE, GLYPH_UNPIN, GOOD, TEXT, ease_out_cubic,
-    lerp, mix,
+    ACCENT, AMBER, BACKGROUND, DANGER, DIM, FONT_BIG, FONT_BODY, FONT_BOSS, FONT_LABEL, FONT_TINY,
+    GLYPH_CLOSE, GLYPH_LOG, GLYPH_PARTY, GLYPH_PIN, GLYPH_SETTINGS, GLYPH_TABLE, GLYPH_UNPIN, GOOD,
+    TEXT, ease_out_cubic, interpolate, mix,
 };
 use crate::discord::Link;
 use crate::game::run::{Run, Tally};
@@ -29,8 +30,8 @@ const DASH: &str = "-";
 pub(super) const SYNCING: &str = "syncing with party";
 pub(super) const SYNCED: &str = "synced with party";
 
-fn sync_tag(f: &Frame) -> Option<(&'static str, u32)> {
-    match f.sync {
+fn sync_tag(frame: &Frame) -> Option<(&'static str, u32)> {
+    match frame.sync {
         RunSync::Waiting => Some((SYNCING, ACCENT)),
         RunSync::Done => Some((SYNCED, GOOD)),
         RunSync::Idle => None,
@@ -39,43 +40,47 @@ fn sync_tag(f: &Frame) -> Option<(&'static str, u32)> {
 
 pub(super) const MISSED: &str = "before you joined";
 pub(super) const MISSED_FROM: &str = "result and time from your party";
-pub(super) const COL: i32 = (W - 24) / 3;
+pub(super) const COLUMN_WIDTH: i32 = (CONTENT_WIDTH - 24) / 3;
 
 enum Live<'a> {
-    Pre,
+    PreBoss,
     Inter(&'a Run),
     Fight,
     Idle,
 }
 
-fn live_kind<'a>(f: &Frame, gs: &'a GameState) -> Live<'a> {
-    if !f.live() || f.empty() {
+fn live_kind<'a>(frame: &Frame, game_state: &'a GameState) -> Live<'a> {
+    if !frame.is_live() || frame.is_empty() {
         return Live::Idle;
     }
-    if gs.pre_boss() {
-        Live::Pre
-    } else if let (Mode::Intermission, Some(r)) = (&gs.mode, gs.live_run()) {
-        Live::Inter(r)
-    } else if gs.boss.is_some() {
+    if game_state.is_pre_boss() {
+        Live::PreBoss
+    } else if let (Mode::Intermission, Some(run)) = (&game_state.mode, game_state.live_run()) {
+        Live::Inter(run)
+    } else if game_state.boss.is_some() {
         Live::Fight
     } else {
         Live::Idle
     }
 }
 
-fn or_dash(f: &Frame, s: String) -> String {
-    if f.empty() { DASH.to_string() } else { s }
+fn or_dash(frame: &Frame, text: String) -> String {
+    if frame.is_empty() {
+        DASH.to_string()
+    } else {
+        text
+    }
 }
 
-fn or_none(n: u64) -> String {
-    if n > 0 {
-        n.to_string()
+fn or_none(value: u64) -> String {
+    if value > 0 {
+        value.to_string()
     } else {
         DASH.to_string()
     }
 }
 
-fn avg_hit(taken: u64, hits: u32) -> String {
+fn average_hit(taken: u64, hits: u32) -> String {
     if hits > 0 {
         (taken / u64::from(hits)).to_string()
     } else {
@@ -84,15 +89,15 @@ fn avg_hit(taken: u64, hits: u32) -> String {
 }
 
 struct LiveTaken {
-    l0: String,
-    v0: String,
-    l1: &'static str,
-    v1: String,
-    l2: &'static str,
-    v2: String,
+    first_label: String,
+    first_value: String,
+    second_label: &'static str,
+    second_value: String,
+    third_label: &'static str,
+    third_value: String,
     hits: String,
     big: String,
-    avg: String,
+    average: String,
     attacks: Vec<Tally>,
     empty: &'static str,
 }
@@ -100,63 +105,63 @@ struct LiveTaken {
 const STATUS_GAP: i32 = 12;
 
 impl LiveTaken {
-    fn of(f: &Frame, gs: &GameState) -> Self {
-        let now = f.now;
-        let win = format!("DTPS {}s", f.window);
-        let s = &gs.stage_stats;
-        match live_kind(f, gs) {
-            Live::Pre => LiveTaken {
-                l0: win,
-                v0: or_dash(f, fmt_anim(f.taken_shown)),
-                l1: "STAGE DTPS",
-                v1: group_digits(gs.stage_taken_rate(now)),
-                l2: "STAGE TAKEN",
-                v2: group_digits(s.taken),
-                hits: s.hits.to_string(),
-                big: s.max_hit.to_string(),
-                avg: avg_hit(s.taken, s.hits),
-                attacks: s.attacks.clone(),
+    fn of(frame: &Frame, game_state: &GameState) -> Self {
+        let now = frame.now;
+        let window = format!("DTPS {}s", frame.window);
+        let stats = &game_state.stage_stats;
+        match live_kind(frame, game_state) {
+            Live::PreBoss => LiveTaken {
+                first_label: window,
+                first_value: or_dash(frame, format_animated(frame.taken_shown)),
+                second_label: "STAGE DTPS",
+                second_value: group_digits(game_state.stage_taken_rate(now)),
+                third_label: "STAGE TAKEN",
+                third_value: group_digits(stats.taken),
+                hits: stats.hits.to_string(),
+                big: stats.max_hit.to_string(),
+                average: average_hit(stats.taken, stats.hits),
+                attacks: stats.attacks.clone(),
                 empty: "nothing has hit you this stage",
             },
-            Live::Inter(r) => {
-                let active = r.active_secs(now).max(1);
+            Live::Inter(run) => {
+                let active = run.active_secs(now).max(1);
                 LiveTaken {
-                    l0: "RUN DTPS".to_string(),
-                    v0: group_digits(r.taken() / active),
-                    l1: "RUN TAKEN",
-                    v1: group_digits(r.taken()),
-                    l2: "DEATHS",
-                    v2: r.deaths.to_string(),
-                    hits: r.hit_count().to_string(),
-                    big: r.max_hit().to_string(),
-                    avg: avg_hit(r.taken(), r.hit_count()),
-                    attacks: r.attacks(),
+                    first_label: "RUN DTPS".to_string(),
+                    first_value: group_digits(run.taken() / active),
+                    second_label: "RUN TAKEN",
+                    second_value: group_digits(run.taken()),
+                    third_label: "DEATHS",
+                    third_value: run.deaths.to_string(),
+                    hits: run.hit_count().to_string(),
+                    big: run.max_hit().to_string(),
+                    average: average_hit(run.taken(), run.hit_count()),
+                    attacks: run.attacks(),
                     empty: "nothing has hit you this run",
                 }
             }
             Live::Fight => LiveTaken {
-                l0: win,
-                v0: fmt_anim(f.taken_shown),
-                l1: "FIGHT DTPS",
-                v1: fmt_anim(f.taken_rate_shown),
-                l2: "FIGHT TAKEN",
-                v2: group_digits(gs.fight_taken),
-                hits: gs.fight_hits.to_string(),
-                big: gs.fight_max_hit.to_string(),
-                avg: avg_hit(gs.fight_taken, gs.fight_hits),
-                attacks: gs.fight_attacks.clone(),
+                first_label: window,
+                first_value: format_animated(frame.taken_shown),
+                second_label: "FIGHT DTPS",
+                second_value: format_animated(frame.taken_rate_shown),
+                third_label: "FIGHT TAKEN",
+                third_value: group_digits(game_state.fight_taken),
+                hits: game_state.fight_hits.to_string(),
+                big: game_state.fight_max_hit.to_string(),
+                average: average_hit(game_state.fight_taken, game_state.fight_hits),
+                attacks: game_state.fight_attacks.clone(),
                 empty: "nothing has hit you this fight",
             },
             Live::Idle => LiveTaken {
-                l0: win,
-                v0: or_dash(f, fmt_anim(f.taken_shown)),
-                l1: "FIGHT DTPS",
-                v1: DASH.to_string(),
-                l2: "FIGHT TAKEN",
-                v2: DASH.to_string(),
+                first_label: window,
+                first_value: or_dash(frame, format_animated(frame.taken_shown)),
+                second_label: "FIGHT DTPS",
+                second_value: DASH.to_string(),
+                third_label: "FIGHT TAKEN",
+                third_value: DASH.to_string(),
                 hits: DASH.to_string(),
                 big: DASH.to_string(),
-                avg: DASH.to_string(),
+                average: DASH.to_string(),
                 attacks: Vec::new(),
                 empty: "attack breakdown starts with the next boss",
             },
@@ -164,212 +169,295 @@ impl LiveTaken {
     }
 }
 
-pub(super) const SPLIT_COLS: [(i32, i32, u32, &str); 5] = [
-    (M + 12, 118, DT_LEFT, "STAGE"),
-    (M + 132, 44, DT_RIGHT, "TIME"),
-    (M + 178, 60, DT_RIGHT, "DEALT"),
-    (M + 240, 48, DT_RIGHT, "TAKEN"),
-    (M + 288, 32, DT_RIGHT, "DIED"),
+pub(super) const SPLIT_COLUMNS: [(i32, i32, u32, &str); 5] = [
+    (MARGIN + 12, 118, DT_LEFT, "STAGE"),
+    (MARGIN + 132, 44, DT_RIGHT, "TIME"),
+    (MARGIN + 178, 60, DT_RIGHT, "DEALT"),
+    (MARGIN + 240, 48, DT_RIGHT, "TAKEN"),
+    (MARGIN + 288, 32, DT_RIGHT, "DIED"),
 ];
 
-pub(super) fn fmt_split(secs: u64) -> String {
+pub(super) fn format_split(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-fn fmt_deaths(n: u32) -> String {
-    format!("{n} death{}", if n == 1 { "" } else { "s" })
+fn format_deaths(deaths: u32) -> String {
+    format!("{deaths} death{}", if deaths == 1 { "" } else { "s" })
 }
 
-pub(super) const STRIP_X: i32 = M + 12;
-pub(super) const STRIP_Y: i32 = 156;
-pub(super) const STRIP_H: i32 = 16;
-pub(super) const STRIP_W: i32 = W - 24;
+pub(super) const STRIP_LEFT: i32 = MARGIN + 12;
+pub(super) const STRIP_TOP: i32 = 156;
+pub(super) const STRIP_HEIGHT: i32 = 16;
+pub(super) const STRIP_WIDTH: i32 = CONTENT_WIDTH - 24;
 const STRIP_GAP: i32 = 4;
 pub(super) const STRIP_MIN: i32 = 26;
 
-pub(super) fn strip_layout(n: usize, cur: usize) -> (std::ops::Range<usize>, i32) {
-    let fit = crate::num::to_usize((STRIP_W + STRIP_GAP) / (STRIP_MIN + STRIP_GAP));
-    let shown = n.min(fit).max(1);
-    let start = cur.saturating_sub(shown / 2).min(n.saturating_sub(shown));
-    let k = crate::num::to_i32(shown);
-    let sw = ((STRIP_W - STRIP_GAP * (k - 1)) / k).min(40);
-    (start..(start + shown).min(n), sw)
+pub(super) fn strip_layout(count: usize, current: usize) -> (std::ops::Range<usize>, i32) {
+    let fit = crate::numeric::to_usize((STRIP_WIDTH + STRIP_GAP) / (STRIP_MIN + STRIP_GAP));
+    let shown = count.min(fit).max(1);
+    let start = current
+        .saturating_sub(shown / 2)
+        .min(count.saturating_sub(shown));
+    let slots = crate::numeric::to_i32(shown);
+    let slot_width = ((STRIP_WIDTH - STRIP_GAP * (slots - 1)) / slots).min(40);
+    (start..(start + shown).min(count), slot_width)
 }
 
 impl Renderer {
-    pub(crate) fn draw_main(&mut self, gs: &GameState, f: &Frame) {
-        let hist = f
+    pub(crate) fn draw_main(&mut self, game_state: &GameState, frame: &Frame) {
+        let history = frame
             .view_run
-            .zip(f.view_group)
-            .and_then(|(r, g)| gs.runs[r].page(g));
-        self.fill(0, 0, LOGICAL_W, LOGICAL_H, BG);
-        self.draw_titlebar(f);
-        self.shifted(BODY_DY, || {
-            self.draw_status(f, gs);
-            self.draw_run_pager(f, gs);
-            self.draw_boss_card(f, gs, hist.as_ref());
-            if f.flags.has(Flag::Stages) {
-                self.draw_splits(f, gs);
+            .zip(frame.view_group)
+            .and_then(|(run_index, group_index)| game_state.runs[run_index].page(group_index));
+        self.fill(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT, BACKGROUND);
+        self.draw_titlebar(frame);
+        self.shifted(BODY_OFFSET_Y, || {
+            self.draw_status(frame, game_state);
+            self.draw_run_pager(frame, game_state);
+            self.draw_boss_card(frame, game_state, history.as_ref());
+            if frame.flags.has(Flag::Stages) {
+                self.draw_splits(frame, game_state);
             } else {
-                self.draw_dealt_card(f, gs, hist.as_ref());
+                self.draw_dealt_card(frame, game_state, history.as_ref());
             }
-            if f.flags.has(Flag::StagesButton) && !f.flags.has(Flag::SettingsOpen) {
-                let ctl = f.ctl(Hit::Stages).lit(f.flags.has(Flag::Stages));
-                self.glyph_button(STAGES_BTN, ctl, GLYPH_TABLE);
+            if frame.flags.has(Flag::StagesButton) && !frame.flags.has(Flag::SettingsOpen) {
+                let control = frame
+                    .control(Hit::Stages)
+                    .lit(frame.flags.has(Flag::Stages));
+                self.glyph_button(STAGES_BUTTON, control, GLYPH_TABLE);
             }
         });
-        if !f.flags.has(Flag::Stages) {
-            self.shifted(GRAPH_DY + BODY_DY, || {
-                self.draw_taken_card(f, gs, hist.as_ref());
+        if !frame.flags.has(Flag::Stages) {
+            self.shifted(GRAPH_OFFSET_Y + BODY_OFFSET_Y, || {
+                self.draw_taken_card(frame, game_state, history.as_ref());
             });
         }
-        if f.flags.has(Flag::SettingsOpen) {
-            self.shifted(BODY_DY, || self.draw_settings(f));
+        if frame.flags.has(Flag::SettingsOpen) {
+            self.shifted(BODY_OFFSET_Y, || self.draw_settings(frame));
         }
-        self.draw_footer(f);
-        if f.flags.has(Flag::PromptOpen) {
-            self.draw_update_prompt(f);
-        } else if f.flags.has(Flag::UsageAsk) {
-            self.draw_usage_prompt(f);
+        self.draw_footer(frame);
+        if frame.flags.has(Flag::PromptOpen) {
+            self.draw_update_prompt(frame);
+        } else if frame.flags.has(Flag::UsageAsk) {
+            self.draw_usage_prompt(frame);
         }
-        if f.warn_t < 1.0 {
-            self.draw_token_warning(f, gs);
+        if frame.warning_progress < 1.0 {
+            self.draw_token_warning(frame, game_state);
         }
-        if let Some(hit) = f.tip {
-            let ctx = TooltipContext {
+        if let Some(hit) = frame.tip {
+            let context = TooltipContext {
                 flags: Flags::default()
-                    .with(Flag::Live, f.live())
-                    .with(Flag::Topmost, f.flags.has(Flag::Topmost))
-                    .with(Flag::Sound, f.flags.has(Flag::Sound))
-                    .with(Flag::LogOpen, f.flags.has(Flag::LogOpen))
-                    .with(Flag::Discord, f.flags.has(Flag::Discord))
-                    .with(Flag::Usage, f.flags.has(Flag::Usage))
-                    .with(Flag::UsageFailing, f.flags.has(Flag::UsageFailing))
-                    .with(Flag::Board, f.flags.has(Flag::Board))
-                    .with(Flag::PartyOpen, f.flags.has(Flag::PartyOpen))
-                    .with(Flag::Stages, f.flags.has(Flag::Stages)),
-                board_status: f.board_status,
-                board_delete: f.board_delete,
+                    .with(Flag::Live, frame.is_live())
+                    .with(Flag::Topmost, frame.flags.has(Flag::Topmost))
+                    .with(Flag::Sound, frame.flags.has(Flag::Sound))
+                    .with(Flag::LogOpen, frame.flags.has(Flag::LogOpen))
+                    .with(Flag::Discord, frame.flags.has(Flag::Discord))
+                    .with(Flag::Usage, frame.flags.has(Flag::Usage))
+                    .with(Flag::UsageFailing, frame.flags.has(Flag::UsageFailing))
+                    .with(Flag::Board, frame.flags.has(Flag::Board))
+                    .with(Flag::PartyOpen, frame.flags.has(Flag::PartyOpen))
+                    .with(Flag::Stages, frame.flags.has(Flag::Stages)),
+                board_status: frame.board_status,
+                board_delete: frame.board_delete,
             };
-            self.tooltip(hit.rect(), hit.tip(ctx), LOGICAL_W, LOGICAL_H);
+            self.tooltip(
+                hit.bounds(),
+                hit.tip(context),
+                LOGICAL_WIDTH,
+                LOGICAL_HEIGHT,
+            );
         }
         // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
         unsafe { GdiFlush() };
     }
 
-    fn stat(&self, y: i32, i: i32, label: &str, value: &str, color: u32) {
-        let x = M + 12 + i * COL;
-        self.text((x, y, COL), F_LABEL, DIM, DT_LEFT, label);
-        self.text((x, y + 16, COL), F_BOSS, color, DT_LEFT, value);
+    fn statistic(&self, top: i32, column: i32, label: &str, value: &str, color: u32) {
+        let left = MARGIN + 12 + column * COLUMN_WIDTH;
+        self.text((left, top, COLUMN_WIDTH), FONT_LABEL, DIM, DT_LEFT, label);
+        self.text(
+            (left, top + 16, COLUMN_WIDTH),
+            FONT_BOSS,
+            color,
+            DT_LEFT,
+            value,
+        );
     }
 
-    fn small_stat(&self, y: i32, i: i32, label: &str, value: &str) {
-        let x = M + 12 + i * COL;
-        self.text((x, y, COL), F_LABEL, DIM, DT_LEFT, label);
-        self.text((x, y + 15, COL), F_BODY, TEXT, DT_LEFT, value);
+    fn small_statistic(&self, top: i32, column: i32, label: &str, value: &str) {
+        let left = MARGIN + 12 + column * COLUMN_WIDTH;
+        self.text((left, top, COLUMN_WIDTH), FONT_LABEL, DIM, DT_LEFT, label);
+        self.text(
+            (left, top + 15, COLUMN_WIDTH),
+            FONT_BODY,
+            TEXT,
+            DT_LEFT,
+            value,
+        );
     }
 
-    fn draw_titlebar(&self, f: &Frame) {
-        self.text_rect(
-            (M, 8, W, 24),
-            F_LABEL,
+    fn draw_titlebar(&self, frame: &Frame) {
+        self.text_in_bounds(
+            (MARGIN, 8, CONTENT_WIDTH, 24),
+            FONT_LABEL,
             ACCENT,
             DT_LEFT | DT_VCENTER,
             "ECLIPTICA HUD",
         );
-        let free = !f.flags.has(Flag::PromptOpen);
+        let is_free = !frame.flags.has(Flag::PromptOpen);
         self.glyph_button(
-            PARTY_BTN,
-            f.ctl(Hit::Party).lit(f.flags.has(Flag::PartyOpen)),
+            PARTY_BUTTON,
+            frame
+                .control(Hit::Party)
+                .lit(frame.flags.has(Flag::PartyOpen)),
             GLYPH_PARTY,
         );
         self.glyph_button(
-            SETTINGS_BTN,
-            f.ctl(Hit::Settings)
-                .lit(f.flags.has(Flag::SettingsOpen))
-                .usable(free),
+            SETTINGS_BUTTON,
+            frame
+                .control(Hit::Settings)
+                .lit(frame.flags.has(Flag::SettingsOpen))
+                .usable(is_free),
             GLYPH_SETTINGS,
         );
         self.glyph_button(
-            PIN_BTN,
-            f.ctl(Hit::Pin),
-            if f.flags.has(Flag::Topmost) {
+            PIN_BUTTON,
+            frame.control(Hit::Pin),
+            if frame.flags.has(Flag::Topmost) {
                 GLYPH_PIN
             } else {
                 GLYPH_UNPIN
             },
         );
         self.glyph_button(
-            LOG_BTN,
-            f.ctl(Hit::Log).lit(f.flags.has(Flag::LogOpen)),
+            LOG_BUTTON,
+            frame.control(Hit::Log).lit(frame.flags.has(Flag::LogOpen)),
             GLYPH_LOG,
         );
-        self.glyph_button(CLOSE_BTN, f.ctl(Hit::Close), GLYPH_CLOSE);
+        self.glyph_button(CLOSE_BUTTON, frame.control(Hit::Close), GLYPH_CLOSE);
     }
 
-    fn draw_footer(&self, f: &Frame) {
-        let fy = LOGICAL_H - 26;
-        let vr_color = match f.vr {
+    fn draw_footer(&self, frame: &Frame) {
+        let footer_y = LOGICAL_HEIGHT - 26;
+        let vr_color = match frame.vr {
             VrStatus::On => GOOD,
             VrStatus::Off => DIM,
             VrStatus::Failing => DANGER,
         };
-        self.dot(M, fy + 4, 8, vr_color);
-        self.text((M + 14, fy, 80), F_TINY, DIM, DT_LEFT, "STEAMVR");
-        let log_color = if f.flags.has(Flag::LogOk) {
+        self.dot(MARGIN, footer_y + 4, 8, vr_color);
+        self.text(
+            (MARGIN + 14, footer_y, 80),
+            FONT_TINY,
+            DIM,
+            DT_LEFT,
+            "STEAMVR",
+        );
+        let log_color = if frame.flags.has(Flag::LogOk) {
             GOOD
         } else {
             AMBER
         };
-        self.dot(M + 76, fy + 4, 8, log_color);
-        self.text((M + 90, fy, 80), F_TINY, DIM, DT_LEFT, "LOG");
-        let discord_color = match (f.flags.has(Flag::Discord), f.discord) {
+        self.dot(MARGIN + 76, footer_y + 4, 8, log_color);
+        self.text((MARGIN + 90, footer_y, 80), FONT_TINY, DIM, DT_LEFT, "LOG");
+        let discord_color = match (frame.flags.has(Flag::Discord), frame.discord) {
             (false, _) | (true, Link::Off) => DIM,
             (true, Link::Waiting) => AMBER,
             (true, Link::Connected) => GOOD,
             (true, Link::Rejected) => DANGER,
         };
-        let (dx, _, _, _) = DISCORD_DOT;
-        self.dot(dx + 4, fy + 4, 8, discord_color);
-        self.text((dx + 18, fy, 60), F_TINY, DIM, DT_LEFT, "DISCORD");
-        let (utext, ucolor) = match &f.update {
-            Badge::Ready(_) if f.flags.has(Flag::PromptOpen) => (VERSION.to_string(), DIM),
+        let (discord_x, _, _, _) = DISCORD_DOT;
+        self.dot(discord_x + 4, footer_y + 4, 8, discord_color);
+        self.text(
+            (discord_x + 18, footer_y, 60),
+            FONT_TINY,
+            DIM,
+            DT_LEFT,
+            "DISCORD",
+        );
+        let (utext, ucolor) = match &frame.update {
+            Badge::Ready(_) if frame.flags.has(Flag::PromptOpen) => (VERSION.to_string(), DIM),
             Badge::None => (VERSION.to_string(), DIM),
             Badge::Ready(tag) => (format!("update {tag}"), ACCENT),
             Badge::Installing(_) => ("updating".to_string(), AMBER),
             Badge::Failed(_) => ("update failed".to_string(), DANGER),
         };
-        if matches!(f.update, Badge::Ready(_) | Badge::Installing(_))
-            && !f.flags.has(Flag::PromptOpen)
+        if matches!(frame.update, Badge::Ready(_) | Badge::Installing(_))
+            && !frame.flags.has(Flag::PromptOpen)
         {
-            let color = if f.hov(Hit::Update) { TEXT } else { ucolor };
-            let x = UPDATE_HIT.0;
+            let color = if frame.is_hovered(Hit::Update) {
+                TEXT
+            } else {
+                ucolor
+            };
+            let update_x = UPDATE_HIT.0;
             self.link(
-                (x, fy - 3, LOGICAL_W - M - x, 20),
-                F_TINY,
+                (
+                    update_x,
+                    footer_y - 3,
+                    LOGICAL_WIDTH - MARGIN - update_x,
+                    20,
+                ),
+                FONT_TINY,
                 color,
                 DT_RIGHT,
                 &utext,
             );
         } else {
-            self.text((M, fy, W), F_TINY, ucolor, DT_RIGHT, &utext);
+            self.text(
+                (MARGIN, footer_y, CONTENT_WIDTH),
+                FONT_TINY,
+                ucolor,
+                DT_RIGHT,
+                &utext,
+            );
         }
     }
 
-    fn draw_token_warning(&self, f: &Frame, gs: &GameState) {
-        let (got, total) = gs.tokens_shown().unwrap_or((0, 0));
-        let t = f.warn_t;
-        let slide_in = ease_out_cubic((t / 0.08).min(1.0));
-        let slide_out = ease_out_cubic(((t - 0.88) / 0.12).max(0.0));
-        let y = crate::num::to_i32(lerp(-140.0, 96.0, slide_in) - slide_out * 236.0);
-        let pulse = 0.5 + 0.5 * (t * std::f32::consts::TAU * 3.0).sin();
-        self.rround(M, y, W, 128, 10, mix(AMBER, TEXT, pulse * 0.6));
-        self.rround(M + 3, y + 3, W - 6, 122, 8, mix(BG, AMBER, 0.18));
-        let vc = DT_CENTER | DT_VCENTER;
-        self.text_rect((M, y + 14, W, 40), F_BIG, AMBER, vc, "COLLECT YOUR TOKENS");
+    fn draw_token_warning(&self, frame: &Frame, game_state: &GameState) {
+        let (got, total) = game_state.tokens_shown().unwrap_or((0, 0));
+        let progress = frame.warning_progress;
+        let slide_in = ease_out_cubic((progress / 0.08).min(1.0));
+        let slide_out = ease_out_cubic(((progress - 0.88) / 0.12).max(0.0));
+        let top = crate::numeric::to_i32(interpolate(-140.0, 96.0, slide_in) - slide_out * 236.0);
+        let pulse = 0.5 + 0.5 * (progress * std::f32::consts::TAU * 3.0).sin();
+        self.fill_rounded(
+            MARGIN,
+            top,
+            CONTENT_WIDTH,
+            128,
+            10,
+            mix(AMBER, TEXT, pulse * 0.6),
+        );
+        self.fill_rounded(
+            MARGIN + 3,
+            top + 3,
+            CONTENT_WIDTH - 6,
+            122,
+            8,
+            mix(BACKGROUND, AMBER, 0.18),
+        );
+        let centered = DT_CENTER | DT_VCENTER;
+        self.text_in_bounds(
+            (MARGIN, top + 14, CONTENT_WIDTH, 40),
+            FONT_BIG,
+            AMBER,
+            centered,
+            "COLLECT YOUR TOKENS",
+        );
         let line = format!("{got}/{total} picked up");
-        self.text_rect((M, y + 58, W, 28), F_BOSS, TEXT, vc, &line);
+        self.text_in_bounds(
+            (MARGIN, top + 58, CONTENT_WIDTH, 28),
+            FONT_BOSS,
+            TEXT,
+            centered,
+            &line,
+        );
         let hint = "grab the rest before you summon the boss";
-        self.text_rect((M, y + 88, W, 24), F_BODY, DIM, vc, hint);
+        self.text_in_bounds(
+            (MARGIN, top + 88, CONTENT_WIDTH, 24),
+            FONT_BODY,
+            DIM,
+            centered,
+            hint,
+        );
     }
 }

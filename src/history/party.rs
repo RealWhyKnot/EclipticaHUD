@@ -2,80 +2,81 @@ use super::{History, PartyRecord, SavedRow, party_head};
 use rusqlite::{OptionalExtension, params};
 
 impl History {
-    pub(crate) fn save_party(&mut self, rec: &PartyRecord) {
-        let _ = self.try_save_party(rec);
+    pub(crate) fn save_party(&mut self, record: &PartyRecord) {
+        let _ = self.try_save_party(record);
     }
 
-    fn try_save_party(&mut self, rec: &PartyRecord) -> rusqlite::Result<()> {
-        let tx = self.db.transaction()?;
-        let at = rec.at.cast_signed();
-        tx.execute(
+    fn try_save_party(&mut self, record: &PartyRecord) -> rusqlite::Result<()> {
+        let transaction = self.database.transaction()?;
+        let at = record.at.cast_signed();
+        transaction.execute(
             "INSERT OR REPLACE INTO party_fights (at, boss, progress, secs, down, here) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 at,
-                rec.boss,
-                f64::from(rec.progress),
-                rec.secs.cast_signed(),
-                rec.down,
-                crate::num::to_i64(rec.here)
+                record.boss,
+                f64::from(record.progress),
+                record.secs.cast_signed(),
+                record.is_down,
+                crate::numeric::to_i64(record.present_count)
             ],
         )?;
-        tx.execute("INSERT INTO party_saves (at) VALUES (?1)", [at])?;
-        tx.execute("DELETE FROM party_rows WHERE at = ?1", [at])?;
+        transaction.execute("INSERT INTO party_saves (at) VALUES (?1)", [at])?;
+        transaction.execute("DELETE FROM party_rows WHERE at = ?1", [at])?;
         {
-            let mut put = tx.prepare_cached(
+            let mut put = transaction.prepare_cached(
                 "INSERT INTO party_rows (at, slot, name, you, dealt, taken) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
-            for (slot, r) in rec.rows.iter().enumerate() {
+            for (slot, saved_row) in record.rows.iter().enumerate() {
                 put.execute(params![
                     at,
-                    crate::num::to_i64(slot),
-                    r.name,
-                    r.you,
-                    r.dealt.cast_signed(),
-                    r.taken.cast_signed()
+                    crate::numeric::to_i64(slot),
+                    saved_row.name,
+                    saved_row.is_local_player,
+                    saved_row.dealt.cast_signed(),
+                    saved_row.taken.cast_signed()
                 ])?;
             }
         }
-        tx.commit()
+        transaction.commit()
     }
 
     pub(super) fn party_rows(&self, at: u64, order: &str) -> Vec<SavedRow> {
-        let Ok(mut q) = self.db.prepare(&format!(
+        let Ok(mut query) = self.database.prepare(&format!(
             "SELECT name, you, dealt, taken FROM party_rows WHERE at = ?1 ORDER BY {order}"
         )) else {
             return Vec::new();
         };
-        q.query_map([at.cast_signed()], |r| {
-            Ok(SavedRow {
-                name: r.get(0)?,
-                you: r.get(1)?,
-                dealt: r.get::<_, i64>(2)?.cast_unsigned(),
-                taken: r.get::<_, i64>(3)?.cast_unsigned(),
+        query
+            .query_map([at.cast_signed()], |row| {
+                Ok(SavedRow {
+                    name: row.get(0)?,
+                    is_local_player: row.get(1)?,
+                    dealt: row.get::<_, i64>(2)?.cast_unsigned(),
+                    taken: row.get::<_, i64>(3)?.cast_unsigned(),
+                })
             })
-        })
-        .map_or_default(|rows| rows.flatten().collect())
+            .map_or_default(|rows| rows.flatten().collect())
     }
 
     pub(crate) fn party_count(&self, skip: u64) -> usize {
-        self.db
+        self.database
             .query_row(
                 "SELECT COUNT(*) FROM party_fights WHERE at != ?1",
                 [skip.cast_signed()],
-                |r| r.get::<_, i64>(0),
+                |row| row.get::<_, i64>(0),
             )
-            .map_or(0, crate::num::to_usize)
+            .map_or(0, crate::numeric::to_usize)
     }
 
     pub(crate) fn party_page(&self, skip: u64, page: usize) -> Option<PartyRecord> {
         let head = self
-            .db
+            .database
             .query_row(
                 "SELECT at, boss, progress, secs, down, here FROM party_fights \
                  WHERE at != ?1 ORDER BY at DESC LIMIT 1 OFFSET ?2",
-                params![skip.cast_signed(), crate::num::to_i64(page)],
+                params![skip.cast_signed(), crate::numeric::to_i64(page)],
                 party_head,
             )
             .optional()

@@ -1,7 +1,7 @@
 use super::pipe::Pipe;
 use super::tracks::VideoId;
-use crate::relay::client::{Conn, GOING_AWAY, NORMAL, Ws};
-use crate::relay::{Url, rand};
+use crate::relay::client::{Connection, GOING_AWAY, NORMAL, WebSocket};
+use crate::relay::{Url, random};
 use crate::update::json_str;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::Arc;
@@ -32,15 +32,15 @@ pub(crate) enum ResolveError {
 }
 
 impl std::fmt::Display for ResolveError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ResolveError::Offline => write!(f, "vrcresolver couldn't be reached"),
+            ResolveError::Offline => write!(formatter, "vrcresolver couldn't be reached"),
             ResolveError::Refused(reason) => {
-                write!(f, "vrcresolver couldn't resolve it ({reason})")
+                write!(formatter, "vrcresolver couldn't resolve it ({reason})")
             }
-            ResolveError::RateLimited => write!(f, "vrcresolver asked us to slow down"),
-            ResolveError::Protocol => write!(f, "vrcresolver sent something unexpected"),
-            ResolveError::TimedOut => write!(f, "vrcresolver took too long"),
+            ResolveError::RateLimited => write!(formatter, "vrcresolver asked us to slow down"),
+            ResolveError::Protocol => write!(formatter, "vrcresolver sent something unexpected"),
+            ResolveError::TimedOut => write!(formatter, "vrcresolver took too long"),
         }
     }
 }
@@ -66,10 +66,14 @@ pub(crate) fn answer(body: &str) -> Option<Result<String, ResolveError>> {
     match json_str(body, "action")?.as_str() {
         "resolved" if json_str(body, "id").as_deref() == Some(REQUEST_ID) => {
             let url = json_str(body, "url").ok_or(ResolveError::Protocol);
-            Some(url.and_then(|u| {
-                let is_web = u.starts_with("https://") || u.starts_with("http://");
-                if is_web && !u.chars().any(|c| c.is_control() || c.is_whitespace()) {
-                    Ok(u)
+            Some(url.and_then(|candidate| {
+                let is_web = candidate.starts_with("https://") || candidate.starts_with("http://");
+                if is_web
+                    && !candidate
+                        .chars()
+                        .any(|character| character.is_control() || character.is_whitespace())
+                {
+                    Ok(candidate)
                 } else {
                     Err(ResolveError::Protocol)
                 }
@@ -85,7 +89,9 @@ pub(crate) fn answer(body: &str) -> Option<Result<String, ResolveError>> {
 }
 
 pub(crate) fn host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = url
+        .split_once("://")
+        .map_or(url, |(_, after_scheme)| after_scheme);
     rest.split(['/', '?', '#']).next().unwrap_or_default()
 }
 
@@ -107,7 +113,7 @@ fn pipe(path: &str, limit: Duration, video: VideoId) -> Option<Result<String, Re
     let mut pipe = Pipe::open(path, limit).ok()?;
     let line = format!("{}\n", request(video));
     pipe.write_all(line.as_bytes()).ok()?;
-    let mut reader = BufReader::new(pipe.take(crate::num::to_u64(MAX_MESSAGE)));
+    let mut reader = BufReader::new(pipe.take(crate::numeric::to_u64(MAX_MESSAGE)));
     let mut body = String::new();
     loop {
         body.clear();
@@ -120,20 +126,20 @@ fn pipe(path: &str, limit: Duration, video: VideoId) -> Option<Result<String, Re
     }
 }
 
-fn read_text(ws: &Ws, buf: &mut [u8]) -> Result<String, ResolveError> {
+fn read_text(web_socket: &WebSocket, buf: &mut [u8]) -> Result<String, ResolveError> {
     let mut message = Vec::new();
     loop {
-        let (n, kind) = ws.receive(buf).ok_or(ResolveError::Offline)?;
+        let (read, kind) = web_socket.receive(buf).ok_or(ResolveError::Offline)?;
         if kind == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE {
             return Err(ResolveError::Offline);
         }
-        message.extend_from_slice(&buf[..n]);
+        message.extend_from_slice(&buf[..read]);
         if message.len() > MAX_MESSAGE {
             return Err(ResolveError::Protocol);
         }
         if kind == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE {
-            return String::from_utf8(message).map_err(|e| {
-                tracing::debug!("resolver sent invalid text: {e}");
+            return String::from_utf8(message).map_err(|error| {
+                tracing::debug!("resolver sent invalid text: {error}");
                 ResolveError::Protocol
             });
         }
@@ -145,9 +151,9 @@ fn read_text(ws: &Ws, buf: &mut [u8]) -> Result<String, ResolveError> {
 
 fn mesh(video: VideoId, deadline: Instant) -> Result<String, ResolveError> {
     let url = Url::parse(MESH_URL).ok_or(ResolveError::Protocol)?;
-    let conn = Conn::open_protocol(&url, PROTOCOL).ok_or(ResolveError::Offline)?;
+    let connection = Connection::open_protocol(&url, PROTOCOL).ok_or(ResolveError::Offline)?;
     let (done, finished) = mpsc::channel::<()>();
-    let watched = Arc::clone(conn.ws());
+    let watched = Arc::clone(connection.web_socket());
     let watchdog = std::thread::Builder::new()
         .name("ehud-music-resolve".into())
         .spawn(move || {
@@ -158,11 +164,11 @@ fn mesh(video: VideoId, deadline: Instant) -> Result<String, ResolveError> {
             }
             is_late
         })
-        .map_err(|e| {
-            tracing::debug!("resolver watchdog didn't start: {e}");
+        .map_err(|error| {
+            tracing::debug!("resolver watchdog didn't start: {error}");
             ResolveError::Offline
         })?;
-    let answer = exchange(conn.ws(), video);
+    let answer = exchange(connection.web_socket(), video);
     drop(done);
     let is_late = watchdog.join().unwrap_or(true);
     match answer {
@@ -171,32 +177,32 @@ fn mesh(video: VideoId, deadline: Instant) -> Result<String, ResolveError> {
     }
 }
 
-fn exchange(ws: &Ws, video: VideoId) -> Result<String, ResolveError> {
+fn exchange(web_socket: &WebSocket, video: VideoId) -> Result<String, ResolveError> {
     let hello = format!(
         "{{\"action\":\"client_hello\",\"client_id\":\"{:016x}{:016x}\",\"accept_formats\":[\"json\"]}}",
-        rand(),
-        rand()
+        random(),
+        random()
     );
-    if !ws.send_text(&hello) {
+    if !web_socket.send_text(&hello) {
         return Err(ResolveError::Offline);
     }
     let mut buf = vec![0u8; 16 * 1024];
     let mut has_sent = false;
     for _ in 0..MAX_FRAMES {
-        let body = read_text(ws, &mut buf)?;
+        let body = read_text(web_socket, &mut buf)?;
         match json_str(&body, "action").as_deref() {
             Some("welcome") if !has_sent => {
                 has_sent = true;
-                if !ws.send_text(&request(video)) {
+                if !web_socket.send_text(&request(video)) {
                     return Err(ResolveError::Offline);
                 }
             }
             Some("ping") => {
-                ws.send_text("{\"action\":\"pong\"}");
+                web_socket.send_text("{\"action\":\"pong\"}");
             }
             _ => {
                 if let Some(answer) = answer(&body) {
-                    ws.shutdown(NORMAL);
+                    web_socket.shutdown(NORMAL);
                     return answer;
                 }
             }

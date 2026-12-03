@@ -1,8 +1,8 @@
-use crate::game::run::{BossFight, Run, TakenEntry, TargetEntry, continues};
+use crate::game::run::{BossFight, Run, TakenEntry, TargetEntry, is_next_phase};
 use crate::game::state::GameState;
 use std::collections::VecDeque;
 
-pub(crate) const ROW_H: i32 = 24;
+pub(crate) const ROW_HEIGHT: i32 = 24;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum Filter {
@@ -17,16 +17,19 @@ pub(crate) enum Row<'a> {
     Hit(&'a TakenEntry),
     Target(&'a TargetEntry),
     Fight(&'a BossFight),
-    Death { ts: u64, seq: u64 },
+    Death { timestamp: u64, sequence: u64 },
 }
 
 impl Row<'_> {
     fn key(&self) -> (u64, u64) {
         match self {
-            Row::Hit(h) => (h.ts, h.seq),
-            Row::Target(t) => (t.ts, t.seq),
-            Row::Fight(f) => (f.start_ts, 0),
-            Row::Death { ts, seq } => (*ts, *seq),
+            Row::Hit(hit) => (hit.timestamp, hit.sequence),
+            Row::Target(target) => (target.timestamp, target.sequence),
+            Row::Fight(fight) => (fight.start_timestamp, 0),
+            Row::Death {
+                timestamp,
+                sequence,
+            } => (*timestamp, *sequence),
         }
     }
 }
@@ -39,56 +42,62 @@ pub(crate) struct Source<'a> {
     pub deaths: &'a VecDeque<(u64, u64)>,
 }
 
-pub(crate) fn live(gs: &GameState) -> Option<Source<'_>> {
-    gs.live_run().map(|r| Source {
-        fights: &r.fights,
-        hits: &gs.taken,
-        targets: &gs.history,
-        deaths: &gs.deaths_log,
+pub(crate) fn live(game_state: &GameState) -> Option<Source<'_>> {
+    game_state.live_run().map(|run| Source {
+        fights: &run.fights,
+        hits: &game_state.taken,
+        targets: &game_state.history,
+        deaths: &game_state.deaths_log,
     })
 }
 
-pub(crate) fn of_run(r: &Run) -> Source<'_> {
+pub(crate) fn of_run(run: &Run) -> Source<'_> {
     Source {
-        fights: &r.fights,
-        hits: &r.hits,
-        targets: &r.targets,
-        deaths: &r.death_log,
+        fights: &run.fights,
+        hits: &run.hits,
+        targets: &run.targets,
+        deaths: &run.death_log,
     }
 }
 
-pub(crate) fn timeline(src: Option<Source<'_>>, filter: Filter) -> Vec<Row<'_>> {
-    let Some(src) = src else {
+pub(crate) fn timeline(source: Option<Source<'_>>, filter: Filter) -> Vec<Row<'_>> {
+    let Some(source) = source else {
         return Vec::new();
     };
-    let mut hits = src.hits.iter().rev().peekable();
-    let mut targets = src.targets.iter().rev().peekable();
-    let mut deaths = src.deaths.iter().rev().peekable();
-    let starts: Vec<&BossFight> = src
+    let mut hits = source.hits.iter().rev().peekable();
+    let mut targets = source.targets.iter().rev().peekable();
+    let mut deaths = source.deaths.iter().rev().peekable();
+    let starts: Vec<&BossFight> = source
         .fights
         .iter()
         .enumerate()
-        .filter(|(i, f)| *i == 0 || !continues(&src.fights[i - 1], &f.name))
-        .map(|(_, f)| f)
+        .filter(|(index, fight)| {
+            *index == 0 || !is_next_phase(&source.fights[index - 1], &fight.name)
+        })
+        .map(|(_, fight)| fight)
         .collect();
     let mut fights = starts.iter().rev().copied().peekable();
-    let mut out = Vec::with_capacity(src.hits.len() + src.targets.len() + 8);
+    let mut out = Vec::with_capacity(source.hits.len() + source.targets.len() + 8);
     loop {
-        let h = (filter != Filter::Targets)
-            .then(|| hits.peek().map(|e| Row::Hit(e)))
+        let hit = (filter != Filter::Targets)
+            .then(|| hits.peek().map(|entry| Row::Hit(entry)))
             .flatten();
-        let t = (filter != Filter::Damage)
-            .then(|| targets.peek().map(|e| Row::Target(e)))
+        let target = (filter != Filter::Damage)
+            .then(|| targets.peek().map(|entry| Row::Target(entry)))
             .flatten();
-        let f = fights.peek().map(|e| Row::Fight(e));
-        let d = (filter != Filter::Targets)
+        let fight = fights.peek().map(|entry| Row::Fight(entry));
+        let death = (filter != Filter::Targets)
             .then(|| {
-                deaths
-                    .peek()
-                    .map(|(ts, seq)| Row::Death { ts: *ts, seq: *seq })
+                deaths.peek().map(|(timestamp, sequence)| Row::Death {
+                    timestamp: *timestamp,
+                    sequence: *sequence,
+                })
             })
             .flatten();
-        let pick = [h, t, f, d].into_iter().flatten().max_by_key(Row::key);
+        let pick = [hit, target, fight, death]
+            .into_iter()
+            .flatten()
+            .max_by_key(Row::key);
         let Some(row) = pick else { break };
         match row {
             Row::Hit(_) => {
@@ -107,98 +116,110 @@ pub(crate) fn timeline(src: Option<Source<'_>>, filter: Filter) -> Vec<Row<'_>> 
         out.push(row);
     }
     let mut result = Vec::with_capacity(out.len());
-    for i in 0..out.len() {
-        let sep = matches!(out[i], Row::Fight(_));
-        let prev_event = i > 0 && !matches!(out[i - 1], Row::Fight(_));
-        if !sep || prev_event {
-            result.push(out[i]);
+    for index in 0..out.len() {
+        let is_separator = matches!(out[index], Row::Fight(_));
+        let has_previous_event = index > 0 && !matches!(out[index - 1], Row::Fight(_));
+        if !is_separator || has_previous_event {
+            result.push(out[index]);
         }
     }
     result
 }
 
-pub(crate) fn content_h(rows: usize) -> i32 {
-    crate::num::to_i32(rows) * ROW_H
+pub(crate) fn content_height(rows: usize) -> i32 {
+    crate::numeric::to_i32(rows) * ROW_HEIGHT
 }
 
-pub(crate) fn max_scroll(rows: usize, view_h: i32) -> f32 {
-    crate::num::to_f32((content_h(rows) - view_h).max(0))
+pub(crate) fn max_scroll(rows: usize, view_height: i32) -> f32 {
+    crate::numeric::to_f32((content_height(rows) - view_height).max(0))
 }
 
-pub(crate) fn thumb(rows: usize, view_h: i32, scroll: f32) -> Option<(i32, i32)> {
-    let content = content_h(rows);
-    if content <= view_h {
+pub(crate) fn thumb(rows: usize, view_height: i32, scroll: f32) -> Option<(i32, i32)> {
+    let content = content_height(rows);
+    if content <= view_height {
         return None;
     }
-    let h = crate::num::to_i32(i64::from(view_h) * i64::from(view_h) / i64::from(content))
-        .clamp(24, view_h);
-    let max = max_scroll(rows, view_h);
-    let y = crate::num::to_i32(crate::num::to_f32(view_h - h) * (scroll / max).clamp(0.0, 1.0));
-    Some((y, h))
+    let height = crate::numeric::to_i32(
+        i64::from(view_height) * i64::from(view_height) / i64::from(content),
+    )
+    .clamp(24, view_height);
+    let max = max_scroll(rows, view_height);
+    let top = crate::numeric::to_i32(
+        crate::numeric::to_f32(view_height - height) * (scroll / max).clamp(0.0, 1.0),
+    );
+    Some((top, height))
 }
 
-pub(crate) fn drag_scroll(rows: usize, view_h: i32, scroll0: f32, dy: i32) -> f32 {
-    let Some((_, h)) = thumb(rows, view_h, scroll0) else {
+pub(crate) fn drag_scroll(rows: usize, view_height: i32, start_scroll: f32, offset_y: i32) -> f32 {
+    let Some((_, height)) = thumb(rows, view_height, start_scroll) else {
         return 0.0;
     };
-    let range = crate::num::to_f32((view_h - h).max(1));
-    (scroll0 + crate::num::to_f32(dy) * max_scroll(rows, view_h) / range)
-        .clamp(0.0, max_scroll(rows, view_h))
+    let range = crate::numeric::to_f32((view_height - height).max(1));
+    (start_scroll + crate::numeric::to_f32(offset_y) * max_scroll(rows, view_height) / range)
+        .clamp(0.0, max_scroll(rows, view_height))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn feed(gs: &mut GameState, t: &str, msg: &str) {
-        gs.feed(&format!("2026.09.08 {t} Debug      -  {msg}"));
+    fn feed(game_state: &mut GameState, timestamp: &str, message: &str) {
+        game_state.feed(&format!("2026.09.08 {timestamp} Debug      -  {message}"));
     }
 
     fn built() -> GameState {
-        let mut gs = GameState::default();
+        let mut game_state = GameState::default();
         feed(
-            &mut gs,
+            &mut game_state,
             "10:00:00",
             "damage has been taken: 1, from source: ",
         );
         feed(
-            &mut gs,
+            &mut game_state,
             "10:00:05",
             "ECLIPTICA - now fighting boss: Yuki(Clone) on phase: 0",
         );
         feed(
-            &mut gs,
+            &mut game_state,
             "10:00:05",
             "ownership of Yuki transferred to Alice",
         );
         feed(
-            &mut gs,
+            &mut game_state,
             "10:00:05",
             "damage has been taken: 7, from source: (Yuki) frostBeam",
         );
-        feed(&mut gs, "10:00:09", "ownership of Yuki transferred to Bob");
-        feed(&mut gs, "10:00:12", "Local controller dead, switching off.");
         feed(
-            &mut gs,
+            &mut game_state,
+            "10:00:09",
+            "ownership of Yuki transferred to Bob",
+        );
+        feed(
+            &mut game_state,
+            "10:00:12",
+            "Local controller dead, switching off.",
+        );
+        feed(
+            &mut game_state,
             "10:00:20",
             "Boss Yuki dead, personal damage dealt: ",
         );
-        feed(&mut gs, "10:00:20", "STRIKE DMG: 10");
-        feed(&mut gs, "10:00:20", "NON-STRIKE DMG: 0");
+        feed(&mut game_state, "10:00:20", "STRIKE DMG: 10");
+        feed(&mut game_state, "10:00:20", "NON-STRIKE DMG: 0");
         feed(
-            &mut gs,
+            &mut game_state,
             "10:01:00",
             "ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0",
         );
-        gs
+        game_state
     }
 
     fn shape(rows: &[Row]) -> String {
         rows.iter()
-            .map(|r| match r {
-                Row::Hit(h) => format!("h{}", h.amount),
-                Row::Target(t) => format!("t{}", t.player),
-                Row::Fight(f) => format!("f{}", f.name),
+            .map(|row| match row {
+                Row::Hit(hit) => format!("h{}", hit.amount),
+                Row::Target(target) => format!("t{}", target.player),
+                Row::Fight(fight) => format!("f{}", fight.name),
                 Row::Death { .. } => "d".to_string(),
             })
             .collect::<Vec<_>>()
@@ -207,45 +228,51 @@ mod tests {
 
     #[test]
     fn timeline_newest_first_ties_by_seq() {
-        let gs = built();
+        let game_state = built();
         assert_eq!(
-            shape(&timeline(live(&gs), Filter::All)),
+            shape(&timeline(live(&game_state), Filter::All)),
             "tBob h7 tAlice fYuki h1"
         );
     }
 
     #[test]
     fn timeline_filters() {
-        let gs = built();
-        assert_eq!(shape(&timeline(live(&gs), Filter::Damage)), "h7 fYuki h1");
+        let game_state = built();
         assert_eq!(
-            shape(&timeline(live(&gs), Filter::Targets)),
+            shape(&timeline(live(&game_state), Filter::Damage)),
+            "h7 fYuki h1"
+        );
+        assert_eq!(
+            shape(&timeline(live(&game_state), Filter::Targets)),
             "tBob tAlice fYuki"
         );
     }
 
     #[test]
     fn timeline_is_scoped_to_one_run() {
-        let mut gs = built();
-        feed(&mut gs, "10:02:00", "ECLIPTICA - now in lobby");
-        assert!(timeline(live(&gs), Filter::All).is_empty());
+        let mut game_state = built();
+        feed(&mut game_state, "10:02:00", "ECLIPTICA - now in lobby");
+        assert!(timeline(live(&game_state), Filter::All).is_empty());
         assert_eq!(
-            shape(&timeline(Some(of_run(&gs.runs[0])), Filter::All)),
+            shape(&timeline(Some(of_run(&game_state.runs[0])), Filter::All)),
             "tBob h7 tAlice fYuki h1"
         );
         feed(
-            &mut gs,
+            &mut game_state,
             "10:05:00",
             "ECLIPTICA - now in stage: Stage_Hall of Beginnings on phase: 0 as class: Blade",
         );
         feed(
-            &mut gs,
+            &mut game_state,
             "10:05:01",
             "damage has been taken: 9, from source: ",
         );
-        assert_eq!(shape(&timeline(live(&gs), Filter::All)), "h9");
+        assert_eq!(shape(&timeline(live(&game_state), Filter::All)), "h9");
         assert_eq!(
-            shape(&timeline(Some(of_run(&gs.runs[0])), Filter::Targets)),
+            shape(&timeline(
+                Some(of_run(&game_state.runs[0])),
+                Filter::Targets
+            )),
             "tBob tAlice fYuki"
         );
         assert!(timeline(None, Filter::All).is_empty());
@@ -253,38 +280,41 @@ mod tests {
 
     #[test]
     fn timeline_drops_empty_separators() {
-        let mut gs = GameState::default();
+        let mut game_state = GameState::default();
         feed(
-            &mut gs,
+            &mut game_state,
             "10:00:05",
             "ECLIPTICA - now fighting boss: Yuki(Clone) on phase: 0",
         );
-        assert!(timeline(live(&gs), Filter::All).is_empty());
-        gs.log_rotated();
+        assert!(timeline(live(&game_state), Filter::All).is_empty());
+        game_state.log_rotated();
         feed(
-            &mut gs,
+            &mut game_state,
             "11:00:00",
             "ECLIPTICA - now fighting boss: Nan(Clone) on phase: 0",
         );
         feed(
-            &mut gs,
+            &mut game_state,
             "11:00:01",
             "damage has been taken: 3, from source: ",
         );
-        assert_eq!(shape(&timeline(live(&gs), Filter::All)), "h3 fNan");
+        assert_eq!(shape(&timeline(live(&game_state), Filter::All)), "h3 fNan");
     }
 
     #[test]
     fn scroll_maths() {
         assert_eq!(max_scroll(3, 480), 0.0);
-        assert_eq!(max_scroll(40, 480), crate::num::to_f32(40 * ROW_H - 480));
+        assert_eq!(
+            max_scroll(40, 480),
+            crate::numeric::to_f32(40 * ROW_HEIGHT - 480)
+        );
         assert_eq!(thumb(3, 480, 0.0), None);
-        let (y, h) = thumb(40, 480, 0.0).unwrap();
-        assert_eq!((y, h), (0, 480 * 480 / (40 * ROW_H)));
-        let (y, _) = thumb(40, 480, max_scroll(40, 480)).unwrap();
-        assert_eq!(y, 480 - h);
-        let (_, h) = thumb(5000, 480, 0.0).unwrap();
-        assert_eq!(h, 24);
+        let (top, height) = thumb(40, 480, 0.0).unwrap();
+        assert_eq!((top, height), (0, 480 * 480 / (40 * ROW_HEIGHT)));
+        let (top, _) = thumb(40, 480, max_scroll(40, 480)).unwrap();
+        assert_eq!(top, 480 - height);
+        let (_, height) = thumb(5000, 480, 0.0).unwrap();
+        assert_eq!(height, 24);
         assert_eq!(drag_scroll(3, 480, 0.0, 50), 0.0);
         let full = drag_scroll(40, 480, 0.0, 480);
         assert_eq!(full, max_scroll(40, 480));

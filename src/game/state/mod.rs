@@ -1,4 +1,4 @@
-use crate::game::event::{Event, parse_msg, split_line};
+use crate::game::event::{Event, parse_message, split_line};
 use crate::game::run::{
     BossFight, KillSummary, Run, Split, StageStats, TakenEntry, Tally, TargetEntry, base_name,
 };
@@ -28,8 +28,8 @@ impl Life {
         }
     }
 
-    pub(crate) fn from_wire(b: u8) -> Life {
-        match b {
+    pub(crate) fn from_wire(byte: u8) -> Life {
+        match byte {
             1 => Life::OneLeft,
             2 => Life::Down,
             3 => Life::Out,
@@ -52,14 +52,14 @@ pub(crate) const TOKEN_ALERT_SECS: u64 = 8;
 
 #[derive(Default)]
 struct Seen {
-    stage_boss: bool,
-    enemy: bool,
-    pool_reset: bool,
+    has_stage_boss: bool,
+    has_enemy: bool,
+    has_pool_reset: bool,
 }
 
 #[derive(Default)]
 struct Dying {
-    cursed: bool,
+    is_cursed: bool,
     is_final: bool,
 }
 
@@ -70,16 +70,16 @@ pub(crate) struct GameState {
     pub stage: String,
     pub progress: f32,
     pub class: String,
-    pub stage_no: Option<u32>,
+    pub stage_number: Option<u32>,
     pub boss: Option<String>,
     pub fight_start: u64,
-    pub fight_dmg: u64,
+    pub fight_damage: u64,
     pub target: Option<String>,
     pub target_since: u64,
     pub me: Option<String>,
-    pub me_usr: Option<String>,
+    pub me_user_id: Option<String>,
     pub roster: Vec<(String, String)>,
-    pub roster_seq: u64,
+    pub roster_sequence: u64,
     pub history: VecDeque<TargetEntry>,
     pub targets_total: u64,
     pub taken: VecDeque<TakenEntry>,
@@ -100,10 +100,10 @@ pub(crate) struct GameState {
     summon_kinds: HashSet<u32>,
     pending_spawns: VecDeque<(u32, u32, u64)>,
     held_clear: Option<u64>,
-    pool_known: bool,
+    is_pool_known: bool,
     last_death: Option<u64>,
     alive_since: Option<u64>,
-    clear_ts: Option<u64>,
+    clear_timestamp: Option<u64>,
     last_clear: Option<u64>,
     token_clear: Option<u64>,
     pub token_alerts: u64,
@@ -116,17 +116,21 @@ pub(crate) struct GameState {
     pending_kill: Option<KillSummary>,
     dead_until: u64,
     dying: Dying,
-    last_ts: u64,
-    seq: u64,
-    pub changed: bool,
+    last_timestamp: u64,
+    sequence: u64,
+    pub has_changed: bool,
 }
 
 impl GameState {
-    fn open_run(&mut self, ts: u64) -> &mut Run {
-        if self.runs.last().is_none_or(|r| r.end_ts.is_some()) {
+    fn open_run(&mut self, timestamp: u64) -> &mut Run {
+        if self
+            .runs
+            .last()
+            .is_none_or(|run| run.end_timestamp.is_some())
+        {
             self.last_kill = None;
             self.runs.push(Run {
-                start_ts: ts,
+                start_timestamp: timestamp,
                 ..Default::default()
             });
         }
@@ -137,54 +141,55 @@ impl GameState {
     fn open_fight(&mut self) -> Option<&mut BossFight> {
         self.runs
             .last_mut()
-            .filter(|r| r.end_ts.is_none())
-            .and_then(|r| r.fights.last_mut())
-            .filter(|f| f.end_ts.is_none())
+            .filter(|run| run.end_timestamp.is_none())
+            .and_then(|run| run.fights.last_mut())
+            .filter(|fight| fight.end_timestamp.is_none())
     }
 
     pub(crate) fn live_run(&self) -> Option<&Run> {
-        self.runs.last().filter(|r| r.end_ts.is_none())
+        self.runs.last().filter(|run| run.end_timestamp.is_none())
     }
 
-    pub(crate) fn run_splits(&self, i: usize, now: u64) -> Vec<Split> {
-        let Some(run) = self.runs.get(i) else {
+    pub(crate) fn run_splits(&self, index: usize, now: u64) -> Vec<Split> {
+        let Some(run) = self.runs.get(index) else {
             return Vec::new();
         };
-        let open = (run.end_ts.is_none() && i + 1 == self.runs.len())
+        let open = (run.end_timestamp.is_none() && index + 1 == self.runs.len())
             .then_some(&self.stage_stats)
-            .filter(|s| s.start_ts != 0);
+            .filter(|stage| stage.start_timestamp != 0);
         run.splits(now, open)
     }
 
-    pub(crate) fn targets_me(&self) -> bool {
+    pub(crate) fn is_targeting_me(&self) -> bool {
         self.me.is_some() && self.target == self.me
     }
 
-    pub(crate) fn relay_dmg(&self) -> Option<(u64, u64)> {
-        (self.fight_start != 0).then_some((self.fight_dmg, self.fight_taken))
+    pub(crate) fn relay_damage(&self) -> Option<(u64, u64)> {
+        (self.fight_start != 0).then_some((self.fight_damage, self.fight_taken))
     }
 
-    pub(crate) fn in_ecliptica(&self) -> bool {
+    pub(crate) fn is_in_ecliptica(&self) -> bool {
         self.world
             .as_deref()
-            .is_some_and(|w| w.starts_with("Ecliptica"))
+            .is_some_and(|world| world.starts_with("Ecliptica"))
     }
 
-    pub(crate) fn pre_boss(&self) -> bool {
-        self.mode == Mode::Stage && self.boss.is_none() && self.stage_stats.start_ts != 0
+    pub(crate) fn is_pre_boss(&self) -> bool {
+        self.mode == Mode::Stage && self.boss.is_none() && self.stage_stats.start_timestamp != 0
     }
 
     pub(crate) fn enemies_left(&self) -> Option<usize> {
-        (self.pre_boss() && self.pool_known && self.seen.enemy).then_some(self.alive.len())
+        (self.is_pre_boss() && self.is_pool_known && self.seen.has_enemy)
+            .then_some(self.alive.len())
     }
 
-    pub(crate) fn clear_settled(&self, now: u64) -> bool {
+    pub(crate) fn is_clear_settled(&self, now: u64) -> bool {
         self.stage_clear()
-            .is_some_and(|c| now > c + TOKEN_ALERT_SECS)
+            .is_some_and(|clear| now > clear + TOKEN_ALERT_SECS)
     }
 
     pub(crate) fn stage_clear(&self) -> Option<u64> {
-        self.clear_ts.filter(|_| self.pre_boss())
+        self.clear_timestamp.filter(|_| self.is_pre_boss())
     }
 
     fn stage_end(&self, now: u64) -> u64 {
@@ -193,21 +198,21 @@ impl GameState {
 
     pub(crate) fn stage_secs(&self, now: u64) -> u64 {
         self.stage_end(now)
-            .saturating_sub(self.stage_stats.start_ts)
+            .saturating_sub(self.stage_stats.start_timestamp)
     }
 
     pub(crate) fn stage_dps(&self, now: u64) -> u64 {
-        per_sec(
-            self.stage_stats.dmg,
-            self.stage_stats.start_ts,
+        per_second(
+            self.stage_stats.damage,
+            self.stage_stats.start_timestamp,
             self.stage_end(now),
         )
     }
 
     pub(crate) fn stage_taken_rate(&self, now: u64) -> u64 {
-        per_sec(
+        per_second(
             self.stage_stats.taken,
-            self.stage_stats.start_ts,
+            self.stage_stats.start_timestamp,
             self.stage_end(now),
         )
     }
@@ -220,7 +225,7 @@ impl GameState {
         if self.mode != Mode::Stage || self.level_tokens.is_empty() {
             return None;
         }
-        let total = crate::num::to_u32(self.level_tokens.len());
+        let total = crate::numeric::to_u32(self.level_tokens.len());
         Some((self.tokens_got.min(total), total))
     }
 
@@ -235,7 +240,7 @@ impl GameState {
             } else {
                 Life::Down
             }
-        } else if self.dying.cursed && self.mode == Mode::Stage {
+        } else if self.dying.is_cursed && self.mode == Mode::Stage {
             Life::OneLeft
         } else {
             Life::Alive
@@ -243,54 +248,57 @@ impl GameState {
     }
 
     pub(crate) fn feed(&mut self, raw: &str) -> Option<u64> {
-        self.feed_kept(raw).map(|(ts, _)| ts)
+        self.feed_kept(raw).map(|(timestamp, _)| timestamp)
     }
 
     pub(crate) fn feed_kept(&mut self, raw: &str) -> Option<(u64, Option<usize>)> {
         let line = split_line(raw)?;
-        let kept = self.feed_msg(line.ts, line.msg);
-        Some((line.ts, kept.then(|| raw.len() - line.msg.len())))
+        let kept = self.feed_message(line.timestamp, line.message);
+        Some((line.timestamp, kept.then(|| raw.len() - line.message.len())))
     }
 
-    pub(crate) fn feed_msg(&mut self, ts: u64, msg: &str) -> bool {
-        self.last_ts = self.last_ts.max(ts);
-        self.expire_pending(ts);
-        self.poll_token_alert(ts);
-        let ev = parse_msg(msg);
-        let mut kept = ev.is_some();
-        if !matches!(ev, Some(Event::PlayerDead))
+    pub(crate) fn feed_message(&mut self, timestamp: u64, message: &str) -> bool {
+        self.last_timestamp = self.last_timestamp.max(timestamp);
+        self.expire_pending(timestamp);
+        self.poll_token_alert(timestamp);
+        let event = parse_message(message);
+        let mut is_kept = event.is_some();
+        if !matches!(event, Some(Event::PlayerDead))
             && self.alive_since.is_none()
-            && self.last_death.is_some_and(|d| ts > d)
+            && self.last_death.is_some_and(|death| timestamp > death)
         {
-            self.alive_since = Some(ts);
-            kept = true;
+            self.alive_since = Some(timestamp);
+            is_kept = true;
         }
-        if let Some(ev) = ev {
-            self.apply(ts, ev);
+        if let Some(event) = event {
+            self.apply(timestamp, event);
         }
-        kept
+        is_kept
     }
 
-    pub(crate) fn seen(&mut self, ts: u64) {
-        self.last_ts = self.last_ts.max(ts);
+    pub(crate) fn seen(&mut self, timestamp: u64) {
+        self.last_timestamp = self.last_timestamp.max(timestamp);
     }
 
     pub(crate) fn last_kill_total(&self) -> Option<(String, u64, u64)> {
-        let k = self.last_kill.as_ref()?;
+        let last_kill = self.last_kill.as_ref()?;
         let run = self.live_run()?;
-        let idx = run
+        let index = run
             .fights
             .iter()
-            .rposition(|f| f.name == k.boss && f.kill.is_some())?;
-        let group = run.groups().into_iter().find(|g| g.contains(&idx))?;
+            .rposition(|fight| fight.name == last_kill.boss && fight.kill.is_some())?;
+        let group = run
+            .groups()
+            .into_iter()
+            .find(|group| group.contains(&index))?;
         let (strike, other) = run.fights[group]
             .iter()
-            .filter_map(|f| f.kill)
-            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
-        Some((base_name(&k.boss).to_string(), strike, other))
+            .filter_map(|fight| fight.kill)
+            .fold((0, 0), |total, kill| (total.0 + kill.0, total.1 + kill.1));
+        Some((base_name(&last_kill.boss).to_string(), strike, other))
     }
 
-    pub(crate) fn win(&self) -> u64 {
+    pub(crate) fn effective_window(&self) -> u64 {
         if self.window == 0 {
             DEFAULT_WINDOW
         } else {
@@ -301,23 +309,23 @@ impl GameState {
     fn activity_start(&self) -> u64 {
         if self.boss.is_some() {
             self.fight_start
-        } else if self.pre_boss() {
-            self.stage_stats.start_ts
+        } else if self.is_pre_boss() {
+            self.stage_stats.start_timestamp
         } else {
             0
         }
     }
 
     fn windowed(deque: &mut VecDeque<(u64, u64)>, now: u64, window: u64, since: u64) -> u64 {
-        while deque.front().is_some_and(|h| h.0 + window <= now) {
+        while deque.front().is_some_and(|hit| hit.0 + window <= now) {
             deque.pop_front();
         }
         let span = (now.saturating_sub(since) + 1).clamp(1, window);
-        deque.iter().map(|h| h.1).sum::<u64>() / span
+        deque.iter().map(|hit| hit.1).sum::<u64>() / span
     }
 
     pub(crate) fn rolling_dps(&mut self, now: u64) -> u64 {
-        let (window, since) = (self.win(), self.activity_start());
+        let (window, since) = (self.effective_window(), self.activity_start());
         Self::windowed(&mut self.hits, now, window, since)
     }
 
@@ -325,11 +333,11 @@ impl GameState {
         if self.boss.is_none() {
             return 0;
         }
-        per_sec(self.fight_dmg, self.fight_start, now)
+        per_second(self.fight_damage, self.fight_start, now)
     }
 
     pub(crate) fn rolling_taken(&mut self, now: u64) -> u64 {
-        let (window, since) = (self.win(), self.activity_start());
+        let (window, since) = (self.effective_window(), self.activity_start());
         Self::windowed(&mut self.taken_hits, now, window, since)
     }
 
@@ -337,11 +345,11 @@ impl GameState {
         if self.boss.is_none() {
             return 0;
         }
-        per_sec(self.fight_taken, self.fight_start, now)
+        per_second(self.fight_taken, self.fight_start, now)
     }
 }
 
-fn per_sec(total: u64, start: u64, now: u64) -> u64 {
+fn per_second(total: u64, start: u64, now: u64) -> u64 {
     total / now.saturating_sub(start).max(1)
 }
 

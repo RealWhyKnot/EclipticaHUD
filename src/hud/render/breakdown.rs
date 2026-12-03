@@ -1,23 +1,35 @@
 use super::Renderer;
-use super::fmt::{compact, group_digits};
-use super::layout::{ATTACK_BAR, ATTACK_DMG, M, W};
-use super::theme::{BG, CARD, DANGER, DIM, F_BODY, F_LABEL, F_TINY, TEXT, mix};
+use super::format::{compact, group_digits};
+use super::layout::{ATTACK_BAR, ATTACK_DAMAGE, CONTENT_WIDTH, MARGIN};
+use super::theme::{BACKGROUND, CARD, DANGER, DIM, FONT_BODY, FONT_LABEL, FONT_TINY, TEXT, mix};
 use crate::game::run::Tally;
-use crate::game::source::generic_attacker;
+use crate::game::source::is_generic_attacker;
 use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT, DT_VCENTER};
 
-const ROW_H: i32 = 22;
+const ROW_HEIGHT: i32 = 22;
 
 impl Renderer {
-    pub(super) fn breakdown(&self, y0: i32, tallies: &[Tally], note: Option<&str>, empty: &str) {
-        self.text((M + 12, y0, W - 24), F_LABEL, DIM, DT_LEFT, "TOP ATTACKS");
+    pub(super) fn breakdown(&self, top: i32, tallies: &[Tally], note: Option<&str>, empty: &str) {
+        self.text(
+            (MARGIN + 12, top, CONTENT_WIDTH - 24),
+            FONT_LABEL,
+            DIM,
+            DT_LEFT,
+            "TOP ATTACKS",
+        );
         if let Some(note) = note {
-            self.text((M + 12, y0, W - 24), F_TINY, DIM, DT_RIGHT, note);
+            self.text(
+                (MARGIN + 12, top, CONTENT_WIDTH - 24),
+                FONT_TINY,
+                DIM,
+                DT_RIGHT,
+                note,
+            );
         }
         if tallies.is_empty() {
-            self.text_rect(
-                (M + 12, y0 + 18, W - 24, ROW_H * 3),
-                F_BODY,
+            self.text_in_bounds(
+                (MARGIN + 12, top + 18, CONTENT_WIDTH - 24, ROW_HEIGHT * 3),
+                FONT_BODY,
                 DIM,
                 DT_CENTER | DT_VCENTER,
                 empty,
@@ -25,46 +37,59 @@ impl Renderer {
             return;
         }
         let mut attacks: Vec<&Tally> = tallies.iter().collect();
-        attacks.sort_by_key(|a| std::cmp::Reverse(a.total));
+        attacks.sort_by_key(|tally| std::cmp::Reverse(tally.total));
         attacks.truncate(3);
-        let top = crate::num::to_f32(attacks[0].total.max(1));
-        let (dx, dw) = ATTACK_DMG;
-        let full = attacks
-            .iter()
-            .all(|t| self.text_w(F_BODY, &group_digits(t.total)) <= self.px(dw));
-        let vc = DT_VCENTER;
-        for (i, t) in attacks.iter().enumerate() {
-            let y = y0 + 18 + crate::num::to_i32(i) * ROW_H;
-            let label = if generic_attacker(&t.who) {
-                t.attack.clone()
+        let peak = crate::numeric::to_f32(attacks[0].total.max(1));
+        let (damage_x, damage_width) = ATTACK_DAMAGE;
+        let is_full = attacks.iter().all(|tally| {
+            self.text_width(FONT_BODY, &group_digits(tally.total))
+                <= self.device_pixels(damage_width)
+        });
+        let middle = DT_VCENTER;
+        for (index, tally) in attacks.iter().enumerate() {
+            let row_y = top + 18 + crate::numeric::to_i32(index) * ROW_HEIGHT;
+            let label = if is_generic_attacker(&tally.who) {
+                tally.attack.clone()
             } else {
-                format!("{}  {}", t.who, t.attack)
+                format!("{}  {}", tally.who, tally.attack)
             };
-            let count = format!("x{}", t.hits);
-            let (bx, bw) = ATTACK_BAR;
-            let nw = bx - 8 - (M + 12);
-            let cw = self.unscale(self.text_w(F_TINY, &count)) + 6;
-            self.text_rect(
-                (M + 12, y, nw - cw, ROW_H),
-                F_BODY,
+            let count = format!("x{}", tally.hits);
+            let (bar_x, bar_width) = ATTACK_BAR;
+            let name_width = bar_x - 8 - (MARGIN + 12);
+            let count_width = self.unscale(self.text_width(FONT_TINY, &count)) + 6;
+            self.text_in_bounds(
+                (MARGIN + 12, row_y, name_width - count_width, ROW_HEIGHT),
+                FONT_BODY,
                 TEXT,
-                DT_LEFT | vc,
+                DT_LEFT | middle,
                 &label,
             );
-            self.text_rect((M + 12, y, nw, ROW_H), F_TINY, DIM, DT_RIGHT | vc, &count);
-            let frac = crate::num::to_f32(t.total) / top;
-            self.bar_on(
-                (bx, y + ROW_H / 2 - 2, bw, 4),
-                frac,
-                mix(CARD, DANGER, 0.7),
-                BG,
+            self.text_in_bounds(
+                (MARGIN + 12, row_y, name_width, ROW_HEIGHT),
+                FONT_TINY,
+                DIM,
+                DT_RIGHT | middle,
+                &count,
             );
-            let num = if full {
-                group_digits(t.total)
+            let fraction = crate::numeric::to_f32(tally.total) / peak;
+            self.bar_on(
+                (bar_x, row_y + ROW_HEIGHT / 2 - 2, bar_width, 4),
+                fraction,
+                mix(CARD, DANGER, 0.7),
+                BACKGROUND,
+            );
+            let number = if is_full {
+                group_digits(tally.total)
             } else {
-                compact(t.total)
+                compact(tally.total)
             };
-            self.text_rect((dx, y, dw, ROW_H), F_BODY, TEXT, DT_RIGHT | vc, &num);
+            self.text_in_bounds(
+                (damage_x, row_y, damage_width, ROW_HEIGHT),
+                FONT_BODY,
+                TEXT,
+                DT_RIGHT | middle,
+                &number,
+            );
         }
     }
 }

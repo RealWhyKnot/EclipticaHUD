@@ -1,23 +1,23 @@
 use super::*;
 use crate::relay::proto::{Totals, member_hash, room_hash};
-use crate::relay::{self, Link, Poll, Snap, Want};
+use crate::relay::{self, Link, Poll, Snapshot, Want};
 use std::time::{Duration, Instant};
 
 mod fights;
 mod sharing;
 
-const W1: &str = "[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:98473~hidden(usr_me)~region(use)";
-const W2: &str = "[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:11111~hidden(usr_me)~region(use)";
+const FIRST_WORLD: &str = "[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:98473~hidden(usr_me)~region(use)";
+const SECOND_WORLD: &str = "[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:11111~hidden(usr_me)~region(use)";
 
-fn feed(app: &mut App, ts: &str, line: &str) {
-    app.gs
-        .feed(&format!("2026.09.07 {ts} Debug      -  {line}"));
+fn feed(app: &mut App, timestamp: &str, line: &str) {
+    app.game_state
+        .feed(&format!("2026.09.07 {timestamp} Debug      -  {line}"));
 }
 
 fn party_app() -> (App, Want) {
     let mut app = headless();
     feed(&mut app, "09:12:29", "User Authenticated: Me (usr_me)");
-    feed(&mut app, "09:12:30", W1);
+    feed(&mut app, "09:12:30", FIRST_WORLD);
     feed(
         &mut app,
         "09:12:31",
@@ -29,26 +29,36 @@ fn party_app() -> (App, Want) {
         "[Behaviour] OnPlayerJoined Alice (usr_a)",
     );
     app.set_party(true);
-    let want = relay::want(true, app.gs.location.as_deref(), app.gs.me_usr.as_deref()).unwrap();
+    let want = relay::want(
+        true,
+        app.game_state.location.as_deref(),
+        app.game_state.me_user_id.as_deref(),
+    )
+    .unwrap();
     (app, want)
 }
 
-fn poll(link: Link, session: u64, snaps: Vec<Snap>) -> Poll {
+fn poll(link: Link, session: u64, snapshots: Vec<Snapshot>) -> Poll {
     Poll {
         link,
         session,
-        snaps,
+        snapshots,
         runs: Vec::new(),
     }
 }
 
-fn snap(at: Instant, want: &Want, entries: &[(&str, u64)]) -> Snap {
-    Snap {
+fn party_snapshot(at: Instant, want: &Want, entries: &[(&str, u64)]) -> Snapshot {
+    Snapshot {
         at,
         room: want.room(),
         entries: entries
             .iter()
-            .map(|(usr, d)| (member_hash(&want.location, usr), Totals::from((*d, 0))))
+            .map(|(user, damage)| {
+                (
+                    member_hash(&want.location, user),
+                    Totals::from((*damage, 0)),
+                )
+            })
             .collect(),
     }
 }
@@ -58,18 +68,25 @@ fn rows(app: &App) -> Vec<(String, bool, bool, u64)> {
         .pane()
         .rows
         .iter()
-        .map(|r| (r.name.clone(), r.you, r.live, r.dmg))
+        .map(|row| {
+            (
+                row.name.clone(),
+                row.is_local_player,
+                row.is_live,
+                row.damage,
+            )
+        })
         .collect()
 }
 
-fn there(name: &str, dmg: u64) -> (String, bool, bool, u64) {
-    (name.to_string(), false, true, dmg)
+fn there(name: &str, damage: u64) -> (String, bool, bool, u64) {
+    (name.to_string(), false, true, damage)
 }
 
-fn gone(name: &str, dmg: u64) -> (String, bool, bool, u64) {
-    (name.to_string(), false, false, dmg)
+fn gone(name: &str, damage: u64) -> (String, bool, bool, u64) {
+    (name.to_string(), false, false, damage)
 }
 
-fn mine(dmg: u64) -> (String, bool, bool, u64) {
-    ("Me".to_string(), true, true, dmg)
+fn mine(damage: u64) -> (String, bool, bool, u64) {
+    ("Me".to_string(), true, true, damage)
 }

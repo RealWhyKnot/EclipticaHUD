@@ -2,46 +2,86 @@ use super::Renderer;
 use super::frame::Frame;
 use super::hit::Hit;
 use super::layout::{
-    ASK_LINES, ASK_T, LOGICAL_W, M, PROMPT_AREA, PROMPT_T, UPDATE_LATER_HIT, UPDATE_NOW_HIT,
-    UPDATE_SKIP_HIT, USAGE_NO_HIT, USAGE_YES_HIT, W,
+    ASK_LINES, ASK_TOP, CONTENT_WIDTH, LOGICAL_WIDTH, MARGIN, PROMPT_AREA, PROMPT_TOP,
+    UPDATE_LATER_HIT, UPDATE_NOW_HIT, UPDATE_SKIP_HIT, USAGE_NO_HIT, USAGE_YES_HIT,
 };
-use super::theme::{BG, DANGER, DIM, F_BIG, F_BODY, F_TINY, GOOD, TEXT, mix};
+use super::theme::{BACKGROUND, DANGER, DIM, FONT_BIG, FONT_BODY, FONT_TINY, GOOD, TEXT, mix};
 use crate::update::{Badge, VERSION};
 use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_VCENTER};
 
 impl Renderer {
-    pub(super) fn draw_update_prompt(&self, f: &Frame) {
-        let tag = match &f.update {
-            Badge::Ready(t) | Badge::Installing(t) | Badge::Failed(t) => t,
+    pub(super) fn draw_update_prompt(&self, frame: &Frame) {
+        let tag = match &frame.update {
+            Badge::Ready(version) | Badge::Installing(version) | Badge::Failed(version) => version,
             Badge::None => return,
         };
-        self.fill(0, PROMPT_AREA.0, LOGICAL_W, PROMPT_AREA.1, BG);
-        let c = DT_CENTER | DT_VCENTER;
-        let (bx, bw) = (M + 12, W - 24);
-        self.text_rect((bx, PROMPT_T, bw, 32), F_BIG, TEXT, c, "Update available");
+        self.fill(0, PROMPT_AREA.0, LOGICAL_WIDTH, PROMPT_AREA.1, BACKGROUND);
+        let centered = DT_CENTER | DT_VCENTER;
+        let (body_x, body_width) = (MARGIN + 12, CONTENT_WIDTH - 24);
+        self.text_in_bounds(
+            (body_x, PROMPT_TOP, body_width, 32),
+            FONT_BIG,
+            TEXT,
+            centered,
+            "Update available",
+        );
         let current = format!("Current version: {VERSION}");
-        self.text_rect((bx, PROMPT_T + 44, bw, 20), F_BODY, DANGER, c, &current);
+        self.text_in_bounds(
+            (body_x, PROMPT_TOP + 44, body_width, 20),
+            FONT_BODY,
+            DANGER,
+            centered,
+            &current,
+        );
         let next = format!("New version: {}", tag.trim_start_matches(['v', 'V']));
-        self.text_rect((bx, PROMPT_T + 64, bw, 20), F_BODY, GOOD, c, &next);
-        let (ny, nh) = (UPDATE_NOW_HIT.1, UPDATE_NOW_HIT.3);
-        let later = f.ctl(Hit::UpdateLater);
+        self.text_in_bounds(
+            (body_x, PROMPT_TOP + 64, body_width, 20),
+            FONT_BODY,
+            GOOD,
+            centered,
+            &next,
+        );
+        let (now_y, now_height) = (UPDATE_NOW_HIT.1, UPDATE_NOW_HIT.3);
+        let later = frame.control(Hit::UpdateLater);
         let ink = self.control(UPDATE_LATER_HIT, later);
-        let (lx, ly, lw, lh) = UPDATE_LATER_HIT;
-        self.text_rect((lx, ly, lw, lh), F_BODY, ink, c, "Later");
-        if let Badge::Installing(_) = f.update {
-            let (nx, _, nw, _) = UPDATE_NOW_HIT;
-            self.text_rect((nx, ny, nw, nh), F_BODY, DIM, c, "Downloading...");
+        let (later_x, later_y, later_width, later_height) = UPDATE_LATER_HIT;
+        self.text_in_bounds(
+            (later_x, later_y, later_width, later_height),
+            FONT_BODY,
+            ink,
+            centered,
+            "Later",
+        );
+        if let Badge::Installing(_) = frame.update {
+            let (now_x, _, now_width, _) = UPDATE_NOW_HIT;
+            self.text_in_bounds(
+                (now_x, now_y, now_width, now_height),
+                FONT_BODY,
+                DIM,
+                centered,
+                "Downloading...",
+            );
         } else {
-            self.choice(f, Hit::UpdateNow, UPDATE_NOW_HIT, GOOD, "Update");
-            let (_, sy, _, sh) = UPDATE_SKIP_HIT;
-            if matches!(f.update, Badge::Failed(_)) {
-                self.text_rect((bx, sy, bw, sh), F_TINY, DANGER, c, "Update failed");
+            self.choice(frame, Hit::UpdateNow, UPDATE_NOW_HIT, GOOD, "Update");
+            let (_, skip_y, _, skip_height) = UPDATE_SKIP_HIT;
+            if matches!(frame.update, Badge::Failed(_)) {
+                self.text_in_bounds(
+                    (body_x, skip_y, body_width, skip_height),
+                    FONT_TINY,
+                    DANGER,
+                    centered,
+                    "Update failed",
+                );
             } else {
-                let (sx, _, sw, _) = UPDATE_SKIP_HIT;
-                let ink = if f.hov(Hit::UpdateSkip) { TEXT } else { DIM };
+                let (skip_x, _, skip_width, _) = UPDATE_SKIP_HIT;
+                let ink = if frame.is_hovered(Hit::UpdateSkip) {
+                    TEXT
+                } else {
+                    DIM
+                };
                 self.link(
-                    (sx, sy, sw, sh),
-                    F_TINY,
+                    (skip_x, skip_y, skip_width, skip_height),
+                    FONT_TINY,
                     ink,
                     DT_CENTER,
                     "Skip this version",
@@ -50,40 +90,78 @@ impl Renderer {
         }
     }
 
-    pub(super) fn draw_usage_prompt(&self, f: &Frame) {
-        self.fill(0, PROMPT_AREA.0, LOGICAL_W, PROMPT_AREA.1, BG);
-        let c = DT_CENTER | DT_VCENTER;
-        let (bx, bw) = (M + 12, W - 24);
-        self.text_rect((bx, ASK_T, bw, 32), F_BIG, TEXT, c, "Share fight data?");
-        for (i, line) in ASK_LINES.iter().enumerate() {
-            let y = ASK_T + 44 + 20 * crate::num::to_i32(i);
-            self.text_rect((bx, y, bw, 20), F_BODY, DIM, c, line);
+    pub(super) fn draw_usage_prompt(&self, frame: &Frame) {
+        self.fill(0, PROMPT_AREA.0, LOGICAL_WIDTH, PROMPT_AREA.1, BACKGROUND);
+        let centered = DT_CENTER | DT_VCENTER;
+        let (body_x, body_width) = (MARGIN + 12, CONTENT_WIDTH - 24);
+        self.text_in_bounds(
+            (body_x, ASK_TOP, body_width, 32),
+            FONT_BIG,
+            TEXT,
+            centered,
+            "Share fight data?",
+        );
+        for (index, line) in ASK_LINES.iter().enumerate() {
+            let line_y = ASK_TOP + 44 + 20 * crate::numeric::to_i32(index);
+            self.text_in_bounds(
+                (body_x, line_y, body_width, 20),
+                FONT_BODY,
+                DIM,
+                centered,
+                line,
+            );
         }
-        self.choice(f, Hit::UsageYes, USAGE_YES_HIT, GOOD, "Share");
-        let no = f.ctl(Hit::UsageNo);
+        self.choice(frame, Hit::UsageYes, USAGE_YES_HIT, GOOD, "Share");
+        let no = frame.control(Hit::UsageNo);
         let ink = self.control(USAGE_NO_HIT, no);
-        let (nx, ny, nw, nh) = USAGE_NO_HIT;
-        self.text_rect((nx, ny, nw, nh), F_BODY, ink, c, "No thanks");
+        let (refuse_x, refuse_y, refuse_width, refuse_height) = USAGE_NO_HIT;
+        self.text_in_bounds(
+            (refuse_x, refuse_y, refuse_width, refuse_height),
+            FONT_BODY,
+            ink,
+            centered,
+            "No thanks",
+        );
         let note_y = USAGE_YES_HIT.1 + USAGE_YES_HIT.3 + 10;
         let note = "You can change this in settings";
-        self.text_rect((bx, note_y, bw, 20), F_TINY, DIM, c, note);
+        self.text_in_bounds(
+            (body_x, note_y, body_width, 20),
+            FONT_TINY,
+            DIM,
+            centered,
+            note,
+        );
     }
 
-    fn choice(&self, f: &Frame, hit: Hit, r: (i32, i32, i32, i32), tint: u32, s: &str) {
-        let t = if f.prs(hit) {
+    fn choice(
+        &self,
+        frame: &Frame,
+        hit: Hit,
+        bounds: (i32, i32, i32, i32),
+        tint: u32,
+        label: &str,
+    ) {
+        let blend = if frame.is_pressed(hit) {
             0.55
-        } else if f.hov(hit) {
+        } else if frame.is_hovered(hit) {
             0.4
         } else {
             0.25
         };
-        self.rround(r.0, r.1, r.2, r.3, 8, mix(BG, tint, t));
-        self.text_rect(
-            (r.0, r.1, r.2, r.3),
-            F_BODY,
+        self.fill_rounded(
+            bounds.0,
+            bounds.1,
+            bounds.2,
+            bounds.3,
+            8,
+            mix(BACKGROUND, tint, blend),
+        );
+        self.text_in_bounds(
+            (bounds.0, bounds.1, bounds.2, bounds.3),
+            FONT_BODY,
             TEXT,
             DT_CENTER | DT_VCENTER,
-            s,
+            label,
         );
     }
 }

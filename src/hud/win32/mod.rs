@@ -1,6 +1,6 @@
-mod log_proc;
-mod main_proc;
-mod party_proc;
+mod log_procedure;
+mod main_procedure;
+mod party_procedure;
 mod placement;
 
 mod store;
@@ -11,8 +11,8 @@ use crate::hud::app::App;
 use crate::hud::app::{WINDOW_STEPS, fit_scale};
 use crate::hud::flags::Flag;
 use crate::hud::render::{
-    Hit, LOG_H, LOG_W, LOGICAL_H, LOGICAL_W, LogHit, MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE,
-    PARTY_H, PARTY_W, PartyHit, Renderer,
+    Hit, LOG_HEIGHT, LOG_WIDTH, LOGICAL_HEIGHT, LOGICAL_WIDTH, LogHit, MAX_ALPHA, MAX_SCALE,
+    MIN_ALPHA, MIN_SCALE, PARTY_HEIGHT, PARTY_WIDTH, PartyHit, Renderer,
 };
 use crate::update;
 use std::path::PathBuf;
@@ -49,19 +49,19 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use log_proc::log_wndproc;
-use main_proc::wndproc;
-use party_proc::party_wndproc;
+use log_procedure::log_wndproc;
+use main_procedure::wndproc;
+use party_procedure::party_wndproc;
 use placement::{
-    default_log_pos, default_party_pos, default_pos, keep_on_screen, load_pos, save_log_pos,
-    save_party_pos, save_pos, saved_pos, work_of,
+    default_log_position, default_party_position, default_position, keep_on_screen, load_position,
+    save_log_position, save_party_position, save_position, saved_position, work_of,
 };
 use store::{
-    alpha_from, board_forgotten, board_from, board_key, data_file, load_board, load_discord,
-    load_music, load_music_volume, load_party, load_skipped, load_sound, load_text, load_topmost,
-    load_usage, save_alpha, save_board, save_discord, save_music, save_music_volume, save_party,
-    save_scale, save_skipped, save_sound, save_topmost, save_usage, save_window, scale_from,
-    usage_answered, window_from, write_data,
+    alpha_from, board_forgotten, board_from, board_key, data_file, is_usage_answered, load_board,
+    load_discord, load_music, load_music_volume, load_party, load_skipped, load_sound, load_text,
+    load_topmost, load_usage, save_alpha, save_board, save_discord, save_music, save_music_volume,
+    save_party, save_scale, save_skipped, save_sound, save_topmost, save_usage, save_window,
+    scale_from, window_from, write_data,
 };
 use window::{
     MOVING, app_mut, apply_alpha, apply_dwm, apply_size, dpi_changed, drag_window, fit_windows,
@@ -73,8 +73,24 @@ const TIMER_ID: usize = 1;
 
 const WM_MOUSELEAVE: u32 = 0x02a3;
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn register_class(
+    module: windows_sys::Win32::Foundation::HINSTANCE,
+    name: &[u16],
+    procedure: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+) {
+    // SAFETY: the class struct is zeroed and filled with a live module, a valid window procedure and a NUL-terminated name that outlives the call.
+    unsafe {
+        let mut class: WNDCLASSW = std::mem::zeroed();
+        class.lpfnWndProc = Some(procedure);
+        class.hInstance = module;
+        class.hCursor = LoadCursorW(std::ptr::null_mut(), IDC_ARROW);
+        class.lpszClassName = name.as_ptr();
+        RegisterClassW(&raw const class);
+    }
 }
 
 pub(crate) fn run() {
@@ -89,21 +105,23 @@ pub(crate) fn run() {
         app.flags.set(Flag::Topmost, load_topmost());
         app.set_music(load_music());
         app.set_music_volume(load_music_volume());
-        app.set_scale(load_text("scale.txt").map_or(1.0, |t| scale_from(&t)));
-        app.set_alpha(load_text("alpha.txt").map_or(MAX_ALPHA, |t| alpha_from(&t)));
+        app.set_scale(load_text("scale.txt").map_or(1.0, |text| scale_from(&text)));
+        app.set_alpha(load_text("alpha.txt").map_or(MAX_ALPHA, |text| alpha_from(&text)));
         app.set_window(
-            load_text("window.txt").map_or(crate::game::state::DEFAULT_WINDOW, |t| window_from(&t)),
+            load_text("window.txt").map_or(crate::game::state::DEFAULT_WINDOW, |text| {
+                window_from(&text)
+            }),
         );
-        app.set_history(data_file("history.db").and_then(|p| History::open(&p)));
+        app.set_history(data_file("history.db").and_then(|path| History::open(&path)));
         app.backfill_history();
         app.restore_usage(load_usage());
-        app.flags.set(Flag::UsageAsk, !usage_answered());
+        app.flags.set(Flag::UsageAsk, !is_usage_answered());
         crate::usage::spawn(data_file("history.db"));
-        let (board_on, board_deleting) = board_from(&load_board());
-        if board_on {
+        let (is_board_on, is_board_deleting) = board_from(&load_board());
+        if is_board_on {
             app.set_board(true);
         }
-        if board_deleting {
+        if is_board_deleting {
             app.delete_board();
         }
         crate::board::spawn(board_key(), board_forgotten);
@@ -112,42 +130,28 @@ pub(crate) fn run() {
         }
         app.set_party(load_party());
         app.set_vr_config(crate::vr::load_config());
-        let (w, h) = (app.renderer.width, app.renderer.height);
+        let (width, height) = (app.renderer.width, app.renderer.height);
 
         let module = GetModuleHandleW(std::ptr::null());
         let class_name = wide("EclipticaHUD");
-        let mut wc: WNDCLASSW = std::mem::zeroed();
-        wc.lpfnWndProc = Some(wndproc);
-        wc.hInstance = module;
-        wc.hCursor = LoadCursorW(std::ptr::null_mut(), IDC_ARROW);
-        wc.lpszClassName = class_name.as_ptr();
-        RegisterClassW(&raw const wc);
-        let log_class = wide("EclipticaHUDLog");
-        let mut lc: WNDCLASSW = std::mem::zeroed();
-        lc.lpfnWndProc = Some(log_wndproc);
-        lc.hInstance = module;
-        lc.hCursor = LoadCursorW(std::ptr::null_mut(), IDC_ARROW);
-        lc.lpszClassName = log_class.as_ptr();
-        RegisterClassW(&raw const lc);
-        let party_class = wide("EclipticaHUDParty");
-        let mut pc: WNDCLASSW = std::mem::zeroed();
-        pc.lpfnWndProc = Some(party_wndproc);
-        pc.hInstance = module;
-        pc.hCursor = LoadCursorW(std::ptr::null_mut(), IDC_ARROW);
-        pc.lpszClassName = party_class.as_ptr();
-        RegisterClassW(&raw const pc);
+        register_class(module, &class_name, wndproc);
+        let log_class_name = wide("EclipticaHUDLog");
+        register_class(module, &log_class_name, log_wndproc);
+        let party_class_name = wide("EclipticaHUDParty");
+        register_class(module, &party_class_name, party_wndproc);
 
-        let (x, y) = saved_pos("pos.txt", w, h).unwrap_or_else(|| default_pos(w, h));
+        let (left, top) = saved_position("pos.txt", width, height)
+            .unwrap_or_else(|| default_position(width, height));
         let title = wide("Ecliptica HUD");
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_APPWINDOW | WS_EX_LAYERED,
             class_name.as_ptr(),
             title.as_ptr(),
             WS_POPUP,
-            x,
-            y,
-            w,
-            h,
+            left,
+            top,
+            width,
+            height,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             module,
@@ -162,23 +166,23 @@ pub(crate) fn run() {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         sync_topmost(hwnd);
         SetTimer(hwnd, TIMER_ID, 1000, None);
-        if load_pos("logpos.txt").is_some_and(|(_, _, open)| open) {
+        if load_position("logpos.txt").is_some_and(|(_, _, is_open)| is_open) {
             app.log_open();
             sync_log(hwnd);
         }
-        if load_pos("partypos.txt").is_some_and(|(_, _, open)| open) {
+        if load_position("partypos.txt").is_some_and(|(_, _, is_open)| is_open) {
             app.party_open();
             sync_party(hwnd);
         }
 
-        let mut msg: MSG = std::mem::zeroed();
-        while GetMessageW(&raw mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-            TranslateMessage(&raw const msg);
-            DispatchMessageW(&raw const msg);
+        let mut message: MSG = std::mem::zeroed();
+        while GetMessageW(&raw mut message, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&raw const message);
+            DispatchMessageW(&raw const message);
         }
     }
     crate::relay::HUB.shutdown(std::time::Duration::from_millis(2500));
-    if update::restart_pending() {
+    if update::is_restart_pending() {
         update::relaunch();
     }
 }

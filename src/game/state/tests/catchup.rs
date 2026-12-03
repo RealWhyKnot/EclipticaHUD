@@ -4,97 +4,106 @@ use crate::game::state::{Mark, Summary};
 const HALLOW: &str = "ECLIPTICA - now in stage: Stage_Hallow on phase: 0.1 as class: Spellhammer";
 
 fn peer() -> GameState {
-    let mut gs = GameState::default();
-    feed_at(&mut gs, "09:10:00", HALL);
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:10:00", HALL);
     feed_at(
-        &mut gs,
+        &mut game_state,
         "09:12:00",
         "ECLIPTICA - now fighting boss: Nan(Clone) on phase: 0",
     );
-    kill_at(&mut gs, "09:15:00", "Nan", 500);
-    feed_at(&mut gs, "09:15:10", "ECLIPTICA - now in intermission");
-    feed_at(&mut gs, "09:20:00", HALLOW);
+    kill_at(&mut game_state, "09:15:00", "Nan", 500);
     feed_at(
-        &mut gs,
+        &mut game_state,
+        "09:15:10",
+        "ECLIPTICA - now in intermission",
+    );
+    feed_at(&mut game_state, "09:20:00", HALLOW);
+    feed_at(
+        &mut game_state,
         "09:25:00",
         "ECLIPTICA - now fighting boss: HaKli(Clone) on phase: 0",
     );
-    gs
+    game_state
 }
 
 fn late() -> GameState {
-    let mut gs = GameState::default();
+    let mut game_state = GameState::default();
     feed_at(
-        &mut gs,
+        &mut game_state,
         "09:25:03",
         "ECLIPTICA - now fighting boss: HaKli(Clone) on phase: 0",
     );
-    gs
+    game_state
 }
 
 #[test]
 fn late_joiner_gets_the_earlier_stages_and_bosses() {
     let peer = peer();
-    let mut gs = late();
-    let own_start = gs.runs[0].start_ts;
-    let own_fight = gs.runs[0].fights[0].start_ts;
-    let s = peer.summary().unwrap();
-    assert_eq!(gs.catch_up(&s), Some(true));
-    let run = &gs.runs[0];
-    assert_eq!(run.start_ts, peer.runs[0].start_ts);
-    assert!(run.start_ts < own_start);
-    let names: Vec<&str> = run.fights.iter().map(|f| f.name.as_str()).collect();
+    let mut game_state = late();
+    let own_start = game_state.runs[0].start_timestamp;
+    let own_fight = game_state.runs[0].fights[0].start_timestamp;
+    let summary = peer.summary().unwrap();
+    assert_eq!(game_state.catch_up(&summary), Some(true));
+    let run = &game_state.runs[0];
+    assert_eq!(run.start_timestamp, peer.runs[0].start_timestamp);
+    assert!(run.start_timestamp < own_start);
+    let names: Vec<&str> = run.fights.iter().map(|fight| fight.name.as_str()).collect();
     assert_eq!(names, ["Nan", "HaKli"]);
-    assert!(run.fights[0].missed);
+    assert!(run.fights[0].is_missed);
     assert!(run.fights[0].kill.is_some());
-    assert_eq!(run.fights[0].dmg, 0);
-    assert_eq!(run.fights[1].start_ts, own_fight);
-    assert!(!run.fights[1].missed);
-    assert!(run.stages.iter().all(|s| s.missed));
+    assert_eq!(run.fights[0].damage, 0);
+    assert_eq!(run.fights[1].start_timestamp, own_fight);
+    assert!(!run.fights[1].is_missed);
+    assert!(run.stages.iter().all(|summary| summary.is_missed));
     assert_eq!(run.stages.len(), 2);
-    assert_eq!(gs.stage_no, Some(2));
-    assert_eq!(run.stage_no, Some(2));
-    assert_eq!(gs.catch_up(&peer.summary().unwrap()), Some(false));
-    assert_eq!(gs.runs[0].fights.len(), 2);
+    assert_eq!(game_state.stage_number, Some(2));
+    assert_eq!(run.stage_number, Some(2));
+    assert_eq!(game_state.catch_up(&peer.summary().unwrap()), Some(false));
+    assert_eq!(game_state.runs[0].fights.len(), 2);
 }
 
 #[test]
 fn a_full_log_ignores_peer_history() {
-    let mut gs = peer();
-    let s = gs.summary().unwrap();
-    assert_eq!(gs.catch_up(&s), Some(false));
-    assert_eq!(gs.summary().unwrap(), s);
-    assert!(gs.runs[0].fights.iter().all(|f| !f.missed));
+    let mut game_state = peer();
+    let summary = game_state.summary().unwrap();
+    assert_eq!(game_state.catch_up(&summary), Some(false));
+    assert_eq!(game_state.summary().unwrap(), summary);
+    assert!(
+        game_state.runs[0]
+            .fights
+            .iter()
+            .all(|fight| !fight.is_missed)
+    );
 }
 
 #[test]
 fn unmatched_history_waits() {
-    let mut gs = late();
+    let mut game_state = late();
     let other = Summary {
         start: 1,
         stages: None,
         marks: vec![Mark {
-            boss: true,
+            is_boss: true,
             name: "Nan".into(),
             start: 2,
             end: Some(3),
-            killed: true,
-            lost: false,
+            is_killed: true,
+            is_lost: false,
         }],
     };
-    assert_eq!(gs.catch_up(&other), None);
-    assert_eq!(gs.runs[0].fights.len(), 1);
+    assert_eq!(game_state.catch_up(&other), None);
+    assert_eq!(game_state.runs[0].fights.len(), 1);
 }
 
 #[test]
 fn bad_summaries_change_nothing() {
-    let mut gs = late();
-    let before = gs.summary().unwrap();
-    assert_eq!(gs.catch_up(&Summary::default()), Some(false));
-    let mut s = peer().summary().unwrap();
-    s.marks.reverse();
-    assert_eq!(gs.catch_up(&s), Some(false));
-    assert_eq!(gs.summary().unwrap(), before);
+    let mut game_state = late();
+    let before = game_state.summary().unwrap();
+    assert_eq!(game_state.catch_up(&Summary::default()), Some(false));
+    let mut summary = peer().summary().unwrap();
+    summary.marks.reverse();
+    assert_eq!(game_state.catch_up(&summary), Some(false));
+    assert_eq!(game_state.summary().unwrap(), before);
 }
 
 #[test]
@@ -102,53 +111,62 @@ fn joining_in_intermission_opens_the_run() {
     let mut peer = peer();
     kill_at(&mut peer, "09:28:00", "HaKli", 900);
     feed_at(&mut peer, "09:28:10", "ECLIPTICA - now in intermission");
-    let mut gs = GameState::default();
-    feed_at(&mut gs, "09:29:00", "ECLIPTICA - now in intermission");
-    assert!(gs.live_run().is_none());
-    let s = peer.summary().unwrap();
-    assert_eq!(gs.catch_up(&s), Some(true));
-    let run = gs.live_run().unwrap();
-    assert_eq!(run.start_ts, peer.runs[0].start_ts);
+    let mut game_state = GameState::default();
+    feed_at(
+        &mut game_state,
+        "09:29:00",
+        "ECLIPTICA - now in intermission",
+    );
+    assert!(game_state.live_run().is_none());
+    let summary = peer.summary().unwrap();
+    assert_eq!(game_state.catch_up(&summary), Some(true));
+    let run = game_state.live_run().unwrap();
+    assert_eq!(run.start_timestamp, peer.runs[0].start_timestamp);
     assert_eq!(run.fights.len(), 2);
     assert_eq!(run.stages.len(), 2);
-    assert_eq!(gs.stage_no, Some(2));
+    assert_eq!(game_state.stage_number, Some(2));
     feed_at(
-        &mut gs,
+        &mut game_state,
         "09:35:00",
         "ECLIPTICA - now in stage: Stage_Hallow on phase: 0.2 as class: Spellhammer",
     );
-    assert_eq!(gs.stage_no, Some(3));
+    assert_eq!(game_state.stage_number, Some(3));
 }
 
 #[test]
 fn summary_keeps_the_newest_marks() {
-    let mut gs = GameState::default();
-    feed_at(&mut gs, "09:00:00", HALL);
-    for i in 0..30u32 {
-        let t = format!("09:{:02}:{:02}", 1 + i / 30, (i * 2) % 60);
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:00:00", HALL);
+    for index in 0..30u32 {
+        let time = format!("09:{:02}:{:02}", 1 + index / 30, (index * 2) % 60);
         feed_at(
-            &mut gs,
-            &t,
-            &format!("ECLIPTICA - now fighting boss: Boss{i}(Clone) on phase: 0"),
+            &mut game_state,
+            &time,
+            &format!("ECLIPTICA - now fighting boss: Boss{index}(Clone) on phase: 0"),
         );
-        kill_at(&mut gs, &t, &format!("Boss{i}"), 10);
+        kill_at(&mut game_state, &time, &format!("Boss{index}"), 10);
     }
-    let s = gs.summary().unwrap();
-    assert_eq!(s.marks.len(), crate::game::state::MAX_MARKS);
-    assert_eq!(s.marks.last().unwrap().name, "Boss29");
-    assert!(s.marks.windows(2).all(|w| w[0].start <= w[1].start));
+    let summary = game_state.summary().unwrap();
+    assert_eq!(summary.marks.len(), crate::game::state::MAX_MARKS);
+    assert_eq!(summary.marks.last().unwrap().name, "Boss29");
+    assert!(
+        summary
+            .marks
+            .windows(2)
+            .all(|pair| pair[0].start <= pair[1].start)
+    );
 }
 
 #[test]
 fn borrowed_history_goes_when_the_run_ends() {
-    let mut gs = late();
-    let own_start = gs.runs[0].start_ts;
-    assert_eq!(gs.catch_up(&peer().summary().unwrap()), Some(true));
-    feed_at(&mut gs, "09:27:00", LOBBY);
-    let run = &gs.runs[0];
-    assert!(run.end_ts.is_some());
-    assert_eq!(run.start_ts, own_start);
-    let names: Vec<&str> = run.fights.iter().map(|f| f.name.as_str()).collect();
+    let mut game_state = late();
+    let own_start = game_state.runs[0].start_timestamp;
+    assert_eq!(game_state.catch_up(&peer().summary().unwrap()), Some(true));
+    feed_at(&mut game_state, "09:27:00", LOBBY);
+    let run = &game_state.runs[0];
+    assert!(run.end_timestamp.is_some());
+    assert_eq!(run.start_timestamp, own_start);
+    let names: Vec<&str> = run.fights.iter().map(|fight| fight.name.as_str()).collect();
     assert_eq!(names, ["HaKli"]);
     assert!(run.stages.is_empty());
     assert!(run.borrowed.is_none());
@@ -156,17 +174,22 @@ fn borrowed_history_goes_when_the_run_ends() {
 
 #[test]
 fn turning_sharing_off_drops_borrowed_history() {
-    let mut gs = late();
-    let own = gs.summary().unwrap();
-    let stage_no = gs.stage_no;
-    assert_eq!(gs.catch_up(&peer().summary().unwrap()), Some(true));
-    gs.drop_borrowed();
-    assert_eq!(gs.summary().unwrap(), own);
-    assert_eq!(gs.stage_no, stage_no);
-    assert_eq!(gs.runs[0].stage_no, stage_no);
-    assert!(gs.runs[0].fights.iter().all(|f| !f.missed));
-    assert_eq!(gs.catch_up(&peer().summary().unwrap()), Some(true));
-    assert_eq!(gs.runs[0].fights.len(), 2);
+    let mut game_state = late();
+    let own = game_state.summary().unwrap();
+    let stage_no = game_state.stage_number;
+    assert_eq!(game_state.catch_up(&peer().summary().unwrap()), Some(true));
+    game_state.drop_borrowed();
+    assert_eq!(game_state.summary().unwrap(), own);
+    assert_eq!(game_state.stage_number, stage_no);
+    assert_eq!(game_state.runs[0].stage_number, stage_no);
+    assert!(
+        game_state.runs[0]
+            .fights
+            .iter()
+            .all(|fight| !fight.is_missed)
+    );
+    assert_eq!(game_state.catch_up(&peer().summary().unwrap()), Some(true));
+    assert_eq!(game_state.runs[0].fights.len(), 2);
 }
 
 #[test]
@@ -174,21 +197,25 @@ fn a_borrowed_intermission_run_goes_entirely() {
     let mut peer = peer();
     kill_at(&mut peer, "09:28:00", "HaKli", 900);
     feed_at(&mut peer, "09:28:10", "ECLIPTICA - now in intermission");
-    let mut gs = GameState::default();
-    feed_at(&mut gs, "09:29:00", "ECLIPTICA - now in intermission");
-    assert_eq!(gs.catch_up(&peer.summary().unwrap()), Some(true));
-    gs.drop_borrowed();
-    assert!(gs.runs.is_empty());
-    assert_eq!(gs.stage_no, None);
-    assert_eq!(gs.catch_up(&peer.summary().unwrap()), Some(true));
-    feed_at(&mut gs, "09:35:00", HALLOW);
-    let started = gs.stage_stats.start_ts;
-    feed_at(&mut gs, "09:40:00", LOBBY);
-    assert_eq!(gs.runs.len(), 1);
-    assert_eq!(gs.runs[0].start_ts, started);
-    assert_eq!(gs.runs[0].stages.len(), 1);
-    assert!(gs.runs[0].fights.is_empty());
-    assert_eq!(gs.runs[0].stage_no, None);
+    let mut game_state = GameState::default();
+    feed_at(
+        &mut game_state,
+        "09:29:00",
+        "ECLIPTICA - now in intermission",
+    );
+    assert_eq!(game_state.catch_up(&peer.summary().unwrap()), Some(true));
+    game_state.drop_borrowed();
+    assert!(game_state.runs.is_empty());
+    assert_eq!(game_state.stage_number, None);
+    assert_eq!(game_state.catch_up(&peer.summary().unwrap()), Some(true));
+    feed_at(&mut game_state, "09:35:00", HALLOW);
+    let started = game_state.stage_stats.start_timestamp;
+    feed_at(&mut game_state, "09:40:00", LOBBY);
+    assert_eq!(game_state.runs.len(), 1);
+    assert_eq!(game_state.runs[0].start_timestamp, started);
+    assert_eq!(game_state.runs[0].stages.len(), 1);
+    assert!(game_state.runs[0].fights.is_empty());
+    assert_eq!(game_state.runs[0].stage_number, None);
 }
 
 const BIGCITY: &str =
@@ -196,53 +223,61 @@ const BIGCITY: &str =
 
 #[test]
 fn a_late_joiner_alone_shows_no_stage_number() {
-    let mut gs = GameState::default();
-    feed_at(&mut gs, "09:30:00", BIGCITY);
-    assert_eq!(gs.stage_no, None);
-    assert_eq!(gs.summary().unwrap().stages, None);
-    let mut gs = GameState::default();
-    feed_at(&mut gs, "09:00:00", HALL);
-    assert_eq!(gs.stage_no, Some(1));
-    feed_at(&mut gs, "09:05:00", "ECLIPTICA - now in intermission");
-    feed_at(&mut gs, "09:06:00", BIGCITY);
-    assert_eq!(gs.stage_no, Some(2));
-    assert_eq!(gs.summary().unwrap().stages, Some(2));
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:30:00", BIGCITY);
+    assert_eq!(game_state.stage_number, None);
+    assert_eq!(game_state.summary().unwrap().stages, None);
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:00:00", HALL);
+    assert_eq!(game_state.stage_number, Some(1));
+    feed_at(
+        &mut game_state,
+        "09:05:00",
+        "ECLIPTICA - now in intermission",
+    );
+    feed_at(&mut game_state, "09:06:00", BIGCITY);
+    assert_eq!(game_state.stage_number, Some(2));
+    assert_eq!(game_state.summary().unwrap().stages, Some(2));
 }
 
 #[test]
 fn the_stage_count_survives_a_cut_summary() {
-    let mut s = peer().summary().unwrap();
-    s.stages = Some(7);
-    let mut gs = late();
-    assert_eq!(gs.catch_up(&s), Some(true));
-    assert_eq!(gs.stage_no, Some(7));
-    feed_at(&mut gs, "09:30:00", "ECLIPTICA - now in intermission");
-    feed_at(&mut gs, "09:31:00", BIGCITY);
-    assert_eq!(gs.stage_no, Some(8));
-    assert_eq!(gs.summary().unwrap().stages, Some(8));
+    let mut summary = peer().summary().unwrap();
+    summary.stages = Some(7);
+    let mut game_state = late();
+    assert_eq!(game_state.catch_up(&summary), Some(true));
+    assert_eq!(game_state.stage_number, Some(7));
+    feed_at(
+        &mut game_state,
+        "09:30:00",
+        "ECLIPTICA - now in intermission",
+    );
+    feed_at(&mut game_state, "09:31:00", BIGCITY);
+    assert_eq!(game_state.stage_number, Some(8));
+    assert_eq!(game_state.summary().unwrap().stages, Some(8));
 }
 
 #[test]
 fn a_sharer_who_joined_late_gives_bosses_but_no_stage_number() {
-    let mut s = peer().summary().unwrap();
-    s.stages = None;
-    let mut gs = late();
-    assert_eq!(gs.catch_up(&s), Some(true));
-    assert_eq!(gs.runs[0].fights.len(), 2);
-    assert_eq!(gs.stage_no, None);
-    assert_eq!(gs.catch_up(&peer().summary().unwrap()), Some(true));
-    assert_eq!(gs.stage_no, Some(2));
-    assert_eq!(gs.runs[0].fights.len(), 2);
-    assert_eq!(gs.catch_up(&peer().summary().unwrap()), Some(false));
+    let mut summary = peer().summary().unwrap();
+    summary.stages = None;
+    let mut game_state = late();
+    assert_eq!(game_state.catch_up(&summary), Some(true));
+    assert_eq!(game_state.runs[0].fights.len(), 2);
+    assert_eq!(game_state.stage_number, None);
+    assert_eq!(game_state.catch_up(&peer().summary().unwrap()), Some(true));
+    assert_eq!(game_state.stage_number, Some(2));
+    assert_eq!(game_state.runs[0].fights.len(), 2);
+    assert_eq!(game_state.catch_up(&peer().summary().unwrap()), Some(false));
 }
 
 #[test]
 fn caught_up_history_passes_on_to_the_next_joiner() {
-    let mut s = peer().summary().unwrap();
-    s.marks.drain(..1);
-    s.stages = Some(2);
+    let mut summary = peer().summary().unwrap();
+    summary.marks.drain(..1);
+    summary.stages = Some(2);
     let mut middle = late();
-    assert_eq!(middle.catch_up(&s), Some(true));
+    assert_eq!(middle.catch_up(&summary), Some(true));
     let mut last = GameState::default();
     feed_at(
         &mut last,
@@ -253,9 +288,9 @@ fn caught_up_history_passes_on_to_the_next_joiner() {
     let names: Vec<&str> = last.runs[0]
         .fights
         .iter()
-        .map(|f| f.name.as_str())
+        .map(|fight| fight.name.as_str())
         .collect();
     assert_eq!(names, ["Nan", "HaKli"]);
-    assert_eq!(last.stage_no, Some(2));
+    assert_eq!(last.stage_number, Some(2));
     assert_eq!(last.runs[0].stages.len(), 1);
 }

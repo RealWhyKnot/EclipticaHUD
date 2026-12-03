@@ -8,59 +8,60 @@ use super::{
     WM_LBUTTONUP, WM_MOUSELEAVE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCHITTEST,
     WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WPARAM, app_mut, apply_alpha, apply_size,
     dpi_changed, drag_window, fit_windows, keep_all_on_screen, point, repaint, save_alpha,
-    save_board, save_discord, save_log_pos, save_music, save_music_volume, save_party_pos,
-    save_pos, save_scale, save_skipped, save_sound, save_topmost, save_usage, save_window,
-    sync_log, sync_party, sync_topmost, track_leave, update,
+    save_board, save_discord, save_log_position, save_music, save_music_volume,
+    save_party_position, save_position, save_scale, save_skipped, save_sound, save_topmost,
+    save_usage, save_window, sync_log, sync_party, sync_topmost, track_leave, update,
 };
 use crate::hud::flags::Flag;
 
 pub(super) unsafe extern "system" fn wndproc(
     hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
 ) -> LRESULT {
     // SAFETY: Windows calls this with a live window handle, and the user data is null or the App that `run` keeps alive.
     unsafe {
-        match msg {
+        match message {
             WM_NCCREATE => {
-                let cs = std::ptr::with_exposed_provenance::<CREATESTRUCTW>(lp.cast_unsigned());
+                let creation =
+                    std::ptr::with_exposed_provenance::<CREATESTRUCTW>(lparam.cast_unsigned());
                 SetWindowLongPtrW(
                     hwnd,
                     GWLP_USERDATA,
-                    (*cs).lpCreateParams.expose_provenance().cast_signed(),
+                    (*creation).lpCreateParams.expose_provenance().cast_signed(),
                 );
-                DefWindowProcW(hwnd, msg, wp, lp)
+                DefWindowProcW(hwnd, message, wparam, lparam)
             }
-            WM_TIMER if wp == TIMER_ID => {
+            WM_TIMER if wparam == TIMER_ID => {
                 if let Some(app) = app_mut(hwnd) {
                     let tick = app.tick();
-                    if tick.redraw.main {
+                    if tick.redraw.is_main_dirty {
                         InvalidateRect(hwnd, std::ptr::null(), 0);
                     }
-                    if app.log.visible && !app.log.hwnd.is_null() {
+                    if app.log.is_visible && !app.log.hwnd.is_null() {
                         if app.log.alpha != app.log.alpha_shown {
                             SetLayeredWindowAttributes(app.log.hwnd, 0, app.log.alpha, LWA_ALPHA);
                             app.log.alpha_shown = app.log.alpha;
                         }
-                        if tick.redraw.log {
+                        if tick.redraw.is_log_dirty {
                             InvalidateRect(app.log.hwnd, std::ptr::null(), 0);
                         }
                     }
-                    let pw = &mut app.party_win;
-                    if pw.visible && !pw.hwnd.is_null() {
-                        if pw.alpha != pw.alpha_shown {
-                            SetLayeredWindowAttributes(pw.hwnd, 0, pw.alpha, LWA_ALPHA);
-                            pw.alpha_shown = pw.alpha;
+                    let window = &mut app.party_window;
+                    if window.is_visible && !window.hwnd.is_null() {
+                        if window.alpha != window.alpha_shown {
+                            SetLayeredWindowAttributes(window.hwnd, 0, window.alpha, LWA_ALPHA);
+                            window.alpha_shown = window.alpha;
                         }
-                        if tick.redraw.party {
-                            InvalidateRect(pw.hwnd, std::ptr::null(), 0);
+                        if tick.redraw.is_party_dirty {
+                            InvalidateRect(window.hwnd, std::ptr::null(), 0);
                         }
                     }
-                    if let Some(ms) = tick.timer_ms {
-                        SetTimer(hwnd, TIMER_ID, ms, None);
+                    if let Some(milliseconds) = tick.timer_ms {
+                        SetTimer(hwnd, TIMER_ID, milliseconds, None);
                     }
-                    if tick.quit {
+                    if tick.should_quit {
                         PostMessageW(hwnd, WM_CLOSE, 0, 0);
                     }
                 }
@@ -69,8 +70,8 @@ pub(super) unsafe extern "system" fn wndproc(
                 0
             }
             WM_PAINT => {
-                let mut ps: PAINTSTRUCT = std::mem::zeroed();
-                let hdc = BeginPaint(hwnd, &raw mut ps);
+                let mut paint: PAINTSTRUCT = std::mem::zeroed();
+                let hdc = BeginPaint(hwnd, &raw mut paint);
                 if let Some(app) = app_mut(hwnd) {
                     BitBlt(
                         hdc,
@@ -78,42 +79,45 @@ pub(super) unsafe extern "system" fn wndproc(
                         0,
                         app.renderer.width,
                         app.renderer.height,
-                        app.renderer.dc,
+                        app.renderer.device_context,
                         0,
                         0,
                         SRCCOPY,
                     );
                 }
-                EndPaint(hwnd, &raw const ps);
+                EndPaint(hwnd, &raw const paint);
                 0
             }
             WM_NCHITTEST => {
-                let (x, y) = point(lp);
-                let mut pt = POINT { x, y };
-                ScreenToClient(hwnd, &raw mut pt);
+                let (cursor_x, cursor_y) = point(lparam);
+                let mut cursor = POINT {
+                    x: cursor_x,
+                    y: cursor_y,
+                };
+                ScreenToClient(hwnd, &raw mut cursor);
                 if let Some(app) = app_mut(hwnd)
-                    && app.enabled_hit(pt.x, pt.y).is_some()
+                    && app.enabled_hit(cursor.x, cursor.y).is_some()
                 {
-                    return crate::num::to_isize(HTCLIENT);
+                    return crate::numeric::to_isize(HTCLIENT);
                 }
-                crate::num::to_isize(HTCAPTION)
+                crate::numeric::to_isize(HTCAPTION)
             }
-            _ => main_mouse(hwnd, msg, wp, lp),
+            _ => main_mouse(hwnd, message, wparam, lparam),
         }
     }
 }
 
-unsafe fn main_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+unsafe fn main_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: `wndproc` passes on the live window handle and message Windows gave it, and the user data is null or the App that `run` keeps alive.
     unsafe {
-        match msg {
+        match message {
             WM_MOUSEMOVE => {
-                let (x, y) = point(lp);
+                let (cursor_x, cursor_y) = point(lparam);
                 if let Some(app) = app_mut(hwnd) {
-                    if app.pressed == Some(Hit::MusicVolume) && app.music_volume_at(x) {
+                    if app.pressed == Some(Hit::MusicVolume) && app.music_volume_at(cursor_x) {
                         repaint(app, hwnd);
                     }
-                    let over = app.enabled_hit(x, y);
+                    let over = app.enabled_hit(cursor_x, cursor_y);
                     if app.set_hover(over) {
                         repaint(app, hwnd);
                         if over.is_some() {
@@ -122,36 +126,39 @@ unsafe fn main_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         }
                     }
                     if over.is_some() {
-                        let mut tracking = app.flags.has(Flag::Tracking);
-                        track_leave(hwnd, &mut tracking);
-                        app.flags.set(Flag::Tracking, tracking);
+                        let mut is_tracking = app.flags.has(Flag::Tracking);
+                        track_leave(hwnd, &mut is_tracking);
+                        app.flags.set(Flag::Tracking, is_tracking);
                     }
                 }
                 0
             }
             WM_MOUSELEAVE | WM_NCMOUSEMOVE => {
                 if let Some(app) = app_mut(hwnd) {
-                    if msg == WM_MOUSELEAVE {
+                    if message == WM_MOUSELEAVE {
                         app.flags.set(Flag::Tracking, false);
                     }
                     if app.set_hover(None) {
                         repaint(app, hwnd);
                     }
                 }
-                if msg == WM_NCMOUSEMOVE {
-                    DefWindowProcW(hwnd, msg, wp, lp)
+                if message == WM_NCMOUSEMOVE {
+                    DefWindowProcW(hwnd, message, wparam, lparam)
                 } else {
                     0
                 }
             }
             WM_LBUTTONDOWN => {
-                let (x, y) = point(lp);
+                let (cursor_x, cursor_y) = point(lparam);
                 if let Some(app) = app_mut(hwnd) {
-                    match app.enabled_hit(x, y).filter(|h| h.clickable()) {
+                    match app
+                        .enabled_hit(cursor_x, cursor_y)
+                        .filter(|candidate| candidate.is_clickable())
+                    {
                         Some(hit) => {
                             app.pressed = Some(hit);
                             if hit == Hit::MusicVolume {
-                                app.music_volume_at(x);
+                                app.music_volume_at(cursor_x);
                             }
                             SetCapture(hwnd);
                             repaint(app, hwnd);
@@ -161,17 +168,17 @@ unsafe fn main_mouse(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
                 0
             }
-            _ => main_click(hwnd, msg, wp, lp),
+            _ => main_click(hwnd, message, wparam, lparam),
         }
     }
 }
 
-unsafe fn main_click(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+unsafe fn main_click(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: `wndproc` passes on the live window handle and message Windows gave it, and the user data is null or the App that `run` keeps alive.
     unsafe {
-        match msg {
+        match message {
             WM_LBUTTONUP => {
-                let (x, y) = point(lp);
+                let (cursor_x, cursor_y) = point(lparam);
                 let pressed = app_mut(hwnd).and_then(|app| app.pressed.take());
                 ReleaseCapture();
                 if let Some(app) = app_mut(hwnd)
@@ -180,8 +187,8 @@ unsafe fn main_click(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     if hit == Hit::MusicVolume {
                         save_music_volume(app.music_volume);
                     }
-                    let inside = app.enabled_hit(x, y) == Some(hit);
-                    if inside {
+                    let is_inside = app.enabled_hit(cursor_x, cursor_y) == Some(hit);
+                    if is_inside {
                         match hit {
                             Hit::Close => {
                                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
@@ -232,7 +239,7 @@ unsafe fn main_click(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                             }
                             Hit::WindowDown | Hit::WindowUp => {
                                 if app.activate(hit) {
-                                    save_window(app.gs.win());
+                                    save_window(app.game_state.effective_window());
                                 }
                             }
                             Hit::AlphaDown | Hit::AlphaUp => {
@@ -246,28 +253,32 @@ unsafe fn main_click(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                             }
                         }
                     }
-                    app.hover = app.enabled_hit(x, y);
+                    app.hover = app.enabled_hit(cursor_x, cursor_y);
                     repaint(app, hwnd);
                 }
                 sync_log(hwnd);
                 0
             }
-            _ => main_frame(hwnd, msg, wp, lp),
+            _ => main_frame(hwnd, message, wparam, lparam),
         }
     }
 }
 
-unsafe fn main_frame(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+unsafe fn main_frame(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: `wndproc` passes on the live window handle and message Windows gave it, and the user data is null or the App that `run` keeps alive.
     unsafe {
-        match msg {
+        match message {
             WM_MOUSEWHEEL => {
-                let (x, y) = point(lp);
-                let mut pt = POINT { x, y };
-                ScreenToClient(hwnd, &raw mut pt);
-                let delta = i32::from(crate::num::to_u16((wp >> 16) & 0xffff).cast_signed());
+                let (cursor_x, cursor_y) = point(lparam);
+                let mut position = POINT {
+                    x: cursor_x,
+                    y: cursor_y,
+                };
+                ScreenToClient(hwnd, &raw mut position);
+                let delta =
+                    i32::from(crate::numeric::to_u16((wparam >> 16) & 0xffff).cast_signed());
                 if let Some(app) = app_mut(hwnd) {
-                    let over = app.enabled_hit(pt.x, pt.y);
+                    let over = app.enabled_hit(position.x, position.y);
                     if over == Some(Hit::MusicVolume) && delta != 0 {
                         if app.step_music_volume(delta > 0) {
                             save_music_volume(app.music_volume);
@@ -290,18 +301,18 @@ unsafe fn main_frame(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
                 0
             }
-            WM_SETCURSOR if crate::num::to_u32(lp & 0xffff) == HTCLIENT => {
-                let mut pt = POINT { x: 0, y: 0 };
-                GetCursorPos(&raw mut pt);
-                ScreenToClient(hwnd, &raw mut pt);
+            WM_SETCURSOR if crate::numeric::to_u32(lparam & 0xffff) == HTCLIENT => {
+                let mut position = POINT { x: 0, y: 0 };
+                GetCursorPos(&raw mut position);
+                ScreenToClient(hwnd, &raw mut position);
                 let pointing = app_mut(hwnd)
-                    .and_then(|app| app.enabled_hit(pt.x, pt.y))
-                    .is_some_and(super::super::render::Hit::clickable);
+                    .and_then(|app| app.enabled_hit(position.x, position.y))
+                    .is_some_and(super::super::render::Hit::is_clickable);
                 let cursor = if pointing { IDC_HAND } else { IDC_ARROW };
                 SetCursor(LoadCursorW(std::ptr::null_mut(), cursor));
                 1
             }
-            WM_KEYDOWN if wp == crate::num::to_usize(VK_ESCAPE) => {
+            WM_KEYDOWN if wparam == crate::numeric::to_usize(VK_ESCAPE) => {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
                 0
             }
@@ -314,12 +325,12 @@ unsafe fn main_frame(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if let Some(app) = app_mut(hwnd) {
                     fit_windows(app, hwnd);
                 }
-                save_pos(hwnd);
+                save_position(hwnd);
                 0
             }
             WM_DPICHANGED => {
                 if let Some(app) = app_mut(hwnd) {
-                    dpi_changed(app, hwnd, hwnd, wp, lp);
+                    dpi_changed(app, hwnd, hwnd, wparam, lparam);
                 }
                 0
             }
@@ -333,20 +344,20 @@ unsafe fn main_frame(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_CLOSE => {
                 if let Some(app) = app_mut(hwnd) {
                     if !app.log.hwnd.is_null() {
-                        save_log_pos(app.log.hwnd, app.log.visible);
+                        save_log_position(app.log.hwnd, app.log.is_visible);
                     }
-                    if !app.party_win.hwnd.is_null() {
-                        save_party_pos(app.party_win.hwnd, app.party_win.visible);
+                    if !app.party_window.hwnd.is_null() {
+                        save_party_position(app.party_window.hwnd, app.party_window.is_visible);
                     }
                 }
-                DefWindowProcW(hwnd, msg, wp, lp)
+                DefWindowProcW(hwnd, message, wparam, lparam)
             }
             WM_DESTROY => {
-                save_pos(hwnd);
+                save_position(hwnd);
                 PostQuitMessage(0);
                 0
             }
-            _ => DefWindowProcW(hwnd, msg, wp, lp),
+            _ => DefWindowProcW(hwnd, message, wparam, lparam),
         }
     }
 }

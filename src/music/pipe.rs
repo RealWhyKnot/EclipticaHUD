@@ -18,7 +18,7 @@ pub(super) struct Pipe {
 }
 
 fn is_os_error(error: &io::Error, code: u32) -> bool {
-    error.raw_os_error() == Some(crate::num::to_i32(code))
+    error.raw_os_error() == Some(crate::numeric::to_i32(code))
 }
 
 fn closed_as_end(error: io::Error) -> io::Result<usize> {
@@ -61,12 +61,12 @@ impl Pipe {
                 self.handle(),
                 overlapped,
                 &raw mut moved,
-                crate::num::to_u32(left.as_millis()),
+                crate::numeric::to_u32(left.as_millis()),
                 0,
             )
         };
         if done != 0 {
-            return Ok(crate::num::to_usize(moved));
+            return Ok(crate::numeric::to_usize(moved));
         }
         let error = io::Error::last_os_error();
         if !is_os_error(&error, WAIT_TIMEOUT) && !is_os_error(&error, ERROR_IO_INCOMPLETE) {
@@ -77,7 +77,7 @@ impl Pipe {
         // SAFETY: waiting here until the cancelled request settles keeps its buffer and `overlapped` alive for it.
         let settled = unsafe { GetOverlappedResult(self.handle(), overlapped, &raw mut moved, 1) };
         if settled != 0 && moved > 0 {
-            return Ok(crate::num::to_usize(moved));
+            return Ok(crate::numeric::to_usize(moved));
         }
         Err(io::ErrorKind::TimedOut.into())
     }
@@ -91,7 +91,7 @@ impl Read for Pipe {
             ReadFile(
                 self.handle(),
                 buf.as_mut_ptr(),
-                crate::num::to_u32(buf.len()),
+                crate::numeric::to_u32(buf.len()),
                 std::ptr::null_mut(),
                 &raw mut overlapped,
             )
@@ -108,7 +108,7 @@ impl Write for Pipe {
             WriteFile(
                 self.handle(),
                 buf.as_ptr(),
-                crate::num::to_u32(buf.len()),
+                crate::numeric::to_u32(buf.len()),
                 std::ptr::null_mut(),
                 &raw mut overlapped,
             )
@@ -177,7 +177,7 @@ mod tests {
         let started = Instant::now();
         let mut byte = [0u8; 1];
         assert_eq!(
-            pipe.read(&mut byte).map_err(|e| e.kind()),
+            pipe.read(&mut byte).map_err(|error| error.kind()),
             Err(io::ErrorKind::TimedOut)
         );
         assert!(started.elapsed() < Duration::from_mins(1));
@@ -197,6 +197,6 @@ mod tests {
         assert_eq!(&answer, b"ok");
         drop(server);
         let mut rest = [0u8; 1];
-        assert_eq!(pipe.read(&mut rest).map_err(|e| e.kind()), Ok(0));
+        assert_eq!(pipe.read(&mut rest).map_err(|error| error.kind()), Ok(0));
     }
 }

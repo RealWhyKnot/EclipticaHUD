@@ -6,25 +6,26 @@ use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub(super) struct Archive {
-    pub(super) db: Option<History>,
+    pub(super) database: Option<History>,
     key: Option<(String, u64)>,
     next: u64,
     have: Option<(u64, u64)>,
     end: u64,
-    live: bool,
+    is_live: bool,
 }
 
-pub(super) fn log_name(p: &Path) -> Option<String> {
-    p.file_name().map(|n| n.to_string_lossy().into_owned())
+pub(super) fn log_name(path: &Path) -> Option<String> {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
 }
 
 impl Archive {
-    pub(super) fn settle(&mut self, live: bool) {
-        if std::mem::replace(&mut self.live, live)
-            && !live
-            && let Some(db) = self.db.as_ref()
+    pub(super) fn settle(&mut self, is_live: bool) {
+        if std::mem::replace(&mut self.is_live, is_live)
+            && !is_live
+            && let Some(database) = self.database.as_ref()
         {
-            db.checkpoint();
+            database.checkpoint();
         }
     }
 
@@ -35,7 +36,7 @@ impl Archive {
         kept: &[(u64, String)],
         end: u64,
     ) {
-        let Some(db) = self.db.as_mut() else {
+        let Some(database) = self.database.as_mut() else {
             return;
         };
         let Some(name) = path.and_then(log_name) else {
@@ -44,7 +45,7 @@ impl Archive {
         if self
             .key
             .as_ref()
-            .is_none_or(|(k, p)| *k != name || *p != pass)
+            .is_none_or(|(saved_name, saved_pass)| *saved_name != name || *saved_pass != pass)
         {
             self.have = None;
             self.next = 0;
@@ -53,32 +54,38 @@ impl Archive {
         }
         if kept.is_empty() && self.have.is_none() {
             if end > self.end {
-                db.archive(&name, 0, &[], end);
+                database.archive(&name, 0, &[], end);
                 self.end = end;
             }
             return;
         }
-        let (have, skew) = *self.have.get_or_insert_with(|| db.resume(&name, kept));
-        let n = crate::num::to_u64(kept.len());
-        let skip = have.saturating_sub(self.next).min(n);
+        let (have, skew) = *self
+            .have
+            .get_or_insert_with(|| database.resume(&name, kept));
+        let count = crate::numeric::to_u64(kept.len());
+        let skip = have.saturating_sub(self.next).min(count);
         let first = (self.next + skip).saturating_sub(skew);
-        self.next += n;
-        if skip < n || end > self.end {
-            db.archive(&name, first, &kept[crate::num::to_usize(skip)..], end);
+        self.next += count;
+        if skip < count || end > self.end {
+            database.archive(&name, first, &kept[crate::numeric::to_usize(skip)..], end);
             self.end = self.end.max(end);
         }
     }
 }
 
-pub(super) fn backfill(gs: &mut GameState, dir: Option<&Path>, mut db: Option<&mut History>) {
-    let files = dir.map_or_default(all_logs);
-    let newest = files.last().and_then(|p| log_name(p));
+pub(super) fn backfill(
+    game_state: &mut GameState,
+    directory: Option<&Path>,
+    mut database: Option<&mut History>,
+) {
+    let files = directory.map_or_default(all_logs);
+    let newest = files.last().and_then(|file| log_name(file));
     let mut logs: BTreeMap<String, Option<PathBuf>> = files
         .iter()
-        .filter_map(|p| Some((log_name(p)?, Some(p.clone()))))
+        .filter_map(|file| Some((log_name(file)?, Some(file.clone()))))
         .collect();
-    if let Some(db) = db.as_deref() {
-        for name in db.logs() {
+    if let Some(database) = database.as_deref() {
+        for name in database.logs() {
             logs.entry(name).or_insert(None);
         }
     }
@@ -91,30 +98,30 @@ pub(super) fn backfill(gs: &mut GameState, dir: Option<&Path>, mut db: Option<&m
                 let mut kept = Vec::new();
                 let mut end = 0;
                 let read = read_lines(&path, |line| {
-                    if let Some((ts, keep)) = gs.feed_kept(line) {
-                        end = end.max(ts);
+                    if let Some((timestamp, keep)) = game_state.feed_kept(line) {
+                        end = end.max(timestamp);
                         if let Some(at) = keep {
-                            kept.push((ts, line[at..].to_string()));
+                            kept.push((timestamp, line[at..].to_string()));
                         }
                     }
                 });
                 if read.is_ok() {
-                    if let Some(db) = db.as_deref_mut() {
-                        let (have, skew) = db.resume(&name, &kept);
-                        let have = crate::num::to_usize(have).min(kept.len());
-                        let first = crate::num::to_u64(have).saturating_sub(skew);
-                        db.archive(&name, first, &kept[have..], end);
+                    if let Some(database) = database.as_deref_mut() {
+                        let (have, skew) = database.resume(&name, &kept);
+                        let have = crate::numeric::to_usize(have).min(kept.len());
+                        let first = crate::numeric::to_u64(have).saturating_sub(skew);
+                        database.archive(&name, first, &kept[have..], end);
                     }
-                    gs.log_rotated();
+                    game_state.log_rotated();
                 }
             }
             None => {
-                if let Some(db) = db.as_deref() {
-                    let end = db.replay(&name, |ts, msg| {
-                        gs.feed_msg(ts, msg);
+                if let Some(database) = database.as_deref() {
+                    let end = database.replay(&name, |timestamp, message| {
+                        game_state.feed_message(timestamp, message);
                     });
-                    gs.seen(end);
-                    gs.log_rotated();
+                    game_state.seen(end);
+                    game_state.log_rotated();
                 }
             }
         }

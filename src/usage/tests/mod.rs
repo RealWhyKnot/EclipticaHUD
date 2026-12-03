@@ -9,34 +9,39 @@ mod text;
 fn base() -> u64 {
     crate::game::event::split_line("2026.10.23 10:00:00 Log        -  x")
         .unwrap()
-        .ts
+        .timestamp
 }
 
-fn kept(msgs: &[&str], from: u64) -> Vec<(u64, String)> {
-    msgs.iter()
+fn kept(messages: &[&str], from: u64) -> Vec<(u64, String)> {
+    messages
+        .iter()
         .enumerate()
-        .map(|(i, m)| (from + crate::num::to_u64(i), m.to_string()))
+        .map(|(index, message)| (from + crate::numeric::to_u64(index), message.to_string()))
         .collect()
 }
 
-fn have(db: &History, name: &str) -> u64 {
-    db.log_ends()
+fn have(database: &History, name: &str) -> u64 {
+    database
+        .log_ends()
         .into_iter()
-        .find(|(n, _)| n == name)
-        .map_or(0, |(_, e)| e)
+        .find(|(log_name, _)| log_name == name)
+        .map_or(0, |(_, end)| end)
 }
 
-fn add(db: &mut History, name: &str, msgs: &[&str]) {
-    let have = have(db, name);
-    let lines = kept(msgs, base() + have);
-    let end = lines.last().map_or(0, |l| l.0);
-    db.archive(name, have, &lines, end);
+fn add(database: &mut History, name: &str, messages: &[&str]) {
+    let have = have(database, name);
+    let lines = kept(messages, base() + have);
+    let end = lines.last().map_or(0, |line| line.0);
+    database.archive(name, have, &lines, end);
 }
 
-fn add_at(db: &mut History, name: &str, ts: u64, msgs: &[&str]) {
-    let have = have(db, name);
-    let lines: Vec<(u64, String)> = msgs.iter().map(|m| (ts, m.to_string())).collect();
-    db.archive(name, have, &lines, ts);
+fn add_at(database: &mut History, name: &str, timestamp: u64, messages: &[&str]) {
+    let have = have(database, name);
+    let lines: Vec<(u64, String)> = messages
+        .iter()
+        .map(|message| (timestamp, message.to_string()))
+        .collect();
+    database.archive(name, have, &lines, timestamp);
 }
 
 const LOG: &str = "output_log_2026-10-23_10-00-00.txt";
@@ -117,21 +122,24 @@ const WANT: &str = "\
 ";
 
 fn fresh() -> History {
-    let mut db = History::in_memory().unwrap();
-    db.usage_start();
-    db
+    let mut database = History::in_memory().unwrap();
+    database.usage_start();
+    database
 }
 
 fn masked(text: &str) -> String {
     let mut out = String::new();
     for line in text.lines() {
-        let mut f: Vec<&str> = line.split('\t').collect();
-        if f.get(1) == Some(&"log") {
-            assert_eq!(f[2].len(), 16, "{line}");
-            assert!(f[2].bytes().all(|b| b.is_ascii_hexdigit()), "{line}");
-            f[2] = "h";
+        let mut fields: Vec<&str> = line.split('\t').collect();
+        if fields.get(1) == Some(&"log") {
+            assert_eq!(fields[2].len(), 16, "{line}");
+            assert!(
+                fields[2].bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "{line}"
+            );
+            fields[2] = "h";
         }
-        out.push_str(&f.join("\t"));
+        out.push_str(&fields.join("\t"));
         out.push('\n');
     }
     out
@@ -143,7 +151,7 @@ fn body(text: &str) -> String {
 
 fn tails(text: &str) -> Vec<String> {
     text.lines()
-        .map(|l| l.split_once('\t').unwrap().1.to_string())
+        .map(|line| line.split_once('\t').unwrap().1.to_string())
         .collect()
 }
 
@@ -160,13 +168,13 @@ fn party(at: u64, rows: &[(&str, bool, u64, u64)]) -> PartyRecord {
         boss: "Hakli".into(),
         progress: 0.3,
         secs: 194,
-        down: true,
-        here: 7,
+        is_down: true,
+        present_count: 7,
         rows: rows
             .iter()
-            .map(|&(name, you, dealt, taken)| SavedRow {
+            .map(|&(name, is_local_player, dealt, taken)| SavedRow {
                 name: name.into(),
-                you,
+                is_local_player,
                 dealt,
                 taken,
             })

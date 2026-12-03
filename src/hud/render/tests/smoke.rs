@@ -1,71 +1,98 @@
 use super::*;
 
 #[test]
-fn close_btn_inside_hit() {
-    let (hx, hy, hw, hh) = CLOSE_HIT;
-    let (bx, by, bw, bh) = CLOSE_BTN;
-    assert_eq!(hx + hw, LOGICAL_W);
-    assert_eq!(hy, 0);
-    assert!(bx >= hx && by >= hy);
-    assert!(bx + bw <= hx + hw && by + bh <= hy + hh);
-    assert!(by >= 8);
-    assert!(LOGICAL_W - (bx + bw) >= 8);
-    let (lx, ly, lw, lh) = LOG_HIT;
-    let (bx, by, bw, bh) = LOG_BTN;
-    assert_eq!(lx + lw, hx);
-    assert!(bx >= lx && by >= ly && bx + bw <= lx + lw && by + bh <= ly + lh);
+fn close_button_inside_hit() {
+    let (hit_x, hit_y, hit_width, hit_height) = CLOSE_HIT;
+    let (button_x, button_y, button_width, button_height) = CLOSE_BUTTON;
+    assert_eq!(hit_x + hit_width, LOGICAL_WIDTH);
+    assert_eq!(hit_y, 0);
+    assert!(button_x >= hit_x && button_y >= hit_y);
+    assert!(
+        button_x + button_width <= hit_x + hit_width
+            && button_y + button_height <= hit_y + hit_height
+    );
+    assert!(button_y >= 8);
+    assert!(LOGICAL_WIDTH - (button_x + button_width) >= 8);
+    let (log_x, log_y, log_width, log_height) = LOG_HIT;
+    let (button_x, button_y, button_width, button_height) = LOG_BUTTON;
+    assert_eq!(log_x + log_width, hit_x);
+    assert!(
+        button_x >= log_x
+            && button_y >= log_y
+            && button_x + button_width <= log_x + log_width
+            && button_y + button_height <= log_y + log_height
+    );
 }
 
 #[test]
 fn toolbar_ink_gaps() {
-    let r = Renderer::new(96, LOGICAL_W, LOGICAL_H);
-    r.fill(0, 0, LOGICAL_W, LOGICAL_H, BG);
+    let renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    renderer.fill(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT, BACKGROUND);
     let buttons = [
-        (PARTY_BTN, GLYPH_PARTY),
-        (SETTINGS_BTN, GLYPH_SETTINGS),
-        (PIN_BTN, GLYPH_PIN),
-        (LOG_BTN, GLYPH_LOG),
-        (CLOSE_BTN, GLYPH_CLOSE),
+        (PARTY_BUTTON, GLYPH_PARTY),
+        (SETTINGS_BUTTON, GLYPH_SETTINGS),
+        (PIN_BUTTON, GLYPH_PIN),
+        (LOG_BUTTON, GLYPH_LOG),
+        (CLOSE_BUTTON, GLYPH_CLOSE),
     ];
     let mut spans = Vec::new();
-    for (b, g) in buttons {
-        r.glyph_button(b, Ctl::Rest, g);
+    for (button, gap) in buttons {
+        renderer.glyph_button(button, Control::Rest, gap);
         // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
         unsafe { GdiFlush() };
-        let (bx, by, bw, bh) = b;
-        let inked = |x: i32| (by..by + bh).any(|y| pix(&r, x, y) != BG);
-        let xs: Vec<i32> = (bx..bx + bw).filter(|&x| inked(x)).collect();
-        let ys: Vec<i32> = (by..by + bh)
-            .filter(|&y| (bx..bx + bw).any(|x| pix(&r, x, y) != BG))
+        let (button_x, button_y, button_width, button_height) = button;
+        let is_inked = |pixel_x: i32| {
+            (button_y..button_y + button_height)
+                .any(|pixel_y| pixel_at(&renderer, pixel_x, pixel_y) != BACKGROUND)
+        };
+        let columns: Vec<i32> = (button_x..button_x + button_width)
+            .filter(|&pixel_x| is_inked(pixel_x))
             .collect();
-        spans.push((xs[0], xs[xs.len() - 1], ys[0], ys[ys.len() - 1]));
+        let rows: Vec<i32> = (button_y..button_y + button_height)
+            .filter(|&pixel_y| {
+                (button_x..button_x + button_width)
+                    .any(|pixel_x| pixel_at(&renderer, pixel_x, pixel_y) != BACKGROUND)
+            })
+            .collect();
+        spans.push((
+            columns[0],
+            columns[columns.len() - 1],
+            rows[0],
+            rows[rows.len() - 1],
+        ));
     }
-    let gaps: Vec<i32> = spans.windows(2).map(|w| w[1].0 - w[0].1).collect();
+    let gaps: Vec<i32> = spans.windows(2).map(|pair| pair[1].0 - pair[0].1).collect();
     crate::console::say(format_args!("toolbar ink spans {spans:?} gaps {gaps:?}"));
-    let lo = gaps.iter().min().unwrap();
-    let hi = gaps.iter().max().unwrap();
-    assert!(hi - lo <= 2, "ink spans {spans:?} gaps {gaps:?}");
+    let low = gaps.iter().min().unwrap();
+    let high = gaps.iter().max().unwrap();
+    assert!(high - low <= 2, "ink spans {spans:?} gaps {gaps:?}");
 }
 
 #[test]
 fn footer_text_fits_its_regions() {
-    let r = Renderer::new(96, LOGICAL_W, LOGICAL_H);
-    let end = |x: i32, s: &str| x + text_w(&r, F_TINY, s);
-    let region = |i: Info| INFO_REGIONS.iter().find(|(j, _)| *j == i).unwrap().1;
-    let (vx, _, vw, _) = region(Info::Vr);
-    let (lx, _, lw, _) = region(Info::LogDot);
-    let (dx, _, dw, _) = DISCORD_DOT;
-    assert!(end(28, "STEAMVR") <= vx + vw);
-    assert!(end(104, "LOG") <= lx + lw);
-    assert!(lx + lw <= dx);
-    assert!(end(dx + 18, "DISCORD") <= dx + dw);
+    let renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    let end = |left: i32, text: &str| left + text_width_of(&renderer, FONT_TINY, text);
+    let region = |info: Info| {
+        INFO_REGIONS
+            .iter()
+            .find(|(candidate, _)| *candidate == info)
+            .unwrap()
+            .1
+    };
+    let (vr_left, _, vr_width, _) = region(Info::Vr);
+    let (log_x, _, log_width, _) = region(Info::LogDot);
+    let (discord_x, _, discord_width, _) = DISCORD_DOT;
+    assert!(end(28, "STEAMVR") <= vr_left + vr_width);
+    assert!(end(104, "LOG") <= log_x + log_width);
+    assert!(log_x + log_width <= discord_x);
+    assert!(end(discord_x + 18, "DISCORD") <= discord_x + discord_width);
     for badge in [
         "update v2026.12.31.10",
         "v2026.12.31.10-beta",
         "update failed",
     ] {
         assert!(
-            LOGICAL_W - 14 - text_w(&r, F_TINY, badge) >= UPDATE_HIT.0,
+            LOGICAL_WIDTH - 14 - text_width_of(&renderer, FONT_TINY, badge) >= UPDATE_HIT.0,
             "{badge}"
         );
     }
@@ -75,130 +102,14 @@ fn footer_text_fits_its_regions() {
 fn easing() {
     assert_eq!(ease_out_cubic(0.0), 0.0);
     assert_eq!(ease_out_cubic(1.0), 1.0);
-    let mut prev = 0.0;
-    for i in 1..=10 {
-        let v = ease_out_cubic(crate::num::to_f32(i) / 10.0);
-        assert!(v >= prev);
-        prev = v;
+    let mut previous = 0.0;
+    for step in 1..=10 {
+        let value = ease_out_cubic(crate::numeric::to_f32(step) / 10.0);
+        assert!(value >= previous);
+        previous = value;
     }
-    assert_eq!(lerp(2.0, 6.0, 0.0), 2.0);
-    assert_eq!(lerp(2.0, 6.0, 1.0), 6.0);
-}
-
-#[test]
-fn hit_test_regions() {
-    let renderer = Renderer::new(96, LOGICAL_W, LOGICAL_H);
-    let closed = |x, y| renderer.hit_test_where(x, y, |hit| !settings_hit(hit));
-    let (tx, ty, tw, th) = Hit::Mute.rect();
-    assert!(tx >= 14 && tx + tw <= LOGICAL_W - 14);
-    assert!(ty >= 82 && ty + th <= 178);
-    assert_eq!(closed(tx, ty), Some(Hit::Mute));
-    assert_eq!(closed(tx + tw - 1, ty + th - 1), Some(Hit::Mute));
-    assert_ne!(closed(tx - 1, ty), Some(Hit::Mute));
-    assert_ne!(closed(tx, ty + th), Some(Hit::Mute));
-    assert_eq!(closed(tx + tw, ty), None);
-    assert_eq!(closed(200, 140), Some(Hit::Info(Info::Result)));
-    assert_eq!(renderer.hit_test(LOGICAL_W - 1, 0), Some(Hit::Close));
-    assert_eq!(renderer.hit_test(324, 35), Some(Hit::Close));
-    assert_eq!(renderer.hit_test(323, 35), Some(Hit::Log));
-    assert_eq!(renderer.hit_test(292, 0), Some(Hit::Log));
-    assert_eq!(renderer.hit_test(291, 0), Some(Hit::Pin));
-    assert_eq!(renderer.hit_test(260, 35), Some(Hit::Pin));
-    assert_eq!(renderer.hit_test(259, 0), Some(Hit::Settings));
-    assert_eq!(renderer.hit_test(228, 35), Some(Hit::Settings));
-    assert_eq!(renderer.hit_test(227, 0), Some(Hit::Party));
-    assert_eq!(renderer.hit_test(196, 35), Some(Hit::Party));
-    assert_eq!(renderer.hit_test(195, 0), None);
-    assert_eq!(SETTINGS_HIT.0 + SETTINGS_HIT.2, PIN_HIT.0);
-    assert_eq!(PARTY_HIT.0 + PARTY_HIT.2, SETTINGS_HIT.0);
-    for (rect, hit) in [
-        (Hit::ScaleDown.rect(), Hit::ScaleDown),
-        (Hit::ScaleUp.rect(), Hit::ScaleUp),
-        (Hit::AlphaDown.rect(), Hit::AlphaDown),
-        (Hit::AlphaUp.rect(), Hit::AlphaUp),
-        (Hit::WindowDown.rect(), Hit::WindowDown),
-        (Hit::WindowUp.rect(), Hit::WindowUp),
-        (Hit::Sound.rect(), Hit::Sound),
-        (Hit::Discord.rect(), Hit::Discord),
-        (Hit::Usage.rect(), Hit::Usage),
-    ] {
-        let (x, y, width, height) = rect;
-        assert!(settings_hit(hit));
-        assert_eq!(renderer.hit_test(x, y), Some(hit));
-        assert_eq!(renderer.hit_test(x + width - 1, y + height - 1), Some(hit));
-        let (cx, cy, cw, ch) = SETTINGS_CARD;
-        let cy = cy + BODY_DY;
-        assert!(x >= cx + 12 && x + width <= cx + cw - 12, "{hit:?}");
-        assert!(y >= cy + 12 && y + height <= cy + ch - 12, "{hit:?}");
-    }
-    let (px_, py_, pw_, ph_) = PIN_BTN;
-    let (hx_, hy_, hw_, hh_) = PIN_HIT;
-    assert!(px_ >= hx_ && py_ >= hy_ && px_ + pw_ <= hx_ + hw_ && py_ + ph_ <= hy_ + hh_);
-    assert_eq!(hx_ + hw_, LOG_HIT.0);
-    assert_eq!(renderer.hit_test(323, 36), Some(Hit::Info(Info::Status)));
-    assert_eq!(renderer.hit_test(230, LOGICAL_H - 32), Some(Hit::Update));
-    assert_eq!(renderer.hit_test(229, LOGICAL_H - 1), None);
-    let (dx, dy, dw, dh) = DISCORD_DOT;
-    let dot = Some(Hit::Info(Info::Discord));
-    assert_eq!(renderer.hit_test(dx, dy), dot);
-    assert_eq!(renderer.hit_test(dx + dw - 1, dy + dh - 1), dot);
-    assert_ne!(renderer.hit_test(dx + dw, dy), dot);
-    assert!(dx + dw <= UPDATE_HIT.0);
-    for (rect, hit) in [
-        (Hit::RunPrev.rect(), Hit::RunPrev),
-        (Hit::RunNext.rect(), Hit::RunNext),
-        (Hit::FightPrev.rect(), Hit::FightPrev),
-        (Hit::FightNext.rect(), Hit::FightNext),
-    ] {
-        let (x, y, width, height) = rect;
-        assert_eq!(
-            renderer.hit_test_where(x, y, |found| found == hit),
-            Some(hit)
-        );
-        assert_eq!(
-            renderer.hit_test_where(x + width - 1, y + height - 1, |found| found == hit),
-            Some(hit)
-        );
-        assert_ne!(renderer.hit_test(x + width, y + height), Some(hit));
-    }
-}
-
-#[test]
-fn log_hit_test_regions() {
-    let r = Renderer::new(96, LOG_W, LOG_H);
-    assert_eq!(r.log_hit_test(LOG_W - 1, 0, None), Some(LogHit::Close));
-    assert_eq!(r.log_hit_test(379, 10, None), None);
-    for (filter, _, x, w) in LOG_TABS {
-        assert_eq!(
-            r.log_hit_test(x, LOG_TAB_Y, None),
-            Some(LogHit::Tab(filter))
-        );
-        assert_eq!(
-            r.log_hit_test(x + w - 1, LOG_TAB_Y + LOG_TAB_H - 1, None),
-            Some(LogHit::Tab(filter))
-        );
-    }
-    assert_eq!(r.log_hit_test(20, LOG_TAB_Y + 2, None), Some(LogHit::Title));
-    assert_eq!(
-        r.log_hit_test(100, LOG_TAB_Y + 2, None),
-        Some(LogHit::Count)
-    );
-    assert!(!LogHit::Count.clickable());
-    assert!(LogHit::Close.clickable());
-    let (tx, ty, _, th) = LOG_TRACK;
-    assert_eq!(r.log_hit_test(tx, ty, None), None);
-    assert_eq!(
-        r.log_hit_test(tx, ty + 10, Some((0, 40))),
-        Some(LogHit::Thumb)
-    );
-    assert_eq!(
-        r.log_hit_test(tx, ty + 40, Some((0, 40))),
-        Some(LogHit::Track)
-    );
-    assert_eq!(r.log_hit_test(tx, ty + th, Some((0, 40))), None);
-    let (bx, by, bw, bh) = LOG_BODY;
-    assert!(bx + bw <= tx);
-    assert_eq!(by + bh, LOG_H - 10);
+    assert_eq!(interpolate(2.0, 6.0, 0.0), 2.0);
+    assert_eq!(interpolate(2.0, 6.0, 1.0), 6.0);
 }
 
 #[test]
@@ -209,42 +120,45 @@ fn mix_endpoints() {
 
 #[test]
 fn draw_smoke_bars() {
-    const P: &str = "2026.09.07 09:12:28 Debug      -  ";
-    let mut gs = smoke_gs();
-    let mut r = Renderer::new(96, LOGICAL_W, LOGICAL_H);
-    let f = frame();
-    r.draw_main(&gs, &f);
-    assert_eq!(pix(&r, 0, 0), BG);
-    assert_eq!(pix(&r, 100, 55), GOOD);
-    assert_eq!(pix(&r, 300, 55), CARD);
-    assert_eq!(pix(&r, 100, 256), mix(CARD, BG, 0.55));
-    assert_eq!(pix(&r, 20, 96), mix(CARD, DANGER, 0.08));
-    assert_eq!(pix(&r, 336, 11), CTRL_HOVER);
-    assert_eq!(pix(&r, 20, 346), CARD);
-    let tk = TAKEN_CARD_Y + GRAPH_DY + BODY_DY;
+    const LINE_PREFIX: &str = "2026.09.07 09:12:28 Debug      -  ";
+    let mut game_state = smoke_game_state();
+    let mut renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    let base_frame = frame();
+    renderer.draw_main(&game_state, &base_frame);
+    assert_eq!(pixel_at(&renderer, 0, 0), BACKGROUND);
+    assert_eq!(pixel_at(&renderer, 100, 55), GOOD);
+    assert_eq!(pixel_at(&renderer, 300, 55), CARD);
+    assert_eq!(pixel_at(&renderer, 100, 256), mix(CARD, BACKGROUND, 0.55));
+    assert_eq!(pixel_at(&renderer, 20, 96), mix(CARD, DANGER, 0.08));
+    assert_eq!(pixel_at(&renderer, 336, 11), CONTROL_HOVER);
+    assert_eq!(pixel_at(&renderer, 20, 346), CARD);
+    let taken_top = TAKEN_CARD_TOP + GRAPH_OFFSET_Y + BODY_OFFSET_Y;
     let hot = mix(CARD, DANGER, 0.7);
-    assert_eq!(pix(&r, 196, tk + 199), hot);
-    assert_eq!(pix(&r, 254, tk + 221), BG);
-    assert_eq!(pix(&r, 254, tk + 243), CARD);
-    assert_eq!(pix(&r, 20, 166), mix(CARD, DANGER, 0.08));
+    assert_eq!(pixel_at(&renderer, 196, taken_top + 199), hot);
+    assert_eq!(pixel_at(&renderer, 254, taken_top + 221), BACKGROUND);
+    assert_eq!(pixel_at(&renderer, 254, taken_top + 243), CARD);
+    assert_eq!(pixel_at(&renderer, 20, 166), mix(CARD, DANGER, 0.08));
     let warned = Frame {
-        warn_t: 0.5,
+        warning_progress: 0.5,
         ..frame()
     };
-    r.draw_main(&gs, &warned);
-    assert_eq!(pix(&r, 20, 166), mix(BG, AMBER, 0.18));
-    assert!(text_w(&r, F_BIG, "COLLECT YOUR TOKENS") <= LOGICAL_W - 28);
-    r.draw_main(&gs, &frame());
-    assert_eq!(pix(&r, 20, 166), mix(CARD, DANGER, 0.08));
+    renderer.draw_main(&game_state, &warned);
+    assert_eq!(pixel_at(&renderer, 20, 166), mix(BACKGROUND, AMBER, 0.18));
+    assert!(text_width_of(&renderer, FONT_BIG, "COLLECT YOUR TOKENS") <= LOGICAL_WIDTH - 28);
+    renderer.draw_main(&game_state, &frame());
+    assert_eq!(pixel_at(&renderer, 20, 166), mix(CARD, DANGER, 0.08));
 
-    for env in [Env::NotInWorld, Env::NoVrchat] {
-        let away = Frame { env, ..frame() };
-        r.draw_main(&gs, &away);
-        assert_eq!(pix(&r, 100, 55), BG);
-        assert_eq!(pix(&r, 100, 240), CARD);
-        assert_eq!(pix(&r, 196, tk + 199), CARD);
+    for environment in [Environment::NotInWorld, Environment::NoVrchat] {
+        let away = Frame {
+            environment,
+            ..frame()
+        };
+        renderer.draw_main(&game_state, &away);
+        assert_eq!(pixel_at(&renderer, 100, 55), BACKGROUND);
+        assert_eq!(pixel_at(&renderer, 100, 240), CARD);
+        assert_eq!(pixel_at(&renderer, 196, taken_top + 199), CARD);
     }
-    gs.feed(&format!("{P}ECLIPTICA - now in lobby"));
+    game_state.feed(&format!("{LINE_PREFIX}ECLIPTICA - now in lobby"));
     let ended = Frame {
         view_run: None,
         view_group: None,
@@ -252,64 +166,66 @@ fn draw_smoke_bars() {
         view_page: 1,
         ..frame()
     };
-    r.draw_main(&gs, &ended);
-    assert_eq!(pix(&r, 100, 55), BG);
-    assert_eq!(pix(&r, 100, 240), CARD);
-    assert_eq!(pix(&r, 196, tk + 199), CARD);
-    r.draw_main(&gs, &frame());
+    renderer.draw_main(&game_state, &ended);
+    assert_eq!(pixel_at(&renderer, 100, 55), BACKGROUND);
+    assert_eq!(pixel_at(&renderer, 100, 240), CARD);
+    assert_eq!(pixel_at(&renderer, 196, taken_top + 199), CARD);
+    renderer.draw_main(&game_state, &frame());
     let settings = Frame {
         flags: frame().flags.with(Flag::SettingsOpen, true),
         scale: 2.0,
         alpha: 30,
         ..frame()
     };
-    r.draw_main(&gs, &settings);
-    assert_eq!(pix(&r, 120, 106), CARD_HI);
-    assert_eq!(pix(&r, 120, 156), CARD_HI);
-    assert_eq!(pix(&r, 120, 242), CARD_HI);
-    r.draw_main(&gs, &frame());
-    assert_eq!(pix(&r, 20, 106), CARD);
-    assert_eq!(pix(&r, 120, 238), CARD);
+    renderer.draw_main(&game_state, &settings);
+    assert_eq!(pixel_at(&renderer, 120, 106), CARD_HIGHLIGHT);
+    assert_eq!(pixel_at(&renderer, 120, 156), CARD_HIGHLIGHT);
+    assert_eq!(pixel_at(&renderer, 120, 242), CARD_HIGHLIGHT);
+    renderer.draw_main(&game_state, &frame());
+    assert_eq!(pixel_at(&renderer, 20, 106), CARD);
+    assert_eq!(pixel_at(&renderer, 120, 238), CARD);
 }
 
 #[test]
 fn draw_smoke_cards() {
-    const P: &str = "2026.09.07 09:12:28 Debug      -  ";
-    let tk = TAKEN_CARD_Y + GRAPH_DY + BODY_DY;
+    const LINE_PREFIX: &str = "2026.09.07 09:12:28 Debug      -  ";
+    let taken_top = TAKEN_CARD_TOP + GRAPH_OFFSET_Y + BODY_OFFSET_Y;
     let hot = mix(CARD, DANGER, 0.7);
-    let mut r = Renderer::new(96, LOGICAL_W, LOGICAL_H);
-    let mut gs = smoke_gs();
-    gs.feed(&format!("{P}ECLIPTICA - now in lobby"));
-    let mut pre = GameState::default();
-    pre.feed(&format!(
-        "{P}ECLIPTICA - now in stage: Stage_Test on phase: 0.5 as class: Blade"
+    let mut renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    let mut game_state = smoke_game_state();
+    game_state.feed(&format!("{LINE_PREFIX}ECLIPTICA - now in lobby"));
+    let mut pre_boss = GameState::default();
+    pre_boss.feed(&format!(
+        "{LINE_PREFIX}ECLIPTICA - now in stage: Stage_Test on phase: 0.5 as class: Blade"
     ));
-    pre.feed(&format!("{P}Dealing 100 STRIKE damage"));
-    pre.feed(&format!(
-        "{P}damage has been taken: 12, from source: machinegunShooter1"
+    pre_boss.feed(&format!("{LINE_PREFIX}Dealing 100 STRIKE damage"));
+    pre_boss.feed(&format!(
+        "{LINE_PREFIX}damage has been taken: 12, from source: machinegunShooter1"
     ));
-    r.draw_main(&pre, &frame());
-    assert_eq!(pix(&r, 100, 240), CARD);
-    assert_eq!(pix(&r, 196, tk + 199), hot);
-    assert_eq!(pix(&r, 254, tk + 221), CARD);
-    pre.feed(&format!(
-        "{P}ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.5"
+    renderer.draw_main(&pre_boss, &frame());
+    assert_eq!(pixel_at(&renderer, 100, 240), CARD);
+    assert_eq!(pixel_at(&renderer, 196, taken_top + 199), hot);
+    assert_eq!(pixel_at(&renderer, 254, taken_top + 221), CARD);
+    pre_boss.feed(&format!(
+        "{LINE_PREFIX}ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.5"
     ));
-    pre.feed(&format!("{P}Boss Kakarot dead, personal damage dealt: "));
-    pre.feed(&format!("{P}STRIKE DMG: 300"));
-    pre.feed(&format!("{P}NON-STRIKE DMG: 0"));
-    pre.feed(&format!("{P}ECLIPTICA - now in intermission"));
-    r.draw_main(&pre, &frame());
-    assert_eq!(pix(&r, 100, 240), CARD);
+    pre_boss.feed(&format!(
+        "{LINE_PREFIX}Boss Kakarot dead, personal damage dealt: "
+    ));
+    pre_boss.feed(&format!("{LINE_PREFIX}STRIKE DMG: 300"));
+    pre_boss.feed(&format!("{LINE_PREFIX}NON-STRIKE DMG: 0"));
+    pre_boss.feed(&format!("{LINE_PREFIX}ECLIPTICA - now in intermission"));
+    renderer.draw_main(&pre_boss, &frame());
+    assert_eq!(pixel_at(&renderer, 100, 240), CARD);
     let flashing = Frame {
-        taken_flash_t: 0.0,
+        taken_flash_progress: 0.0,
         hover: Some(Hit::Log),
-        pressed: Some(Hit::RunPrev),
+        pressed: Some(Hit::RunPrevious),
         ..frame()
     };
-    r.draw_main(&gs, &flashing);
-    assert_ne!(pix(&r, 20, 346), CARD);
-    assert_eq!(pix(&r, 304, 11), CTRL_HOVER);
+    renderer.draw_main(&game_state, &flashing);
+    assert_ne!(pixel_at(&renderer, 20, 346), CARD);
+    assert_eq!(pixel_at(&renderer, 304, 11), CONTROL_HOVER);
 
     let group = Frame {
         flags: frame()
@@ -319,73 +235,88 @@ fn draw_smoke_cards() {
 
         ..frame()
     };
-    r.draw_main(&gs, &group);
-    assert_eq!(pix(&r, 196, tk + 199), hot);
-    assert_eq!(pix(&r, 254, tk + 243), CARD);
+    renderer.draw_main(&game_state, &group);
+    assert_eq!(pixel_at(&renderer, 196, taken_top + 199), hot);
+    assert_eq!(pixel_at(&renderer, 254, taken_top + 243), CARD);
 
     let tipped = Frame {
         tip: Some(Hit::Log),
         ..frame()
     };
-    r.draw_main(&gs, &tipped);
-    assert_eq!(pix(&r, 300, 45), CARD_HI);
-    assert!(!tip_ready(None));
-    assert!(!tip_ready(Some(std::time::Instant::now())));
+    renderer.draw_main(&game_state, &tipped);
+    assert_eq!(pixel_at(&renderer, 300, 45), CARD_HIGHLIGHT);
+    assert!(!is_tip_ready(None));
+    assert!(!is_tip_ready(Some(std::time::Instant::now())));
 }
 
 #[test]
 fn info_regions_stay_apart() {
-    let r = Renderer::new(96, LOGICAL_W, LOGICAL_H);
-    for (info, (x, y, w, h)) in INFO_REGIONS {
+    let renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    for (info, (left, top, width, height)) in INFO_REGIONS {
         let hit = Hit::Info(info);
-        assert!(x >= 14 && x + w <= LOGICAL_W - 14, "{info:?}");
-        assert!(y + h <= LOGICAL_H, "{info:?}");
-        let only = |h: Hit| h == hit;
-        assert_eq!(r.hit_test_where(x, y, only), Some(hit), "{info:?}");
+        assert!(left >= 14 && left + width <= LOGICAL_WIDTH - 14, "{info:?}");
+        assert!(top + height <= LOGICAL_HEIGHT, "{info:?}");
+        let is_this_hit = |height: Hit| height == hit;
         assert_eq!(
-            r.hit_test_where(x + w - 1, y + h - 1, only),
+            renderer.hit_test_where(left, top, is_this_hit),
             Some(hit),
             "{info:?}"
         );
-        assert!(!hit.clickable());
-        for live in [true, false] {
-            let tip = info.tip(live);
-            let unused = (info.live_only() && !live) || (info.history_only() && live);
-            assert!(unused || !tip.is_empty(), "{info:?} live={live}");
-            assert!(tip.chars().count() <= 70, "{info:?} live={live}");
+        assert_eq!(
+            renderer.hit_test_where(left + width - 1, top + height - 1, is_this_hit),
+            Some(hit),
+            "{info:?}"
+        );
+        assert!(!hit.is_clickable());
+        for is_live in [true, false] {
+            let tip = info.tip(is_live);
+            let is_unused =
+                (info.is_live_only() && !is_live) || (info.is_history_only() && is_live);
+            assert!(is_unused || !tip.is_empty(), "{info:?} live={is_live}");
+            assert!(tip.chars().count() <= 70, "{info:?} live={is_live}");
         }
     }
-    for (a, b) in INFO_REGIONS
+    for (first, second) in INFO_REGIONS
         .iter()
-        .flat_map(|a| INFO_REGIONS.iter().map(move |b| (a, b)))
+        .flat_map(|first| INFO_REGIONS.iter().map(move |second| (first, second)))
     {
-        if a.0 == b.0 {
+        if first.0 == second.0 {
             continue;
         }
-        let both_live = !a.0.history_only() && !b.0.history_only();
-        let both_hist = !a.0.live_only() && !b.0.live_only();
-        let (ax, ay, aw, ah) = a.1;
-        let (bx, by, bw, bh) = b.1;
-        let overlap = ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+        let is_live_pair = !first.0.is_history_only() && !second.0.is_history_only();
+        let is_history_pair = !first.0.is_live_only() && !second.0.is_live_only();
+        let (first_x, first_y, first_width, first_height) = first.1;
+        let (second_x, second_y, second_width, second_height) = second.1;
+        let is_overlapping = first_x < second_x + second_width
+            && second_x < first_x + first_width
+            && first_y < second_y + second_height
+            && second_y < first_y + first_height;
         assert!(
-            !(overlap && (both_live || both_hist)),
+            !(is_overlapping && (is_live_pair || is_history_pair)),
             "{:?} overlaps {:?}",
-            a.0,
-            b.0
+            first.0,
+            second.0
         );
     }
-    assert!(Hit::Log.clickable());
-    assert_eq!(r.hit_test(150, 36), Some(Hit::Info(Info::Status)));
-    assert_eq!(r.hit_test(200, 30), Some(Hit::Party));
-    assert_eq!(r.hit_test(200, 40), Some(Hit::Info(Info::Status)));
-    assert_eq!(r.hit_test(150, 295), Some(Hit::Info(Info::LastKill)));
-    assert_eq!(r.hit_test(200, 250), Some(Hit::Info(Info::DealtGraph)));
-    assert_eq!(r.hit_test(30, 200), Some(Hit::Info(Info::Dealt(0))));
-    assert_eq!(r.hit_test(300, 470), Some(Hit::Info(Info::TakenMore(2))));
-    assert_eq!(r.hit_test(320, 200), Some(Hit::Stages));
-    assert_eq!(r.hit_test(300, 205), Some(Hit::Info(Info::Dealt(2))));
-    assert_eq!(r.hit_test(260, 205), Some(Hit::Info(Info::Dealt(2))));
-    let only_splits = |x, y| r.hit_test_where(x, y, |hit| matches!(hit, Hit::Splits));
+    assert!(Hit::Log.is_clickable());
+    assert_eq!(renderer.hit_test(150, 36), Some(Hit::Info(Info::Status)));
+    assert_eq!(renderer.hit_test(200, 30), Some(Hit::Party));
+    assert_eq!(renderer.hit_test(200, 40), Some(Hit::Info(Info::Status)));
+    assert_eq!(renderer.hit_test(150, 295), Some(Hit::Info(Info::LastKill)));
+    assert_eq!(
+        renderer.hit_test(200, 250),
+        Some(Hit::Info(Info::DealtGraph))
+    );
+    assert_eq!(renderer.hit_test(30, 200), Some(Hit::Info(Info::Dealt(0))));
+    assert_eq!(
+        renderer.hit_test(300, 470),
+        Some(Hit::Info(Info::TakenMore(2)))
+    );
+    assert_eq!(renderer.hit_test(320, 200), Some(Hit::Stages));
+    assert_eq!(renderer.hit_test(300, 205), Some(Hit::Info(Info::Dealt(2))));
+    assert_eq!(renderer.hit_test(260, 205), Some(Hit::Info(Info::Dealt(2))));
+    let only_splits =
+        |left, top| renderer.hit_test_where(left, top, |hit| matches!(hit, Hit::Splits));
     assert_eq!(only_splits(20, 196), Some(Hit::Splits));
     assert_eq!(only_splits(340, 600), Some(Hit::Splits));
     assert_eq!(only_splits(20, 191), None);
@@ -394,64 +325,64 @@ fn info_regions_stay_apart() {
 
 #[test]
 fn tooltips_name_what_a_click_does() {
-    let ctx = tip_ctx();
-    assert!(Hit::Pin.tip(ctx).contains("keep it on top"));
-    assert!(Hit::Discord.tip(ctx).starts_with("Show your run"));
+    let context = tip_context();
+    assert!(Hit::Pin.tip(context).contains("keep it on top"));
+    assert!(Hit::Discord.tip(context).starts_with("Show your run"));
     assert!(
         Hit::Discord
             .tip(TooltipContext {
-                flags: ctx.flags.with(Flag::Discord, true),
-                ..ctx
+                flags: context.flags.with(Flag::Discord, true),
+                ..context
             })
             .ends_with("click to stop")
     );
-    assert!(Hit::Discord.tip(ctx).chars().count() <= 70);
-    assert!(Hit::Settings.tip(ctx).chars().count() <= 70);
-    for c in [
-        ctx,
+    assert!(Hit::Discord.tip(context).chars().count() <= 70);
+    assert!(Hit::Settings.tip(context).chars().count() <= 70);
+    for case in [
+        context,
         TooltipContext {
-            flags: ctx.flags.with(Flag::Stages, true),
-            ..ctx
+            flags: context.flags.with(Flag::Stages, true),
+            ..context
         },
     ] {
-        for h in [Hit::Stages, Hit::Splits] {
-            assert!(h.tip(c).chars().count() <= 70, "{h:?}");
+        for hit in [Hit::Stages, Hit::Splits] {
+            assert!(hit.tip(case).chars().count() <= 70, "{hit:?}");
         }
     }
     assert!(
         Hit::Stages
             .tip(TooltipContext {
-                flags: ctx.flags.with(Flag::Stages, true),
-                ..ctx
+                flags: context.flags.with(Flag::Stages, true),
+                ..context
             })
             .starts_with("Back")
     );
-    assert!(Hit::Usage.tip(ctx).starts_with("Send boss"));
+    assert!(Hit::Usage.tip(context).starts_with("Send boss"));
     let on = TooltipContext {
-        flags: ctx
+        flags: context
             .flags
             .with(Flag::Usage, true)
             .with(Flag::UsageFailing, false),
 
-        ..ctx
+        ..context
     };
     assert!(Hit::Usage.tip(on).ends_with("click to stop"));
-    for c in [ctx, on] {
-        assert!(Hit::Usage.tip(c).chars().count() <= 70);
+    for case in [context, on] {
+        assert!(Hit::Usage.tip(case).chars().count() <= 70);
     }
 }
 
 #[test]
 fn board_tooltips_follow_its_state() {
-    let ctx = tip_ctx();
-    let r = Renderer::new(96, LOGICAL_W, LOGICAL_H);
+    let context = tip_context();
+    let renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     let board = |board_on, board_status| TooltipContext {
-        flags: ctx.flags.with(Flag::Board, board_on),
+        flags: context.flags.with(Flag::Board, board_on),
         board_status,
-        ..ctx
+        ..context
     };
-    assert!(Hit::Board.tip(ctx).contains("ecliptica.whyknot.dev"));
-    assert!(Hit::Board.tip(ctx).contains("VRChat name"));
+    assert!(Hit::Board.tip(context).contains("ecliptica.whyknot.dev"));
+    assert!(Hit::Board.tip(context).contains("VRChat name"));
     assert!(Hit::Board.tip(board(true, 0)).ends_with("click to stop"));
     assert!(
         Hit::Board
@@ -465,71 +396,74 @@ fn board_tooltips_follow_its_state() {
     );
     assert_eq!(
         Hit::Board.tip(board(false, crate::board::TAKEN)),
-        Hit::Board.tip(ctx)
+        Hit::Board.tip(context)
     );
-    for (on, st) in [(false, 0), (true, 0), (true, 1), (true, 2)] {
-        let tip = Hit::Board.tip(board(on, st));
+    for (on, status) in [(false, 0), (true, 0), (true, 1), (true, 2)] {
+        let tip = Hit::Board.tip(board(on, status));
         assert!(tip.chars().count() <= 70, "{tip}");
         assert!(!tip.contains(['\u{2013}', '\u{2014}']), "{tip}");
     }
-    assert!(Hit::ScaleUp.tip(ctx).contains("bigger"));
-    assert!(Hit::Mute.tip(ctx).starts_with("Unmute"));
-    assert_eq!(Hit::Sound.tip(ctx), Hit::Mute.tip(ctx));
-    assert!(Hit::Party.tip(ctx).starts_with("Open"));
+    assert!(Hit::ScaleUp.tip(context).contains("bigger"));
+    assert!(Hit::Mute.tip(context).starts_with("Unmute"));
+    assert_eq!(Hit::Sound.tip(context), Hit::Mute.tip(context));
+    assert!(Hit::Party.tip(context).starts_with("Open"));
     assert!(
         Hit::Party
             .tip(TooltipContext {
-                flags: ctx.flags.with(Flag::PartyOpen, true),
-                ..ctx
+                flags: context.flags.with(Flag::PartyOpen, true),
+                ..context
             })
             .starts_with("Close")
     );
-    assert!(Hit::Log.tip(ctx).starts_with("Close"));
+    assert!(Hit::Log.tip(context).starts_with("Close"));
     assert_eq!(
-        r.hit_test_where(340, LOGICAL_H - 20, |hit| hit != Hit::Update),
+        renderer.hit_test_where(340, LOGICAL_HEIGHT - 20, |hit| hit != Hit::Update),
         Some(Hit::Info(Info::Version))
     );
 }
 
 #[test]
 fn draw_log_smoke() {
-    let mut gs = GameState::default();
-    let mut r = Renderer::new(96, LOG_W, LOG_H);
-    let mut lv = LogView {
+    let mut game_state = GameState::default();
+    let mut renderer = Renderer::new(96, LOG_WIDTH, LOG_HEIGHT);
+    let mut view = LogView {
         scroll: 0.0,
         filter: Filter::All,
         hover: None,
-        dragging: false,
-        thumb_t: 0.0,
+        is_dragging: false,
+        thumb_progress: 0.0,
         slide: 0.0,
         tip: None,
         thumb: None,
     };
-    r.draw_log(timeline::live(&gs), &lv);
-    assert_eq!(pix(&r, 0, 0), BG);
-    let (_, _, ax, aw) = LOG_TABS[0];
-    assert_eq!(pix(&r, ax + aw / 2, LOG_TAB_Y + 2), ACCENT);
-    let (tx, ty, _, _) = LOG_TRACK;
-    assert_eq!(pix(&r, tx + 3, ty + 3), BG);
-    for i in 0..40 {
-        gs.feed(&format!(
-            "2026.09.07 09:12:{:02} Debug      -  damage has been taken: {i}, from source: attack_Spit",
-            i % 60
+    renderer.draw_log(timeline::live(&game_state), &view);
+    assert_eq!(pixel_at(&renderer, 0, 0), BACKGROUND);
+    let (_, _, tab_x, tab_width) = LOG_TABS[0];
+    assert_eq!(
+        pixel_at(&renderer, tab_x + tab_width / 2, LOG_TAB_TOP + 2),
+        ACCENT
+    );
+    let (track_x, track_y, _, _) = LOG_TRACK;
+    assert_eq!(pixel_at(&renderer, track_x + 3, track_y + 3), BACKGROUND);
+    for index in 0..40 {
+        game_state.feed(&format!(
+            "2026.09.07 09:12:{:02} Debug      -  damage has been taken: {index}, from source: attack_Spit",
+            index % 60
         ));
     }
-    gs.feed(
+    game_state.feed(
         "2026.09.07 09:13:00 Debug      -  ECLIPTICA - now fighting boss: Yuki(Clone) on phase: 0",
     );
-    gs.feed("2026.09.07 09:13:01 Debug      -  ownership of Yuki transferred to Alice");
-    lv.filter = Filter::Targets;
-    r.draw_log(timeline::live(&gs), &lv);
-    assert_eq!(pix(&r, tx + 3, ty + 3), BG);
-    let (bx, by, _, _) = LOG_BODY;
-    assert_eq!(pix(&r, bx + 1, by + 12), ACCENT);
-    lv.filter = Filter::All;
-    lv.scroll = timeline::max_scroll(42, Renderer::body_h());
-    r.draw_log(timeline::live(&gs), &lv);
-    assert_eq!(pix(&r, tx + 3, ty + 3), CARD);
-    assert_eq!(pix(&r, tx + 3, LOG_H - 12), EDGE);
-    assert_eq!(pix(&r, bx + 1, by + 12), DANGER);
+    game_state.feed("2026.09.07 09:13:01 Debug      -  ownership of Yuki transferred to Alice");
+    view.filter = Filter::Targets;
+    renderer.draw_log(timeline::live(&game_state), &view);
+    assert_eq!(pixel_at(&renderer, track_x + 3, track_y + 3), BACKGROUND);
+    let (body_x, body_y, _, _) = LOG_BODY;
+    assert_eq!(pixel_at(&renderer, body_x + 1, body_y + 12), ACCENT);
+    view.filter = Filter::All;
+    view.scroll = timeline::max_scroll(42, Renderer::body_height());
+    renderer.draw_log(timeline::live(&game_state), &view);
+    assert_eq!(pixel_at(&renderer, track_x + 3, track_y + 3), CARD);
+    assert_eq!(pixel_at(&renderer, track_x + 3, LOG_HEIGHT - 12), EDGE);
+    assert_eq!(pixel_at(&renderer, body_x + 1, body_y + 12), DANGER);
 }

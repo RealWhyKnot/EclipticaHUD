@@ -7,63 +7,63 @@ pub(super) fn data_file(name: &str) -> Option<PathBuf> {
 
 pub(super) fn write_data(name: &str, text: String) {
     if let Some(path) = data_file(name) {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+        if let Some(directory) = path.parent() {
+            let _ = std::fs::create_dir_all(directory);
         }
         let _ = std::fs::write(path, text);
     }
 }
 
 pub(super) fn load_text(name: &str) -> Option<String> {
-    data_file(name).and_then(|p| std::fs::read_to_string(p).ok())
+    data_file(name).and_then(|path| std::fs::read_to_string(path).ok())
 }
 
-pub(super) fn sound_on_from(text: &str) -> bool {
+pub(super) fn is_sound_on_in(text: &str) -> bool {
     text.trim() != "0"
 }
 
-fn save_flag(name: &str, on: bool) {
-    write_data(name, if on { "1" } else { "0" }.to_string());
+fn save_flag(name: &str, is_on: bool) {
+    write_data(name, if is_on { "1" } else { "0" }.to_string());
 }
 
 pub(super) fn load_sound() -> bool {
-    load_text("sound.txt").is_none_or(|t| sound_on_from(&t))
+    load_text("sound.txt").is_none_or(|text| is_sound_on_in(&text))
 }
 
-pub(super) fn save_sound(on: bool) {
-    save_flag("sound.txt", on);
+pub(super) fn save_sound(is_on: bool) {
+    save_flag("sound.txt", is_on);
 }
 
 pub(super) fn load_topmost() -> bool {
-    load_text("top.txt").is_none_or(|t| sound_on_from(&t))
+    load_text("top.txt").is_none_or(|text| is_sound_on_in(&text))
 }
 
-pub(super) fn save_topmost(on: bool) {
-    save_flag("top.txt", on);
+pub(super) fn save_topmost(is_on: bool) {
+    save_flag("top.txt", is_on);
 }
 
-pub(super) fn discord_on_from(text: &str) -> bool {
+pub(super) fn is_discord_on_in(text: &str) -> bool {
     text.trim() == "1"
 }
 
 pub(super) fn load_discord() -> bool {
-    load_text("discord.txt").is_some_and(|t| discord_on_from(&t))
+    load_text("discord.txt").is_some_and(|text| is_discord_on_in(&text))
 }
 
-pub(super) fn save_discord(on: bool) {
-    save_flag("discord.txt", on);
+pub(super) fn save_discord(is_on: bool) {
+    save_flag("discord.txt", is_on);
 }
 
 pub(super) fn load_usage() -> bool {
-    load_text("usage.txt").is_some_and(|t| discord_on_from(&t))
+    load_text("usage.txt").is_some_and(|text| is_discord_on_in(&text))
 }
 
-pub(super) fn usage_answered() -> bool {
+pub(super) fn is_usage_answered() -> bool {
     load_text("usage.txt").is_some()
 }
 
-pub(super) fn save_usage(on: bool) {
-    save_flag("usage.txt", on);
+pub(super) fn save_usage(is_on: bool) {
+    save_flag("usage.txt", is_on);
 }
 
 pub(super) fn load_board() -> String {
@@ -82,9 +82,9 @@ pub(super) fn board_from(text: &str) -> (bool, bool) {
     }
 }
 
-pub(super) fn save_board(on: bool) {
-    let deleting = crate::board::DELETING.load(std::sync::atomic::Ordering::Relaxed);
-    let state = match (on, deleting) {
+pub(super) fn save_board(is_on: bool) {
+    let is_deleting = crate::board::IS_DELETING.load(std::sync::atomic::Ordering::Relaxed);
+    let state = match (is_on, is_deleting) {
         (false, false) => "0",
         (true, false) => "1",
         (false, true) => "2",
@@ -94,12 +94,12 @@ pub(super) fn save_board(on: bool) {
 }
 
 pub(super) fn board_forgotten() {
-    save_board(crate::board::ON.load(std::sync::atomic::Ordering::Relaxed));
+    save_board(crate::board::IS_ENABLED.load(std::sync::atomic::Ordering::Relaxed));
 }
 
 pub(super) fn board_key() -> String {
     let saved = load_text("board-key.txt").unwrap_or_default();
-    if crate::board::valid_key(saved.trim()) {
+    if crate::board::is_valid_key(saved.trim()) {
         return saved.trim().to_ascii_lowercase();
     }
     let key = crate::board::new_key();
@@ -107,34 +107,34 @@ pub(super) fn board_key() -> String {
     key
 }
 
-pub(super) fn party_on_from(text: &str) -> bool {
+pub(super) fn is_party_on_in(text: &str) -> bool {
     text.trim() == "1"
 }
 
 pub(super) fn load_party() -> bool {
-    load_text("party.txt").is_some_and(|t| party_on_from(&t))
+    load_text("party.txt").is_some_and(|text| is_party_on_in(&text))
 }
 
-pub(super) fn save_party(on: bool) {
-    save_flag("party.txt", on);
+pub(super) fn save_party(is_on: bool) {
+    save_flag("party.txt", is_on);
 }
 
 pub(super) fn scale_from(text: &str) -> f32 {
-    text.trim().parse::<u32>().map_or(1.0, |p| {
-        (crate::num::to_f32(p) / 100.0).clamp(MIN_SCALE, MAX_SCALE)
+    text.trim().parse::<u32>().map_or(1.0, |percent| {
+        (crate::numeric::to_f32(percent) / 100.0).clamp(MIN_SCALE, MAX_SCALE)
     })
 }
 
 pub(super) fn save_scale(scale: f32) {
     write_data(
         "scale.txt",
-        crate::num::to_i32((scale * 100.0).round()).to_string(),
+        crate::numeric::to_i32((scale * 100.0).round()).to_string(),
     );
 }
 
 pub(super) fn alpha_from(text: &str) -> u8 {
-    text.trim().parse::<u32>().map_or(MAX_ALPHA, |p| {
-        crate::num::to_u8(p.clamp(u32::from(MIN_ALPHA), u32::from(MAX_ALPHA)))
+    text.trim().parse::<u32>().map_or(MAX_ALPHA, |percent| {
+        crate::numeric::to_u8(percent.clamp(u32::from(MIN_ALPHA), u32::from(MAX_ALPHA)))
     })
 }
 
@@ -145,8 +145,8 @@ pub(super) fn save_alpha(alpha: u8) {
 pub(super) fn window_from(text: &str) -> u64 {
     text.trim()
         .parse::<u64>()
-        .map_or(crate::game::state::DEFAULT_WINDOW, |w| {
-            w.clamp(WINDOW_STEPS[0], WINDOW_STEPS[WINDOW_STEPS.len() - 1])
+        .map_or(crate::game::state::DEFAULT_WINDOW, |window| {
+            window.clamp(WINDOW_STEPS[0], WINDOW_STEPS[WINDOW_STEPS.len() - 1])
         })
 }
 
@@ -155,18 +155,18 @@ pub(super) fn save_window(window: u64) {
 }
 
 pub(super) fn load_music() -> bool {
-    load_text("music.txt").is_none_or(|t| sound_on_from(&t))
+    load_text("music.txt").is_none_or(|text| is_sound_on_in(&text))
 }
 
-pub(super) fn save_music(on: bool) {
-    save_flag("music.txt", on);
+pub(super) fn save_music(is_on: bool) {
+    save_flag("music.txt", is_on);
 }
 
 pub(super) fn volume_from(text: &str) -> u8 {
     text.trim()
         .parse::<u32>()
-        .map_or(crate::music::DEFAULT_VOLUME, |v| {
-            crate::num::to_u8(v.min(100))
+        .map_or(crate::music::DEFAULT_VOLUME, |volume| {
+            crate::numeric::to_u8(volume.min(100))
         })
 }
 
@@ -175,7 +175,7 @@ fn volume_text(volume: u8) -> String {
 }
 
 pub(super) fn load_music_volume() -> u8 {
-    load_text("music-volume.txt").map_or(crate::music::DEFAULT_VOLUME, |t| volume_from(&t))
+    load_text("music-volume.txt").map_or(crate::music::DEFAULT_VOLUME, |text| volume_from(&text))
 }
 
 pub(super) fn save_music_volume(volume: u8) {
@@ -184,12 +184,12 @@ pub(super) fn save_music_volume(volume: u8) {
 
 pub(super) fn skipped_from(text: &str) -> Option<String> {
     Some(text.trim())
-        .filter(|t| !t.is_empty())
+        .filter(|version| !version.is_empty())
         .map(str::to_string)
 }
 
 pub(super) fn load_skipped() -> Option<String> {
-    load_text("skip_update.txt").and_then(|t| skipped_from(&t))
+    load_text("skip_update.txt").and_then(|text| skipped_from(&text))
 }
 
 pub(super) fn save_skipped(tag: &str) {
@@ -212,11 +212,11 @@ mod tests {
 
     #[test]
     fn sound_default_and_parse() {
-        assert!(!sound_on_from("0"));
-        assert!(!sound_on_from("0\n"));
-        assert!(sound_on_from("1"));
-        assert!(sound_on_from(""));
-        assert!(sound_on_from("garbage"));
+        assert!(!is_sound_on_in("0"));
+        assert!(!is_sound_on_in("0\n"));
+        assert!(is_sound_on_in("1"));
+        assert!(is_sound_on_in(""));
+        assert!(is_sound_on_in("garbage"));
     }
 
     #[test]
@@ -237,8 +237,8 @@ mod tests {
 
     #[test]
     fn party_sharing_defaults_off() {
-        assert!(data_file("party.txt").is_some_and(|p| p.ends_with("party.txt")));
-        for (text, on) in [
+        assert!(data_file("party.txt").is_some_and(|path| path.ends_with("party.txt")));
+        for (text, is_on) in [
             ("", false),
             ("0", false),
             ("0\n", false),
@@ -249,7 +249,7 @@ mod tests {
             ("1\r\n", true),
             (" 1 ", true),
         ] {
-            assert_eq!(party_on_from(text), on, "{text:?}");
+            assert_eq!(is_party_on_in(text), is_on, "{text:?}");
         }
     }
 
@@ -272,8 +272,8 @@ mod tests {
 
     #[test]
     fn music_defaults_on_at_a_low_volume_and_round_trips() {
-        assert!(sound_on_from(""));
-        assert!(!sound_on_from("0"));
+        assert!(is_sound_on_in(""));
+        assert!(!is_sound_on_in("0"));
         assert_eq!(volume_from(""), 25);
         assert_eq!(volume_from("garbage"), 25);
         assert_eq!(volume_from("-3"), 25);
@@ -283,15 +283,17 @@ mod tests {
             assert_eq!(volume_from(&volume_text(volume)), volume);
         }
         assert_eq!(volume_text(200), "100");
-        assert!(data_file("music-volume.txt").is_some_and(|p| p.ends_with("music-volume.txt")));
+        assert!(
+            data_file("music-volume.txt").is_some_and(|path| path.ends_with("music-volume.txt"))
+        );
     }
 
     #[test]
     fn discord_defaults_off() {
-        assert!(!discord_on_from(""));
-        assert!(!discord_on_from("0"));
-        assert!(!discord_on_from("garbage"));
-        assert!(discord_on_from(
+        assert!(!is_discord_on_in(""));
+        assert!(!is_discord_on_in("0"));
+        assert!(!is_discord_on_in("garbage"));
+        assert!(is_discord_on_in(
             "1
 "
         ));

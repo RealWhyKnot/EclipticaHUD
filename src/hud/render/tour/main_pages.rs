@@ -12,7 +12,7 @@ pub(super) fn main_states() -> Vec<(&'static str, u8, Frame)> {
 }
 
 fn live() -> Frame {
-    let now = tour_gs(false, 60).1;
+    let now = tour_game_state(false, 60).1;
     Frame {
         now,
         hover: None,
@@ -27,7 +27,7 @@ fn live() -> Frame {
 }
 
 fn main_states_1() -> Vec<(&'static str, u8, Frame)> {
-    let now_you = tour_gs(true, 60).1;
+    let now_you = tour_game_state(true, 60).1;
     vec![
         ("main_fight", 0, live()),
         ("main_dead_revivable", 4, live()),
@@ -37,7 +37,9 @@ fn main_states_1() -> Vec<(&'static str, u8, Frame)> {
             "main_stage",
             9,
             Frame {
-                now: crate::game::event::split_line(&line(300, "x")).unwrap().ts,
+                now: crate::game::event::split_line(&line(300, "x"))
+                    .unwrap()
+                    .timestamp,
                 view_group: None,
                 group_pages: 4,
                 ..live()
@@ -47,7 +49,9 @@ fn main_states_1() -> Vec<(&'static str, u8, Frame)> {
             "main_live_stages_btn",
             9,
             Frame {
-                now: crate::game::event::split_line(&line(300, "x")).unwrap().ts,
+                now: crate::game::event::split_line(&line(300, "x"))
+                    .unwrap()
+                    .timestamp,
                 view_group: None,
                 group_pages: 4,
                 flags: live().flags.with(Flag::StagesButton, true),
@@ -58,7 +62,9 @@ fn main_states_1() -> Vec<(&'static str, u8, Frame)> {
             "main_live_stages",
             9,
             Frame {
-                now: crate::game::event::split_line(&line(300, "x")).unwrap().ts,
+                now: crate::game::event::split_line(&line(300, "x"))
+                    .unwrap()
+                    .timestamp,
                 view_group: None,
                 group_pages: 4,
                 flags: live()
@@ -74,7 +80,7 @@ fn main_states_1() -> Vec<(&'static str, u8, Frame)> {
             "main_intermission",
             3,
             Frame {
-                now: inter_gs().1,
+                now: intermission_game_state().1,
                 ..frame()
             },
         ),
@@ -107,7 +113,7 @@ fn main_states_1() -> Vec<(&'static str, u8, Frame)> {
 }
 
 fn main_states_2() -> Vec<(&'static str, u8, Frame)> {
-    let now_you = tour_gs(true, 60).1;
+    let now_you = tour_game_state(true, 60).1;
     vec![
         (
             "main_party_open",
@@ -430,7 +436,7 @@ fn main_states_6() -> Vec<(&'static str, u8, Frame)> {
             "main_first_launch",
             2,
             Frame {
-                env: Env::InWorld,
+                environment: Environment::InWorld,
                 view_run: None,
                 view_group: None,
                 group_pages: 0,
@@ -443,7 +449,7 @@ fn main_states_6() -> Vec<(&'static str, u8, Frame)> {
             "main_prompt",
             2,
             Frame {
-                env: Env::InWorld,
+                environment: Environment::InWorld,
                 view_run: None,
                 view_group: None,
                 group_pages: 0,
@@ -456,7 +462,7 @@ fn main_states_6() -> Vec<(&'static str, u8, Frame)> {
             "main_prompt_downloading",
             2,
             Frame {
-                env: Env::InWorld,
+                environment: Environment::InWorld,
                 view_run: None,
                 view_group: None,
                 group_pages: 0,
@@ -469,7 +475,7 @@ fn main_states_6() -> Vec<(&'static str, u8, Frame)> {
             "main_downloading_hidden",
             2,
             Frame {
-                env: Env::InWorld,
+                environment: Environment::InWorld,
                 view_run: None,
                 view_group: None,
                 group_pages: 0,
@@ -481,7 +487,7 @@ fn main_states_6() -> Vec<(&'static str, u8, Frame)> {
             "main_ask_usage",
             2,
             Frame {
-                env: Env::InWorld,
+                environment: Environment::InWorld,
                 view_run: None,
                 view_group: None,
                 group_pages: 0,
@@ -493,7 +499,7 @@ fn main_states_6() -> Vec<(&'static str, u8, Frame)> {
             "main_ask_usage_hover",
             2,
             Frame {
-                env: Env::InWorld,
+                environment: Environment::InWorld,
                 view_run: None,
                 view_group: None,
                 group_pages: 0,
