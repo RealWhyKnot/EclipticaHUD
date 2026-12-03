@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 pub(crate) const DPS_WINDOW_MS: u64 = 10_000;
 const MAX_SAMPLES: usize = 64;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct PartyRow {
     pub name: String,
     pub is_local_player: bool,
@@ -14,6 +14,11 @@ pub(crate) struct PartyRow {
     pub life: u8,
     pub share: Option<u32>,
     pub dps: u64,
+    pub boss_strike: u64,
+    pub boss_non_strike: u64,
+    pub max_dealt: u32,
+    pub flags: u8,
+    pub class_id: u8,
 }
 
 #[derive(Debug)]
@@ -24,6 +29,11 @@ struct Row {
     damage: u64,
     taken: u64,
     life: u8,
+    boss_strike: u64,
+    boss_non_strike: u64,
+    max_dealt: u32,
+    flags: u8,
+    class_id: u8,
     frozen_dps: u64,
     frozen_at: u64,
     samples: VecDeque<(u64, u64)>,
@@ -39,6 +49,11 @@ impl Row {
             damage,
             taken: totals.taken,
             life: totals.life,
+            boss_strike: totals.boss_strike,
+            boss_non_strike: totals.boss_non_strike,
+            max_dealt: totals.max_dealt,
+            flags: totals.flags,
+            class_id: totals.class_id,
             frozen_dps: 0,
             frozen_at: 0,
             samples: VecDeque::from([(now, damage)]),
@@ -49,6 +64,11 @@ impl Row {
         let damage = totals.dealt;
         self.taken = totals.taken;
         self.life = totals.life;
+        self.boss_strike = totals.boss_strike;
+        self.boss_non_strike = totals.boss_non_strike;
+        self.max_dealt = totals.max_dealt;
+        self.flags = totals.flags;
+        self.class_id = totals.class_id;
         if !self.is_live || damage < self.damage {
             self.samples.clear();
             self.samples.push_back((now, damage));
@@ -256,6 +276,11 @@ impl Party {
                     )
                 }),
                 dps: row.dps(now),
+                boss_strike: row.boss_strike,
+                boss_non_strike: row.boss_non_strike,
+                max_dealt: row.max_dealt,
+                flags: row.flags,
+                class_id: row.class_id,
             });
         }
         if out.len() > MAX_MEMBERS {
@@ -629,5 +654,31 @@ mod tests {
         assert_eq!(row(&party.view(1000), "Ann").life, 2);
         party.snapshot(2000, &[(MEMBER_A, 12)], None);
         assert_eq!(row(&party.view(2000), "Ann").life, 0);
+    }
+
+    #[test]
+    fn rows_propagate_v3_boss_metrics_and_flags() {
+        let mut party = named();
+        let totals = Totals {
+            dealt: 1000,
+            taken: 50,
+            life: 1,
+            boss_strike: 700,
+            boss_non_strike: 200,
+            max_dealt: 88,
+            flags: 0x0B,
+            class_id: 3,
+        };
+        party.apply_snapshot(0, &[(MEMBER_A, totals)], None);
+        party.set_own(0, OWN_MEMBER, Some(totals));
+        let view = party.view(0);
+        for name in ["Ann", "you"] {
+            let member = row(&view, name);
+            assert_eq!(member.boss_strike, 700);
+            assert_eq!(member.boss_non_strike, 200);
+            assert_eq!(member.max_dealt, 88);
+            assert_eq!(member.flags, 0x0B);
+            assert_eq!(member.class_id, 3);
+        }
     }
 }

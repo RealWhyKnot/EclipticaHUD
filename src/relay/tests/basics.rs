@@ -33,16 +33,16 @@ fn throttle_sends_a_change_in_taken_alone() {
     let mut throttle = Throttle::default();
     let first = Totals::from((50, 4));
     let second = Totals::from((50, 9));
-    assert_eq!(throttle.due(0, Some(first)), Some(Message::Damage(first)));
+    assert_eq!(throttle.due(0, Some(first)), Some(Message::Damage3(first)));
     assert_eq!(throttle.wait_ms(500, Some(second)), 500);
     assert_eq!(
         throttle.due(1000, Some(second)),
-        Some(Message::Damage(second))
+        Some(Message::Damage3(second))
     );
     let big = Totals::from((1, u64::MAX));
     assert_eq!(
         throttle.due(2000, Some(big)),
-        Some(Message::Damage(Totals::from((1, MAX_DAMAGE))))
+        Some(Message::Damage3(Totals::from((1, MAX_DAMAGE))))
     );
 }
 
@@ -54,7 +54,7 @@ fn throttle_sends_changes_at_most_once_a_second() {
     assert_eq!(throttle.wait_ms(0, Some(dealt(5))), 1);
     assert_eq!(
         throttle.due(0, Some(dealt(5))),
-        Some(Message::Damage(dealt(5)))
+        Some(Message::Damage3(dealt(5)))
     );
     assert_eq!(throttle.due(10, Some(dealt(5))), None);
     assert_eq!(throttle.wait_ms(10, Some(dealt(5))), 1000);
@@ -63,7 +63,7 @@ fn throttle_sends_changes_at_most_once_a_second() {
     assert_eq!(throttle.due(999, Some(dealt(12))), None);
     assert_eq!(
         throttle.due(1000, Some(dealt(12))),
-        Some(Message::Damage(dealt(12)))
+        Some(Message::Damage3(dealt(12)))
     );
     assert_eq!(throttle.due(5000, Some(dealt(12))), None);
     assert_eq!(throttle.wait_ms(5000, None), 1);
@@ -72,14 +72,14 @@ fn throttle_sends_changes_at_most_once_a_second() {
     assert_eq!(throttle.wait_ms(7000, None), 1000);
     assert_eq!(
         throttle.due(7000, Some(dealt(0))),
-        Some(Message::Damage(dealt(0)))
+        Some(Message::Damage3(dealt(0)))
     );
     assert_eq!(throttle.due(7500, None), None);
     assert_eq!(throttle.wait_ms(7500, None), 500);
     assert_eq!(throttle.due(8000, None), Some(Message::End));
     assert_eq!(
         throttle.due(9000, Some(dealt(u64::MAX))),
-        Some(Message::Damage(dealt(MAX_DAMAGE)))
+        Some(Message::Damage3(dealt(MAX_DAMAGE)))
     );
     assert_eq!(throttle.due(20000, Some(dealt(MAX_DAMAGE + 7))), None);
     let mut sent = 0;
@@ -92,6 +92,59 @@ fn throttle_sends_changes_at_most_once_a_second() {
         }
     }
     assert_eq!(sent, 10);
+}
+
+#[test]
+fn throttle_flushes_boss_end_immediately_and_supports_dmg2_downgrade() {
+    let mut throttle = Throttle::default();
+    let live = Totals {
+        dealt: 100,
+        taken: 10,
+        ..Totals::default()
+    };
+    assert_eq!(throttle.due(1000, Some(live)), Some(Message::Damage3(live)));
+    let spectating = Totals {
+        flags: proto::FLAG_SPECTATING,
+        ..live
+    };
+    assert_eq!(throttle.due(1100, Some(spectating)), None);
+    let bare_dead = Totals {
+        flags: proto::FLAG_IS_KILL,
+        ..live
+    };
+    assert_eq!(throttle.wait_ms(1150, Some(bare_dead)), 850);
+    assert_eq!(throttle.due(1150, Some(bare_dead)), None);
+    let kill = Totals {
+        boss_strike: 80,
+        boss_non_strike: 20,
+        flags: proto::FLAG_HAS_BOSS_TOTALS | proto::FLAG_IS_KILL,
+        ..live
+    };
+    assert_eq!(throttle.wait_ms(1200, Some(kill)), 1);
+    assert_eq!(throttle.due(1200, Some(kill)), Some(Message::Damage3(kill)));
+    let kill_again = Totals { dealt: 105, ..kill };
+    assert_eq!(throttle.wait_ms(1250, Some(kill_again)), 950);
+    assert_eq!(throttle.due(1250, Some(kill_again)), None);
+
+    let mut downgraded = Throttle {
+        downgrade_dmg2: true,
+        ..Throttle::default()
+    };
+    assert_eq!(downgraded.due(0, Some(live)), Some(Message::Damage(live)));
+    let v3_only = Totals {
+        max_dealt: 55,
+        boss_strike: 80,
+        flags: proto::FLAG_HAS_BOSS_TOTALS | proto::FLAG_SPECTATING,
+        class_id: 2,
+        ..live
+    };
+    assert_eq!(downgraded.wait_ms(2000, Some(v3_only)), 1000);
+    assert_eq!(downgraded.due(2000, Some(v3_only)), None);
+    let changed_life = Totals { life: 2, ..v3_only };
+    assert_eq!(
+        downgraded.due(2000, Some(changed_life)),
+        Some(Message::Damage(changed_life))
+    );
 }
 
 #[test]

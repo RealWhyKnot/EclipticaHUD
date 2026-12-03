@@ -23,6 +23,38 @@ pub(crate) fn is_player_summon(name: &str) -> bool {
     })
 }
 
+pub(crate) fn has_next_phase(raw_name: &str) -> bool {
+    let name = raw_name.trim();
+    let name = name.strip_suffix("(Clone)").unwrap_or(name).trim_end();
+    matches!(
+        name,
+        "Yuki"
+            | "Corus"
+            | "ConeHead"
+            | "AntKing"
+            | "Mephiel"
+            | "Bravera"
+            | "ManalyteAncient"
+            | "Gilgamesh"
+            | "GilgameshPhase2"
+            | "JimBringer"
+            | "JimBringerPhase2"
+    )
+}
+
+pub(crate) fn class_id(class: &str) -> u8 {
+    let trimmed = class.trim();
+    if trimmed.eq_ignore_ascii_case("Thaumaturge") {
+        1
+    } else if trimmed.eq_ignore_ascii_case("Spellhammer") {
+        2
+    } else if trimmed.eq_ignore_ascii_case("Gunmancer") {
+        3
+    } else {
+        0
+    }
+}
+
 fn known_boss(id: &str) -> Option<&'static str> {
     Some(match id {
         "DarkMouth" => "Darkmouth",
@@ -199,6 +231,46 @@ mod tests {
         ] {
             let once = readable(id);
             assert_eq!(readable(&once), once, "{id}");
+        }
+    }
+
+    #[test]
+    fn class_id_mapping() {
+        assert_eq!(class_id("Thaumaturge"), 1);
+        assert_eq!(class_id("  spellhammer "), 2);
+        assert_eq!(class_id("GUNMANCER"), 3);
+        assert_eq!(class_id("Unknown"), 0);
+        assert_eq!(class_id(""), 0);
+    }
+
+    #[test]
+    fn multi_phase_non_final_detection() {
+        for boss in [
+            "Yuki",
+            "Corus",
+            "ConeHead",
+            "AntKing",
+            "Mephiel",
+            "Bravera",
+            "ManalyteAncient",
+            "Gilgamesh",
+            "GilgameshPhase2",
+            "JimBringer",
+            "JimBringerPhase2",
+            "Yuki(Clone)",
+        ] {
+            assert!(has_next_phase(boss), "{boss}");
+        }
+        for boss in [
+            "YukiPhase2",
+            "GilgameshPhase3",
+            "JimBringerPhase3",
+            "Kakarot",
+            "Nan",
+            "Hakli",
+            "",
+        ] {
+            assert!(!has_next_phase(boss), "{boss}");
         }
     }
 }

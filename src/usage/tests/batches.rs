@@ -3,18 +3,45 @@ use super::*;
 #[test]
 fn shared_fights_go_last_without_names() {
     let mut database = fresh();
-    database.save_party(&party(
-        base(),
-        &[
-            ("Lena", false, 1_284_310, 4120),
-            ("WhyKnot", true, 902_115, 18_904),
+    database.save_party(&PartyRecord {
+        stage_here: 6,
+        stage: "GMBigcity".into(),
+        adds: 4,
+        outcome: 1,
+        world_ver: 54,
+        session_id: 4242,
+        rows: vec![
+            SavedRow {
+                name: "Lena".into(),
+                is_local_player: false,
+                dealt: 1_284_310,
+                taken: 4120,
+                boss_strike: 1_000_000,
+                boss_non_strike: 284_310,
+                max_dealt: 555,
+                flags: 3,
+                class_id: 1,
+            },
+            SavedRow {
+                name: "WhyKnot".into(),
+                is_local_player: true,
+                dealt: 902_115,
+                taken: 18_904,
+                boss_strike: 800_000,
+                boss_non_strike: 102_115,
+                max_dealt: 999,
+                flags: 3,
+                class_id: 2,
+            },
         ],
-    ));
+        ..party(base(), &[])
+    });
     database.save_party(&party(base() + 500, &[]));
     let batch = build(&database, "1", MAX_TEXT).unwrap();
     assert_eq!(
         body(&batch.text),
-        "0\tparty\t1\t1792749600\tHakli\t0.3\t194\t1\t7\t1284310:4120:P1,902115:18904:you\n"
+        "0\tparty\t1\t1792749600\tHakli\t0.3\t194\t1\t7\t1284310:4120:P1,902115:18904:you\n\
+         0\tparty_meta\t1\t1792749600\tHakli\t0.3\t6\t7\tGMBigcity\t4\t1\t54\t4242\t1000000:284310:555:3:1:P1,800000:102115:999:3:2:you\n"
     );
     assert_eq!(
         batch.cursors,
@@ -26,13 +53,29 @@ fn shared_fights_go_last_without_names() {
     let batch = build(&database, "1", MAX_TEXT).unwrap();
     assert_eq!(
         body(&batch.text),
-        "0\tparty\t3\t1792749600\tHakli\t0.3\t194\t1\t7\t1300000:4200:P1\n"
+        "0\tparty\t3\t1792749600\tHakli\t0.3\t194\t1\t7\t1300000:4200:P1\n\
+         0\tparty_meta\t3\t1792749600\tHakli\t0.3\t0\t7\t\t0\t0\t0\t0\t0:0:0:0:0:P1\n"
     );
     assert!(database.usage_commit(&batch.cursors));
     let many: Vec<(&str, bool, u64, u64)> = (0..100).map(|_| ("x", false, 1, 1)).collect();
     database.save_party(&party(base() + 600, &many));
     let batch = build(&database, "1", MAX_TEXT).unwrap();
-    assert_eq!(body(&batch.text).matches(':').count(), MAX_ROWS * 2);
+    let got = body(&batch.text);
+    for line in got.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        assert!(fields.len() <= 32, "{line}");
+        for field in fields {
+            assert!(field.len() <= 4096, "field len {}", field.len());
+        }
+    }
+    assert_eq!(
+        got.lines().next().unwrap().matches(':').count(),
+        MAX_ROWS * 2
+    );
+    assert_eq!(
+        got.lines().nth(1).unwrap().matches(':').count(),
+        MAX_ROWS * 5
+    );
 }
 
 #[test]
@@ -201,4 +244,58 @@ fn usage_url_swaps_the_path() {
         (url.is_secure, url.port, url.path.as_str()),
         (false, 8080, "/usage")
     );
+}
+
+#[test]
+fn party_meta_aligns_labels_and_scrubs_stage_names() {
+    let mut database = fresh();
+    add(
+        &mut database,
+        LOG,
+        &[
+            "User Authenticated: WhyKnot (usr_11111111-2222-3333-4444-555555555555)",
+            "[Behaviour] OnPlayerJoined Lena (usr_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)",
+        ],
+    );
+    let first = build(&database, "1", MAX_TEXT).unwrap();
+    assert!(database.usage_commit(&first.cursors));
+    database.save_party(&PartyRecord {
+        stage: "Lena's Stage".into(),
+        rows: vec![
+            SavedRow {
+                name: "WhyKnot".into(),
+                is_local_player: true,
+                dealt: 500,
+                taken: 10,
+                boss_strike: 400,
+                boss_non_strike: 100,
+                max_dealt: 80,
+                flags: 1,
+                class_id: 3,
+            },
+            SavedRow {
+                name: "Lena".into(),
+                is_local_player: false,
+                dealt: 700,
+                taken: 20,
+                boss_strike: 600,
+                boss_non_strike: 100,
+                max_dealt: 90,
+                flags: 3,
+                class_id: 1,
+            },
+        ],
+        ..party(base() + 10, &[])
+    });
+    let batch = build(&database, "1", MAX_TEXT).unwrap();
+    let got = body(&batch.text);
+    assert!(!got.contains("Lena") && !got.contains("WhyKnot") && !got.contains("usr_"));
+    let lines: Vec<&str> = got.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].ends_with("\t500:10:you,700:20:P1"), "{got}");
+    assert!(
+        lines[1].ends_with("\t400:100:80:1:3:you,600:100:90:3:1:P1"),
+        "{got}"
+    );
+    assert!(lines[1].contains("\tP1's Stage\t"), "{got}");
 }

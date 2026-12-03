@@ -2,10 +2,12 @@ use crate::game::event::{Event, parse_message, split_line};
 use crate::game::run::{
     BossFight, KillSummary, Run, Split, StageStats, TakenEntry, Tally, TargetEntry, base_name,
 };
+use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 
 mod apply;
 mod catchup;
+mod meta;
 
 pub(crate) use catchup::{MAX_MARKS, Mark, Summary};
 
@@ -57,6 +59,13 @@ struct Seen {
     has_pool_reset: bool,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum SessionOrigin {
+    #[default]
+    Fresh,
+    Rejoin,
+}
+
 #[derive(Default)]
 struct Dying {
     is_cursed: bool,
@@ -64,8 +73,32 @@ struct Dying {
 }
 
 #[derive(Default)]
+pub(crate) struct KeptLines<'a> {
+    pending: Option<String>,
+    current: Option<Cow<'a, str>>,
+}
+
+impl KeptLines<'_> {
+    #[cfg(test)]
+    pub(crate) fn is_any(&self) -> bool {
+        self.pending.is_some() || self.current.is_some()
+    }
+
+    pub(crate) fn push_to(self, timestamp: u64, out: &mut Vec<(u64, String)>) {
+        if let Some(meta) = self.pending {
+            out.push((timestamp, meta));
+        }
+        if let Some(line) = self.current {
+            out.push((timestamp, line.into_owned()));
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct GameState {
     bosses: HashSet<String>,
+    enemy_names: HashSet<String>,
+    stage_active_owners: HashSet<String>,
     pub mode: Mode,
     pub stage: String,
     pub progress: f32,
@@ -80,6 +113,15 @@ pub(crate) struct GameState {
     pub me_user_id: Option<String>,
     pub roster: Vec<(String, String)>,
     pub roster_sequence: u64,
+    pub stage_roster: usize,
+    pub fight_roster: usize,
+    pub is_spectating: bool,
+    pub session_id: Option<u64>,
+    session_origin: SessionOrigin,
+    pub world_version: u32,
+    pub world_updated: String,
+    pub world_label: String,
+    pending_world_meta: Option<String>,
     pub history: VecDeque<TargetEntry>,
     pub targets_total: u64,
     pub taken: VecDeque<TakenEntry>,
@@ -87,7 +129,9 @@ pub(crate) struct GameState {
     pub fight_taken: u64,
     pub fight_hits: u32,
     pub fight_max_hit: u64,
+    pub fight_max_dealt: u32,
     pub fight_attacks: Vec<Tally>,
+    pending_end_totals: Option<crate::relay::proto::Totals>,
     taken_hits: VecDeque<(u64, u64)>,
     pub last_kill: Option<KillSummary>,
     pub runs: Vec<Run>,
@@ -131,6 +175,9 @@ impl GameState {
             self.last_kill = None;
             self.runs.push(Run {
                 start_timestamp: timestamp,
+                session_id: self.session_id,
+                was_rejoin: self.session_origin == SessionOrigin::Rejoin,
+                world_version: self.world_version,
                 ..Default::default()
             });
         }
@@ -251,10 +298,35 @@ impl GameState {
         self.feed_kept(raw).map(|(timestamp, _)| timestamp)
     }
 
-    pub(crate) fn feed_kept(&mut self, raw: &str) -> Option<(u64, Option<usize>)> {
-        let line = split_line(raw)?;
-        let kept = self.feed_message(line.timestamp, line.message);
-        Some((line.timestamp, kept.then(|| raw.len() - line.message.len())))
+    pub(crate) fn feed_kept<'a>(&mut self, raw: &'a str) -> Option<(u64, KeptLines<'a>)> {
+        if let Some(line) = split_line(raw) {
+            let pending = self.pending_world_meta.take();
+            if let Some(ref meta) = pending {
+                self.feed_message(line.timestamp, meta);
+            }
+            let kept = self.feed_message(line.timestamp, line.message);
+            return Some((
+                line.timestamp,
+                KeptLines {
+                    pending,
+                    current: kept.then_some(Cow::Borrowed(line.message)),
+                },
+            ));
+        }
+        let meta = crate::game::world_meta::parse_line(raw)?;
+        if self.last_timestamp > 0 {
+            let timestamp = self.last_timestamp;
+            self.feed_message(timestamp, &meta);
+            return Some((
+                timestamp,
+                KeptLines {
+                    pending: None,
+                    current: Some(Cow::Owned(meta)),
+                },
+            ));
+        }
+        self.pending_world_meta = Some(meta);
+        None
     }
 
     pub(crate) fn feed_message(&mut self, timestamp: u64, message: &str) -> bool {

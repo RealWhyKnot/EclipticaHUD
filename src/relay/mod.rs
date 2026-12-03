@@ -219,13 +219,45 @@ impl Backoff {
 pub(crate) struct Throttle {
     sent: Option<Totals>,
     at: Option<u64>,
+    pub downgrade_dmg2: bool,
+}
+
+fn same_sent(sent: Option<Totals>, next: Option<Totals>, downgrade_dmg2: bool) -> bool {
+    match (sent, next) {
+        (None, None) => true,
+        (Some(previous), Some(current)) if downgrade_dmg2 => {
+            (previous.dealt, previous.taken, previous.life)
+                == (current.dealt, current.taken, current.life)
+        }
+        (Some(previous), Some(current)) => previous == current,
+        _ => false,
+    }
+}
+
+fn end_flags(totals: Option<Totals>) -> u8 {
+    totals.map_or(0, |value| value.flags & proto::BOSS_END_FLAGS)
 }
 
 impl Throttle {
+    pub(crate) fn new(downgrade_dmg2: bool) -> Self {
+        Throttle {
+            downgrade_dmg2,
+            ..Throttle::default()
+        }
+    }
+
+    pub(crate) fn is_already_sent(&self, damage: Option<Totals>) -> bool {
+        same_sent(self.sent, damage.map(Totals::capped), self.downgrade_dmg2)
+    }
+
     pub(crate) fn due(&mut self, now_ms: u64, damage: Option<Totals>) -> Option<Message> {
         let capped = damage.map(Totals::capped);
-        if self.sent == capped
-            || self
+        if same_sent(self.sent, capped, self.downgrade_dmg2) {
+            return None;
+        }
+        let is_urgent = !self.downgrade_dmg2 && (end_flags(capped) & !end_flags(self.sent)) != 0;
+        if !is_urgent
+            && self
                 .at
                 .is_some_and(|sent_at| now_ms < sent_at + SEND_GAP_MS)
         {
@@ -233,11 +265,19 @@ impl Throttle {
         }
         self.sent = capped;
         self.at = Some(now_ms);
-        Some(capped.map_or(Message::End, Message::Damage))
+        Some(match capped {
+            None => Message::End,
+            Some(totals) if self.downgrade_dmg2 => Message::Damage(totals),
+            Some(totals) => Message::Damage3(totals),
+        })
     }
 
     pub(crate) fn wait_ms(&self, now_ms: u64, damage: Option<Totals>) -> u64 {
-        let is_pending = self.sent != damage.map(Totals::capped);
+        let capped = damage.map(Totals::capped);
+        let is_pending = !same_sent(self.sent, capped, self.downgrade_dmg2);
+        if is_pending && !self.downgrade_dmg2 && (end_flags(capped) & !end_flags(self.sent)) != 0 {
+            return 1;
+        }
         match (is_pending, self.at) {
             (true, Some(sent_at)) => (sent_at + SEND_GAP_MS).saturating_sub(now_ms).max(1),
             (true, None) => 1,
@@ -336,6 +376,7 @@ pub(crate) struct Snapshot {
 struct Shared {
     want: Option<Want>,
     damage: Option<Totals>,
+    pending_end: Option<Totals>,
     is_running: bool,
     link: Link,
     session: u64,
@@ -349,6 +390,7 @@ impl Shared {
         self.session += 1;
         self.snapshots.clear();
         self.runs.clear();
+        self.pending_end = None;
     }
 }
 
@@ -393,6 +435,7 @@ impl Hub {
             shared: Mutex::new(Shared {
                 want: None,
                 damage: None,
+                pending_end: None,
                 is_running: false,
                 link: Link::Off,
                 session: 0,
@@ -413,6 +456,14 @@ impl Hub {
     pub(crate) fn sync(&'static self, want: Option<Want>, damage: Option<Totals>) {
         let mut state = self.lock();
         let has_changed = state.want != want || state.damage != damage;
+        if state.want != want {
+            state.pending_end = None;
+        } else if damage.is_none()
+            && let Some(previous) = state.damage
+            && previous.flags & (proto::BOSS_END_FLAGS | proto::FLAG_IS_KILL) != 0
+        {
+            state.pending_end = Some(previous);
+        }
         state.want = want;
         state.damage = damage;
         if state.want.is_some() && !state.is_running {

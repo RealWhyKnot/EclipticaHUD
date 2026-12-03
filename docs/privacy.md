@@ -6,7 +6,7 @@ EclipticaHUD reads your VRChat log on your PC. Nothing leaves your PC unless you
 
 Turn it on from the party window (the button next to settings). It's off by default.
 
-During a boss fight the HUD sends your damage dealt and taken at most once a second, along with hashes of the instance and your VRChat user ID. Names come from each player's own log, and the server keeps nothing on disk.
+During a boss fight the HUD sends your damage dealt and taken, boss-only damage, biggest hit dealt, fight status, and class about once a second, plus once right when a fight ends, along with hashes of the instance and your VRChat user ID. Names come from each player's own log, and the server keeps nothing on disk.
 
 It also sends the stages and bosses of your current run and when each one started and ended. If you join partway through a run, the HUD fills in the stages and bosses you missed from players who share, and the run line says "syncing with party" until it has them. That history only shows for the current run and isn't saved.
 
@@ -17,7 +17,7 @@ The HUD asks once whether you want to share fight data, and it stays off unless 
 With it on, the HUD sends the Ecliptica lines it reads from your log about every ten minutes, to help improve the HUD. That includes:
 
 - boss and enemy names, stages, the damage you dealt and took and what hit you
-- the player count, the world ID, the instance number and the HUD version
+- the player count, how many players were in the stage when it started, spectator status, the world ID, world version and Ecliptica version, the random per-run game session ID used to group teammates in the same run, the instance number and the HUD version
 - the run, fight and stage totals the HUD works out from those lines
 - saved shared fights, as numbers with no names attached
 

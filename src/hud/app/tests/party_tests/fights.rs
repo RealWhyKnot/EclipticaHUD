@@ -64,6 +64,8 @@ fn finished_shared_fights_are_saved_and_paged() {
         "09:14:00",
         "Boss Kakarot dead, personal damage dealt: ",
     );
+    feed(&mut app, "09:14:00", "STRIKE DMG: 100");
+    feed(&mut app, "09:14:00", "NON-STRIKE DMG: 0");
     step(&mut app, &[("usr_a", 320), ("usr_me", 100)]);
     assert_eq!(count(&app), 1);
     step(&mut app, &[("usr_a", 340), ("usr_me", 100)]);
@@ -196,6 +198,7 @@ fn a_wiped_fight_is_saved_as_not_down() {
     let record = database.party_page(0, 0).unwrap();
     assert_eq!(record.boss, "Pandora");
     assert!(!record.is_down);
+    assert_eq!(record.outcome, 2);
     assert_eq!(record.secs, 380);
     assert_eq!(record.rows[0].dealt, 900);
     app.party_step(
@@ -374,6 +377,8 @@ fn rows_clear_at_the_next_fight_and_reset_on_a_new_room() {
         "09:13:30",
         "Boss Kakarot dead, personal damage dealt: ",
     );
+    feed(&mut app, "09:13:30", "STRIKE DMG: 100");
+    feed(&mut app, "09:13:30", "NON-STRIKE DMG: 0");
     step_with(&mut app, start, &want, 1, &[]);
     assert_eq!(rows(&app), [gone("Bob", 300), mine(100)]);
     let fight = app.party.pane().fight.clone().unwrap();
@@ -420,4 +425,67 @@ fn rows_clear_at_the_next_fight_and_reset_on_a_new_room() {
         &[("usr_c", 8), ("usr_b", 50)],
     );
     assert_eq!(rows(&app), [there("Cara", 8)]);
+}
+
+#[test]
+fn here_and_stage_here_freeze_at_fight_start_across_post_kill_leaves() {
+    let (mut app, want) = party_app();
+    app.set_history(crate::history::History::in_memory());
+    feed(
+        &mut app,
+        "09:12:45",
+        "[Behaviour] OnPlayerJoined Bob (usr_b)",
+    );
+    feed(
+        &mut app,
+        "09:12:50",
+        "ECLIPTICA - now in stage: Stage_Forest on phase: 0.2 as class: Spellhammer",
+    );
+    feed(
+        &mut app,
+        "09:12:55",
+        "[Behaviour] OnPlayerJoined Cara (usr_c)",
+    );
+    feed(
+        &mut app,
+        "09:13:00",
+        "ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.2",
+    );
+    let start = Instant::now();
+    let step = |app: &mut App, entries: &[(&str, u64)]| {
+        let snapshot = party_snapshot(start, &want, entries);
+        app.party_step(
+            start,
+            Some(&want),
+            Some(poll(Link::Connected, 1, vec![snapshot])),
+        );
+    };
+    step(&mut app, &[("usr_a", 300), ("usr_me", 100)]);
+    assert_eq!(app.party.pane().present_count, 4);
+    feed(
+        &mut app,
+        "09:14:00",
+        "Boss Kakarot dead, personal damage dealt: ",
+    );
+    feed(&mut app, "09:14:00", "STRIKE DMG: 100");
+    feed(&mut app, "09:14:00", "NON-STRIKE DMG: 0");
+    feed(
+        &mut app,
+        "09:14:05",
+        "[Behaviour] OnPlayerLeft Cara (usr_c)",
+    );
+    feed(&mut app, "09:14:06", "[Behaviour] OnPlayerLeft Bob (usr_b)");
+    step(&mut app, &[("usr_a", 320), ("usr_me", 100)]);
+    assert_eq!(app.party.pane().present_count, 4);
+    let record = app
+        .archive
+        .database
+        .as_ref()
+        .unwrap()
+        .party_page(0, 0)
+        .unwrap();
+    assert_eq!(record.present_count, 4);
+    assert_eq!(record.stage_here, 3);
+    assert_eq!(record.outcome, 1);
+    assert!(record.is_down);
 }

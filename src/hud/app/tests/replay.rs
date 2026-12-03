@@ -192,7 +192,7 @@ fn live_log_is_archived_as_it_is_read() {
             .filter(|log_line| {
                 fresh_state
                     .feed_kept(log_line)
-                    .is_some_and(|(_, kept_line)| kept_line.is_some())
+                    .is_some_and(|(_, lines)| lines.is_any())
             })
             .count(),
     );
@@ -211,11 +211,9 @@ fn real_logs_replay_the_same() {
         let mut end = 0;
         let started = std::time::Instant::now();
         crate::vrchat::log::read_lines(&path, |line| {
-            if let Some((timestamp, keep)) = whole.feed_kept(line) {
+            if let Some((timestamp, lines)) = whole.feed_kept(line) {
                 end = end.max(timestamp);
-                if let Some(at) = keep {
-                    kept.push((timestamp, line[at..].to_string()));
-                }
+                lines.push_to(timestamp, &mut kept);
             }
         })
         .unwrap();
@@ -265,11 +263,9 @@ fn many_sessions_load_cost() {
     let mut kept = Vec::new();
     let mut end = 0;
     crate::vrchat::log::read_lines(&path, |line| {
-        if let Some((timestamp, keep)) = probe.feed_kept(line) {
+        if let Some((timestamp, lines)) = probe.feed_kept(line) {
             end = end.max(timestamp);
-            if let Some(at) = keep {
-                kept.push((timestamp, line[at..].to_string()));
-            }
+            lines.push_to(timestamp, &mut kept);
         }
     })
     .unwrap();
@@ -363,4 +359,67 @@ fn board_delete_needs_a_second_click() {
     assert!(app.board_armed.is_none());
     assert!(crate::board::IS_DELETING.load(std::sync::atomic::Ordering::Relaxed));
     assert!(!app.is_hit_enabled(Hit::BoardDelete));
+}
+
+#[test]
+fn world_meta_handles_pending_and_attached_timestamps_with_archive_resume() {
+    let directory = temporary_logs("world_meta_archive");
+    let log_name = "output_log_2026-11-02_22-26-00.txt";
+    let meta_json = r#"{{"world":{{"description":"v0․61（playtest）","name":"Ecliptica - Demo Playtest","updated_at":"2026-11-02T22:26:02.207Z","version":54}},"worldId":"wrld_0fb88df3-2057-4c2f-8e06-e948864378fd"}}"#;
+    let first_part = format!(
+        "{meta_json}\n\
+         2026.11.02 22:26:05 Debug      -  [Behaviour] Entering Room: Ecliptica - Demo Playtest\n\
+         2026.11.02 22:26:06 Debug      -  ECLIPTICA - now in stage: Stage_Forest on phase: 0 as class: Thaumaturge\n"
+    );
+    std::fs::write(directory.join(log_name), &first_part).unwrap();
+
+    let mut old_kept = Vec::new();
+    let mut probe = GameState::default();
+    for line in first_part.lines() {
+        if let Some((timestamp, lines)) = probe.feed_kept(line) {
+            let mut batch = Vec::new();
+            lines.push_to(timestamp, &mut batch);
+            for (ts, message) in batch {
+                if !message.starts_with("ECLIPTICA_META ") {
+                    old_kept.push((ts, message));
+                }
+            }
+        }
+    }
+    let mut database = crate::history::History::in_memory().unwrap();
+    database.archive(log_name, 0, &old_kept, old_kept.last().unwrap().0);
+    database.forget_skew();
+
+    let mut app = App::new(96);
+    app.set_history(Some(database));
+    app.watch = LogWatch::for_directory(directory.clone());
+    app.tick();
+    assert_eq!(app.game_state.world_version, 54);
+    assert_eq!(app.game_state.world_label, "v0.61");
+    assert_eq!(app.game_state.world_updated, "2026-11-02T22:26:02.207Z");
+
+    let second_meta = r#"{{"world":{{"description":"v0․62","name":"Ecliptica - Demo Playtest","updated_at":"2026-11-03T00:00:00Z","version":55}},"worldId":"wrld_0fb88df3-2057-4c2f-8e06-e948864378fd"}}"#;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(directory.join(log_name))
+        .unwrap()
+        .write_all(format!("{second_meta}\n").as_bytes())
+        .unwrap();
+    app.tick();
+    assert_eq!(app.game_state.world_version, 55);
+    assert_eq!(app.game_state.world_label, "v0.62");
+
+    let mut replayed = Vec::new();
+    app.archive
+        .database
+        .as_ref()
+        .unwrap()
+        .replay(log_name, |ts, msg| replayed.push((ts, msg.to_string())));
+    assert!(
+        replayed
+            .iter()
+            .any(|(_, m)| m == "ECLIPTICA_META version=55 updated=2026-11-03T00:00:00Z label=v0.62")
+    );
+    assert_eq!(replayed.len(), old_kept.len() + 1);
+    std::fs::remove_dir_all(&directory).unwrap();
 }

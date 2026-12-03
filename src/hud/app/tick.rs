@@ -208,11 +208,9 @@ impl App {
         let mut newest = 0u64;
         let mut kept = Vec::new();
         let has_rotated = self.watch.poll(|line| {
-            if let Some((timestamp, keep)) = game_state.feed_kept(line) {
+            if let Some((timestamp, lines)) = game_state.feed_kept(line) {
                 newest = newest.max(timestamp);
-                if let Some(at) = keep {
-                    kept.push((timestamp, line[at..].to_string()));
-                }
+                lines.push_to(timestamp, &mut kept);
             }
         });
         let watch = &self.watch;

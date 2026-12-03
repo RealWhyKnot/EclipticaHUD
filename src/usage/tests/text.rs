@@ -198,3 +198,115 @@ fn a_closed_log_ends_its_open_run() {
     assert!(database.usage_commit(&next.cursors));
     assert!(build(&database, "1", MAX_TEXT).is_none());
 }
+
+#[test]
+fn players_baseline_is_emitted_once_on_from_gt_zero() {
+    let mut database = fresh();
+    add(
+        &mut database,
+        LOG,
+        &[
+            ENTER,
+            "[Behaviour] Joining wrld_4cf01f21-5c2a-4c7b-8a0a-0123456789ab:98765~region(us)",
+            "[Behaviour] OnPlayerJoined WhyKnot (usr_11111111-2222-3333-4444-555555555555)",
+            "[Behaviour] OnPlayerJoined Lena (usr_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)",
+            "[Behaviour] OnPlayerJoined Al (usr_ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee)",
+        ],
+    );
+    let first = build(&database, "1", MAX_TEXT).unwrap();
+    assert!(database.usage_commit(&first.cursors));
+    add(
+        &mut database,
+        LOG,
+        &["Dealing 10 STRIKE damage", "Dealing 20 STRIKE damage"],
+    );
+    let next = build(&database, "1", MAX_TEXT).unwrap();
+    let got = body(&next.text);
+    assert_eq!(
+        got,
+        "0\tlog\th\t5\n0\tdealt\t10\t1\n0\tplayers\t3\n1\tdealt\t20\t1\n"
+    );
+}
+
+#[test]
+fn world_meta_spectator_and_rich_fight_end_pass_v2_limits() {
+    let mut database = fresh();
+    add(
+        &mut database,
+        LOG,
+        &[
+            "User Authenticated: WhyKnot (usr_11111111-2222-3333-4444-555555555555)",
+            "ECLIPTICA_META version=54 updated=2026-11-02T22:26:02.207Z label=v0.61",
+            ENTER,
+            "[Behaviour] Joining wrld_4cf01f21-5c2a-4c7b-8a0a-0123456789ab:98765~region(us)",
+            "[Behaviour] OnPlayerJoined WhyKnot (usr_11111111-2222-3333-4444-555555555555)",
+            "[Behaviour] OnPlayerJoined Lena (usr_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee)",
+            "ECLIPTICA MASTER Setting SESSION ID to 777",
+            "ECLIPTICA successfully loaded SESSION data",
+            "ECLIPTICA - now in stage: Stage_GMBigcity on phase: 0.25 as class: Gunmancer",
+            "[LocalizationHandler] Key \"e_new_mob\"",
+            "[LocalizationHandler] Key \"e_new_mob\"",
+            "[LocalizationHandler] Key \"upg_new_card\"",
+            "[LocalizationHandler] Key \"upg_new_card\"",
+            "ECLIPTICA - now fighting boss: Hakli(Clone) on phase: 0.5",
+            "ownership of EnemyController (1) transferred to WhyKnot",
+            "Initializing Enemy POOL ID0 as ENEMY ID 1",
+            "Initializing Enemy POOL ID1 as ENEMY ID 87",
+            "Initializing Enemy POOL ID2 as ENEMY ID 17",
+            "[Behaviour] OnPlayerJoined Al (usr_ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee)",
+            "specytaty imput",
+            "Boss Hakli dead, personal damage dealt: ",
+            "STRIKE DMG: 100",
+            "NON-STRIKE DMG: 25",
+            "ECLIPTICA - now in lobby",
+            ENTER,
+            "[LocalizationHandler] Key \"e_new_mob\"",
+        ],
+    );
+    let batch = build(&database, "1", MAX_TEXT).unwrap();
+    let got = body(&batch.text);
+    assert!(
+        got.contains("\tworld_meta\t54\t2026-11-02T22:26:02.207Z\tv0.61\n"),
+        "{got}"
+    );
+    assert!(got.contains("\tspectator\n"), "{got}");
+    assert_eq!(got.matches("[LocalizationHandler]").count(), 0, "{got}");
+    let fight_end = got
+        .lines()
+        .find(|line| line.contains("\tfight_end\t"))
+        .unwrap();
+    let fields: Vec<&str> = fight_end.split('\t').collect();
+    assert_eq!(fields.len(), 30, "{fight_end}");
+    assert_eq!(
+        &fields[14..],
+        &[
+            "0.500000",
+            "GMBigcity",
+            "1",
+            "Gunmancer",
+            "2",
+            "2",
+            "1",
+            "1",
+            "1",
+            "0",
+            "54",
+            "777",
+            "1",
+            "5",
+            "0",
+            "0",
+        ]
+    );
+    for line in batch.text.lines() {
+        assert!(!line.chars().any(|c| c.is_control() && c != '\t'), "{line}");
+        let line_fields: Vec<&str> = line.split('\t').collect();
+        assert!(line_fields.len() <= 32, "{line}");
+        for field in line_fields {
+            assert!(field.chars().count() <= 4096, "{line}");
+        }
+    }
+    for banned in ["WhyKnot", "Lena", "Al", "usr_"] {
+        assert!(!batch.text.contains(banned), "{banned}");
+    }
+}

@@ -31,8 +31,10 @@ fn record(at: u64, names: &[(&str, bool, u64, u64)]) -> PartyRecord {
                 is_local_player,
                 dealt,
                 taken,
+                ..Default::default()
             })
             .collect(),
+        ..Default::default()
     }
 }
 
@@ -260,7 +262,7 @@ fn an_older_build_opening_the_file_leaves_it_working() {
             .query_row(sql, [], |row| row.get::<_, i64>(0))
             .unwrap()
     };
-    assert_eq!(count("PRAGMA user_version"), 3);
+    assert_eq!(count("PRAGMA user_version"), 4);
     assert_eq!(count("SELECT COUNT(*) FROM party_saves"), 3);
     assert_eq!(count("SELECT COUNT(*) FROM logs WHERE skew IS NOT NULL"), 0);
     let cursor = history.usage_cursors()["#party"];
@@ -382,5 +384,98 @@ fn wal_is_capped_and_truncated() {
     assert_eq!(wal_size(&path), 0);
     assert_eq!(other.stored("c"), 3 * 400);
     drop(other);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn v3_migrates_to_v4_idempotently_and_preserves_pre_v4_rows() {
+    let directory = std::env::temp_dir().join(format!("ehud-v4-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("history.db");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE logs (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, end_ts INTEGER NOT NULL DEFAULT 0, skew INTEGER);
+             CREATE TABLE msgs (id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE);
+             CREATE TABLE lines (log INTEGER NOT NULL, n INTEGER NOT NULL, ts INTEGER NOT NULL, msg INTEGER NOT NULL, PRIMARY KEY (log, n)) WITHOUT ROWID;
+             CREATE TABLE party_fights (at INTEGER PRIMARY KEY, boss TEXT NOT NULL, progress REAL NOT NULL, secs INTEGER NOT NULL, down INTEGER NOT NULL, here INTEGER NOT NULL);
+             CREATE TABLE party_rows (at INTEGER NOT NULL, slot INTEGER NOT NULL, name TEXT NOT NULL, you INTEGER NOT NULL, dealt INTEGER NOT NULL, taken INTEGER NOT NULL, PRIMARY KEY (at, slot)) WITHOUT ROWID;
+             CREATE TABLE usage_cursor (name TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID;
+             CREATE TABLE usage_floor (name TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID;
+             CREATE TABLE party_saves (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL);
+             CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+             INSERT INTO logs (name, end_ts, skew) VALUES ('log1', 100, 0);
+             INSERT INTO meta (key, value) VALUES ('schema', '3');
+             INSERT INTO party_fights (at, boss, progress, secs, down, here) VALUES (500, 'Kakarot', 0.4, 77, 1, 4);
+             INSERT INTO party_rows (at, slot, name, you, dealt, taken) VALUES (500, 0, 'Me', 1, 900, 12);
+             INSERT INTO party_saves (at) VALUES (500);
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+    }
+    let mut history = History::open(&path).unwrap();
+    let version: i64 = history
+        .database
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 4);
+    let skew: Option<i64> = history
+        .database
+        .query_row("SELECT skew FROM logs WHERE name = 'log1'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(skew, None);
+    let old = history.party_page(0, 0).unwrap();
+    assert_eq!(
+        (old.boss.as_str(), old.is_down, old.present_count),
+        ("Kakarot", true, 4)
+    );
+    assert_eq!(
+        (
+            old.stage_here,
+            old.adds,
+            old.outcome,
+            old.world_ver,
+            old.session_id
+        ),
+        (0, 0, 0, 0, 0)
+    );
+    assert_eq!(old.rows[0].boss_strike, 0);
+    let v4 = PartyRecord {
+        at: 600,
+        boss: "Hakli".into(),
+        progress: 0.75,
+        secs: 120,
+        is_down: false,
+        present_count: 5,
+        stage_here: 4,
+        stage: "GMBigcity".into(),
+        adds: 3,
+        outcome: 2,
+        world_ver: 54,
+        session_id: 999,
+        rows: vec![SavedRow {
+            name: "Alice".into(),
+            is_local_player: false,
+            dealt: 1000,
+            taken: 50,
+            boss_strike: 700,
+            boss_non_strike: 100,
+            max_dealt: 45,
+            flags: 5,
+            class_id: 2,
+        }],
+    };
+    history.save_party(&v4);
+    assert_eq!(history.party_page(0, 0).unwrap(), v4);
+    let saved = history.party_saved_after(1, 10);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].1, v4);
+    drop(history);
+    let reopened = History::open(&path).unwrap();
+    assert_eq!(reopened.party_page(0, 0).unwrap(), v4);
+    drop(reopened);
     let _ = std::fs::remove_dir_all(&directory);
 }

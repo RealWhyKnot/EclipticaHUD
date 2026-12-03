@@ -265,3 +265,206 @@ fn intermission_closes_the_fight() {
     );
     assert_eq!(game_state.runs[0].fights[0].end_timestamp, Some(timestamp));
 }
+
+#[test]
+fn rich_boss_context_spectator_and_rejoin_signals() {
+    let mut game_state = GameState::default();
+    feed_at(
+        &mut game_state,
+        "09:09:50",
+        "[Behaviour] Entering Room: Ecliptica - Demo Playtest",
+    );
+    feed_at(
+        &mut game_state,
+        "09:09:51",
+        "[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:12345~region(us)",
+    );
+    feed_at(
+        &mut game_state,
+        "09:09:52",
+        "[Behaviour] OnPlayerJoined Alice (usr_a)",
+    );
+    feed_at(
+        &mut game_state,
+        "09:09:53",
+        "[Behaviour] OnPlayerJoined Bob (usr_b)",
+    );
+    feed_at(
+        &mut game_state,
+        "09:09:54",
+        "ECLIPTICA MASTER Setting SESSION ID to 888",
+    );
+    feed_at(
+        &mut game_state,
+        "09:09:55",
+        "ECLIPTICA successfully loaded SESSION data",
+    );
+    feed_at(&mut game_state, "09:10:00", HALL);
+    feed_at(
+        &mut game_state,
+        "09:10:05",
+        "[Behaviour] OnPlayerJoined Cara (usr_c)",
+    );
+    feed_at(
+        &mut game_state,
+        "09:10:10",
+        "ECLIPTICA - now fighting boss: Nan(Clone) on phase: 0.45",
+    );
+    assert!((game_state.progress - 0.45).abs() < 1e-6);
+    feed_at(&mut game_state, "09:10:11", "specytaty imput");
+    assert!(game_state.is_spectating);
+    feed_at(
+        &mut game_state,
+        "09:10:12",
+        "ownership of EnemyController_01 transferred to Alice",
+    );
+    feed_at(
+        &mut game_state,
+        "09:10:13",
+        "ownership of Nan transferred to Bob",
+    );
+    feed_at(
+        &mut game_state,
+        "09:10:14",
+        "Initializing Enemy POOL ID0 as ENEMY ID 12",
+    );
+    feed_at(
+        &mut game_state,
+        "09:10:15",
+        "Initializing Enemy POOL ID1 as ENEMY ID 87",
+    );
+    feed_at(
+        &mut game_state,
+        "09:10:16",
+        "Initializing Enemy POOL ID2 as ENEMY ID 90",
+    );
+    feed_at(
+        &mut game_state,
+        "09:10:17",
+        "Initializing Enemy POOL ID3 as ENEMY ID 42",
+    );
+    feed_at(
+        &mut game_state,
+        "09:10:18",
+        "[Behaviour] OnPlayerJoined Dave (usr_d)",
+    );
+    feed_at(
+        &mut game_state,
+        "09:10:19",
+        "[Behaviour] OnPlayerLeft Bob (usr_b)",
+    );
+
+    let fight = &game_state.runs[0].fights[0];
+    assert_eq!(fight.progress, Some(0.45));
+    assert_eq!(fight.stage_name, "Hall of Beginnings");
+    assert_eq!(fight.stage_index, 1);
+    assert_eq!(fight.class, "Spellhammer");
+    assert_eq!(fight.stage_roster, 2);
+    assert_eq!(fight.fight_roster, 3);
+    assert_eq!(fight.active_owners, 2);
+    assert_eq!(fight.adds_spawned, 1);
+    assert_eq!(fight.joins_during, 1);
+    assert_eq!(fight.leaves_during, 1);
+    assert_eq!(fight.session_id, Some(888));
+    assert!(fight.join.was_rejoin);
+}
+
+#[test]
+fn spectator_clears_on_stage_intermission_lobby_and_room_change() {
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:11:00", "specytaty imput");
+    assert!(game_state.is_spectating);
+    feed_at(&mut game_state, "09:11:01", HALL);
+    assert!(!game_state.is_spectating);
+    feed_at(&mut game_state, "09:11:02", "new specatator");
+    assert!(game_state.is_spectating);
+    feed_at(
+        &mut game_state,
+        "09:11:03",
+        "ECLIPTICA - now in intermission",
+    );
+    assert!(!game_state.is_spectating);
+    feed_at(&mut game_state, "09:11:04", "new specatator");
+    assert!(game_state.is_spectating);
+    feed_at(&mut game_state, "09:11:05", LOBBY);
+    assert!(!game_state.is_spectating);
+    feed_at(&mut game_state, "09:11:06", "specytaty imput");
+    assert!(game_state.is_spectating);
+    feed_at(&mut game_state, "09:11:07", "[Behaviour] OnLeftRoom");
+    assert!(!game_state.is_spectating);
+}
+
+#[test]
+fn mid_run_boss_without_stage_updates_progress_and_marks_late_join() {
+    let mut game_state = GameState::default();
+    feed_at(
+        &mut game_state,
+        "09:12:00",
+        "ECLIPTICA - now fighting boss: ObisidusPhase2(Clone) on phase: 0.72",
+    );
+    assert!((game_state.progress - 0.72).abs() < 1e-6);
+    assert!(!game_state.runs[0].was_rejoin);
+    assert!(!game_state.runs[0].fights[0].join.was_rejoin);
+    assert!(game_state.runs[0].fights[0].join.late_join);
+    assert_eq!(game_state.runs[0].fights[0].stage_index, 0);
+}
+
+#[test]
+fn max_dealt_tracks_biggest_hit_dealt_across_phases_and_freezes_roster() {
+    let mut game_state = GameState::default();
+    feed_at(
+        &mut game_state,
+        "09:10:00",
+        "[Behaviour] OnPlayerJoined Alice (usr_a)",
+    );
+    feed_at(
+        &mut game_state,
+        "09:10:01",
+        "[Behaviour] OnPlayerJoined Bob (usr_b)",
+    );
+    feed_at(&mut game_state, "09:10:02", HALL);
+    feed_at(
+        &mut game_state,
+        "09:11:00",
+        "ECLIPTICA - now fighting boss: Yuki(Clone) on phase: 0.5",
+    );
+    feed_at(&mut game_state, "09:11:01", "Dealing 450 STRIKE damage");
+    feed_at(
+        &mut game_state,
+        "09:11:02",
+        "damage has been taken: 900, from source: (Yuki) slam",
+    );
+    feed_at(
+        &mut game_state,
+        "09:11:03",
+        "[Behaviour] OnPlayerJoined Cara (usr_c)",
+    );
+    feed_at(
+        &mut game_state,
+        "09:11:04",
+        "ECLIPTICA - now fighting boss: YukiPhase2(Clone) on phase: 0.5",
+    );
+    feed_at(&mut game_state, "09:11:05", "Dealing 300 NON-STRIKE damage");
+    assert_eq!(game_state.fight_max_dealt, 450);
+    assert_eq!(game_state.fight_max_hit, 900);
+    assert_eq!(game_state.runs[0].fights[0].max_dealt, 450);
+    assert_eq!(game_state.runs[0].fights[1].max_dealt, 300);
+    assert_eq!(game_state.runs[0].fights[0].fight_roster, 2);
+    assert_eq!(game_state.runs[0].fights[1].fight_roster, 2);
+    assert_eq!(game_state.runs[0].last_group_max_dealt(), 450);
+    assert!(!game_state.runs[0].fights[0].join.late_join);
+    assert!(!game_state.runs[0].fights[1].join.late_join);
+    let big = u64::from(u32::MAX) + 500;
+    feed_at(
+        &mut game_state,
+        "09:11:06",
+        &format!("Dealing {big} STRIKE damage"),
+    );
+    assert_eq!(game_state.fight_max_dealt, u32::MAX);
+    feed_at(
+        &mut game_state,
+        "09:12:00",
+        "ECLIPTICA - now fighting boss: Nan(Clone) on phase: 0.5",
+    );
+    assert_eq!(game_state.fight_max_dealt, 0);
+}

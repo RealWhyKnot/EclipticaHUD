@@ -174,7 +174,9 @@ fn fights_from_before_opt_in_stay_out_when_saved_again() {
     database.save_party(&party(later, &[("Lena", false, 7, 1)]));
     let text = build(&database, "1", MAX_TEXT).unwrap().text;
     assert_eq!(text.matches("\tparty\t").count(), 1, "{text}");
-    assert!(text.ends_with("\t7:1:P1\n"), "{text}");
+    assert_eq!(text.matches("\tparty_meta\t").count(), 1, "{text}");
+    assert!(text.contains("\t7:1:P1\n"), "{text}");
+    assert!(text.ends_with("\t0:0:0:0:0:P1\n"), "{text}");
     assert!(!text.contains("30:2"), "{text}");
 }
 
@@ -237,8 +239,85 @@ fn a_small_limit_splits_without_losing_lines() {
         .filter(|line| line.starts_with("log_end\t"))
         .collect();
     assert_eq!(ends, vec![&format!("log_end\t{}", SESSION.len())]);
-    got.retain(|line| !line.starts_with("log\t") && !line.starts_with("log_end\t"));
+    let mut inside = false;
+    let mut players = 0usize;
+    let mut need_baseline = false;
+    let mut expect_baseline_next = false;
+    let mut baselines_seen = 0usize;
+    let mut stripped = Vec::new();
+    for line in got {
+        if let Some(from_text) = line.strip_prefix("log\th\t") {
+            assert!(!expect_baseline_next);
+            let from: u64 = from_text.parse().unwrap();
+            need_baseline = from > 0;
+            continue;
+        }
+        if line.starts_with("log_end\t") {
+            assert!(!expect_baseline_next);
+            continue;
+        }
+        if let Some(count_text) = line.strip_prefix("players\t") {
+            let count: usize = count_text.parse().unwrap();
+            assert_eq!(count, players);
+            let after_roster_change = stripped.last().is_some_and(|prev: &String| {
+                prev.starts_with("player_join\t") || prev.starts_with("player_left\t")
+            });
+            if expect_baseline_next || (need_baseline && !after_roster_change) {
+                baselines_seen += 1;
+                expect_baseline_next = false;
+                need_baseline = false;
+                continue;
+            }
+            need_baseline = false;
+            stripped.push(line);
+            continue;
+        }
+        let is_derived = line == "death"
+            || line.starts_with("stage_end\t")
+            || line.starts_with("fight_end\t")
+            || line.starts_with("fight_attack\t")
+            || line.starts_with("run_end\t");
+        if is_derived {
+            stripped.push(line);
+            continue;
+        }
+        assert!(
+            !expect_baseline_next,
+            "missing players baseline before {line}"
+        );
+        if line == "room_enter\tEcliptica" {
+            inside = true;
+            stripped.push(line);
+            continue;
+        }
+        if line == "room_left" {
+            inside = false;
+            players = 0;
+            need_baseline = false;
+            stripped.push(line);
+            continue;
+        }
+        if line.starts_with("player_join\t") {
+            players += 1;
+            need_baseline = false;
+            stripped.push(line);
+            continue;
+        }
+        if line.starts_with("player_left\t") {
+            players -= 1;
+            need_baseline = false;
+            stripped.push(line);
+            continue;
+        }
+        if need_baseline && inside && players > 0 && !line.starts_with("enemy_retire\t") {
+            expect_baseline_next = true;
+            need_baseline = false;
+        }
+        stripped.push(line);
+    }
+    assert!(!expect_baseline_next);
+    assert!(baselines_seen > 0);
     let mut want: Vec<String> = tails(WANT).into_iter().skip(1).collect();
     want.extend(want.clone());
-    assert_eq!(got, want);
+    assert_eq!(stripped, want);
 }

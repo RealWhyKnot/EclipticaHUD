@@ -62,6 +62,12 @@ pub(crate) fn merge_tallies<'a>(groups: impl Iterator<Item = &'a [Tally]>) -> Ve
     out
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FightJoin {
+    pub was_rejoin: bool,
+    pub late_join: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BossFight {
     pub name: String,
@@ -71,6 +77,7 @@ pub(crate) struct BossFight {
     pub taken: u64,
     pub hits: u32,
     pub max_hit: u64,
+    pub max_dealt: u32,
     pub attacks: Vec<Tally>,
     pub deaths: u32,
     pub kill: Option<(u64, u64)>,
@@ -78,6 +85,19 @@ pub(crate) struct BossFight {
     pub series: Vec<u32>,
     pub taken_series: Vec<u32>,
     pub is_missed: bool,
+    pub progress: Option<f32>,
+    pub stage_name: String,
+    pub stage_index: u32,
+    pub class: String,
+    pub world_version: u32,
+    pub session_id: Option<u64>,
+    pub join: FightJoin,
+    pub stage_roster: usize,
+    pub fight_roster: usize,
+    pub active_owners: usize,
+    pub adds_spawned: u32,
+    pub joins_during: u32,
+    pub leaves_during: u32,
 }
 
 const SERIES_LIMIT: usize = 7200;
@@ -154,6 +174,9 @@ pub(crate) struct Run {
     pub stages: Vec<StageStats>,
     pub borrowed: Option<Borrowed>,
     pub is_from_start: bool,
+    pub session_id: Option<u64>,
+    pub was_rejoin: bool,
+    pub world_version: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -316,6 +339,40 @@ impl Run {
             }
         }
         out
+    }
+
+    pub(crate) fn last_group_adds(&self) -> u32 {
+        let Some(range) = self.groups().into_iter().last() else {
+            return 0;
+        };
+        self.fights[range]
+            .iter()
+            .map(|fight| fight.adds_spawned)
+            .fold(0u32, u32::saturating_add)
+    }
+
+    pub(crate) fn last_group_kill(&self) -> Option<(u64, u64)> {
+        let range = self.groups().into_iter().last()?;
+        let last = self.fights.get(range.end.checked_sub(1)?)?;
+        if crate::game::names::has_next_phase(&last.name) {
+            return None;
+        }
+        last.kill?;
+        self.fights[range]
+            .iter()
+            .filter_map(|fight| fight.kill)
+            .reduce(|total, kill| (total.0 + kill.0, total.1 + kill.1))
+    }
+
+    pub(crate) fn last_group_max_dealt(&self) -> u32 {
+        let Some(range) = self.groups().into_iter().last() else {
+            return 0;
+        };
+        self.fights[range]
+            .iter()
+            .map(|fight| fight.max_dealt)
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -489,19 +546,7 @@ mod tests {
     fn groups_merge_phases_split_rekills() {
         let fight = |name: &str| BossFight {
             name: name.into(),
-            start_timestamp: 0,
-            end_timestamp: None,
-            damage: 0,
-            taken: 0,
-            hits: 0,
-            max_hit: 0,
-            attacks: Vec::new(),
-            deaths: 0,
-            kill: None,
-            is_lost: false,
-            series: Vec::new(),
-            taken_series: Vec::new(),
-            is_missed: false,
+            ..Default::default()
         };
         let run = Run {
             fights: vec![
@@ -574,17 +619,7 @@ mod tests {
             name: name.into(),
             start_timestamp,
             end_timestamp,
-            damage: 0,
-            taken: 0,
-            hits: 0,
-            max_hit: 0,
-            attacks: Vec::new(),
-            deaths: 0,
-            kill: None,
-            is_lost: false,
-            series: Vec::new(),
-            taken_series: Vec::new(),
-            is_missed: false,
+            ..Default::default()
         }
     }
 

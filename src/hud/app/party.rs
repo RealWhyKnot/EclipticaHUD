@@ -1,16 +1,18 @@
+#[path = "party_meta.rs"]
+mod party_meta;
+
 use super::App;
 use super::animation::{FADE_MS, timed};
-use crate::game::names::boss_name;
-use crate::game::run::base_name;
 use crate::game::state::{GameState, Summary};
-use crate::history::{History, PartyRecord, SavedRow};
+use crate::history::{History, PartyRecord};
 use crate::hud::flags::Flag;
 use crate::hud::render::{
     Environment, PartyFight, PartyHit, PartyPane, PartyView, RunSync, ease_out_cubic, is_tip_ready,
 };
 use crate::relay::party::{Party, PartyRow};
-use crate::relay::proto::{Member, Room, Totals, member_hash, room_hash};
+use crate::relay::proto::{Member, Room, member_hash, room_hash};
 use crate::relay::{self, Link, PeerRun, Poll, Relay, Want};
+use party_meta::{FightMeta, party_fight, relay_totals};
 use std::time::Instant;
 
 const PEER_RUN_SECS: u64 = 600;
@@ -30,6 +32,7 @@ pub(super) struct PartyState {
     own: Option<Member>,
     fight: u64,
     progress: f32,
+    meta: FightMeta,
     roster_sequence: Option<u64>,
     saved: Option<PartyRecord>,
     page: usize,
@@ -55,6 +58,7 @@ impl PartyState {
             own: None,
             fight: 0,
             progress: 0.0,
+            meta: FightMeta::default(),
             roster_sequence: None,
             saved: None,
             page: 0,
@@ -77,46 +81,13 @@ impl PartyState {
     }
 
     fn record(&self) -> Option<PartyRecord> {
-        let pane = &self.live;
-        let fight = pane.fight.as_ref()?;
-        let is_shared = pane.rows.iter().any(|row| !row.is_local_player);
-        if self.fight == 0 || !is_shared {
-            return None;
-        }
-        Some(PartyRecord {
-            at: self.fight,
-            boss: fight.name.clone(),
-            progress: self.progress,
-            secs: fight.secs,
-            is_down: fight.is_down,
-            present_count: pane.present_count,
-            rows: pane
-                .rows
-                .iter()
-                .map(|row| SavedRow {
-                    name: row.name.clone(),
-                    is_local_player: row.is_local_player,
-                    dealt: row.damage,
-                    taken: row.taken,
-                })
-                .collect(),
-        })
+        self.meta.to_record(&self.live, self.fight, self.progress)
     }
 
     fn close_fight(&mut self, game_state: &GameState) {
-        let Some(fight) = self.live.fight.as_mut() else {
-            return;
-        };
-        let last = game_state.runs.last().and_then(|run| run.fights.last());
-        if let Some((last, end)) = last.and_then(|closed| {
-            closed
-                .end_timestamp
-                .map(|end_timestamp| (closed, end_timestamp))
-        }) {
-            fight.secs = end.saturating_sub(self.fight);
-            fight.is_down = last.kill.is_some() && !last.is_lost;
+        if let Some(fight) = self.live.fight.as_mut() {
+            self.meta.close(game_state, fight, self.fight);
         }
-        fight.is_live = false;
     }
 
     fn save(&mut self, database: Option<&mut History>) {
@@ -171,6 +142,11 @@ impl PartyState {
                     life: 0,
                     share: None,
                     dps: 0,
+                    boss_strike: row.boss_strike,
+                    boss_non_strike: row.boss_non_strike,
+                    max_dealt: row.max_dealt,
+                    flags: row.flags,
+                    class_id: row.class_id,
                 })
                 .collect(),
             saved: Some(record.at),
@@ -185,9 +161,12 @@ impl PartyState {
             if game_state.fight_start != 0 {
                 self.table.clear();
                 self.page = 0;
+                self.meta = FightMeta::from_game(game_state);
             }
             self.fight = game_state.fight_start;
             self.pages = None;
+        } else if game_state.fight_start != 0 {
+            self.meta.refresh(game_state);
         }
         if game_state.boss.is_some() {
             self.progress = game_state.progress;
@@ -207,16 +186,10 @@ impl PartyState {
     }
 }
 
-fn relay_totals(game_state: &GameState, now: u64) -> Option<Totals> {
-    game_state.relay_damage().map(|damage| Totals {
-        life: game_state.life(now).wire(),
-        ..Totals::from(damage)
-    })
-}
-
 impl App {
     pub(crate) fn set_party(&mut self, is_on: bool) {
         self.flags.set(Flag::Party, is_on);
+        let _ = self.game_state.take_pending_end_totals();
         if !is_on {
             self.party.table.clear();
             self.party.relay.share_run(None, 0);
@@ -239,9 +212,16 @@ impl App {
             self.game_state.me_user_id.as_deref(),
         );
         let clock = self.now();
-        let damage = want.as_ref().and(relay_totals(&self.game_state, clock));
+        let end_totals = want
+            .as_ref()
+            .and_then(|_| self.game_state.take_pending_end_totals());
+        let damage =
+            end_totals.or_else(|| want.as_ref().and(relay_totals(&self.game_state, clock)));
         let relay = self.party.relay;
         relay.sync(want.clone(), damage);
+        if end_totals.is_some() {
+            relay.sync(want.clone(), None);
+        }
         relay.share_run(want.as_ref().and_then(|_| self.game_state.summary()), clock);
         let mut poll = relay.poll();
         self.catch_up(want.as_ref(), &std::mem::take(&mut poll.runs), clock);
@@ -390,7 +370,11 @@ impl App {
             is_enabled: self.flags.has(Flag::Party),
             is_ready: want.is_some(),
             link,
-            present_count: game_state.roster.len(),
+            present_count: if game_state.fight_start != 0 {
+                party.meta.here
+            } else {
+                game_state.roster.len()
+            },
             fight: party_fight(game_state, clock),
             rows,
             ..PartyPane::default()
@@ -547,26 +531,4 @@ impl App {
             is_visible && (should_redraw || should_draw_vr),
         )
     }
-}
-
-fn party_fight(game_state: &GameState, now: u64) -> Option<PartyFight> {
-    if game_state.fight_start == 0 {
-        return None;
-    }
-    let last = game_state.runs.last().and_then(|run| run.fights.last());
-    let name = game_state
-        .boss
-        .as_deref()
-        .or(last.map(|fight| fight.name.as_str()))?;
-    let is_live = game_state.boss.is_some();
-    let end = match (is_live, last.and_then(|fight| fight.end_timestamp)) {
-        (false, Some(end)) => end,
-        _ => now,
-    };
-    Some(PartyFight {
-        name: boss_name(base_name(name)).to_string(),
-        secs: end.saturating_sub(game_state.fight_start),
-        is_live,
-        is_down: !is_live && last.is_some_and(|fight| fight.end_timestamp.is_some()),
-    })
 }

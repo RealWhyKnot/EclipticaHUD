@@ -110,7 +110,7 @@ const WANT: &str = "\
 1\tplayer_dead
 1\tintermission
 1\tstage_end\tGMBigcity\t1\t0\t1\t0\t0\t0\t0\t0
-0\tfight_end\tHakli\t1\tkilled\t1\t10\t25\t21\t4\t12\t0\t5239\t120
+0\tfight_end\tHakli\t1\tkilled\t1\t10\t25\t21\t4\t12\t0\t5239\t120\t\tGMBigcity\t1\tThaumaturge\t3\t3\t0\t1\t0\t0\t0\t0\t0\t1\t25\t0
 0\tfight_attack\tHakli\tKhepri\tClaws 2\t12\t1
 0\tfight_attack\tHakli\tenemy\tP1's Fireball\t3\t1
 0\tfight_attack\tHakli\tenemy\tP2\t4\t1
@@ -177,7 +177,9 @@ fn party(at: u64, rows: &[(&str, bool, u64, u64)]) -> PartyRecord {
                 is_local_player,
                 dealt,
                 taken,
+                ..Default::default()
             })
             .collect(),
+        ..Default::default()
     }
 }

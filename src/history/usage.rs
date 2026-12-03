@@ -107,7 +107,8 @@ impl History {
 
     pub(crate) fn party_saved_after(&self, sequence: u64, limit: usize) -> Vec<(u64, PartyRecord)> {
         let Ok(mut query) = self.database.prepare(
-            "SELECT party_fights.at, boss, progress, secs, down, here, last FROM party_fights \
+            "SELECT party_fights.at, boss, progress, secs, down, here, \
+             stage_here, stage, adds, outcome, world_ver, session_id, last FROM party_fights \
              JOIN (SELECT at, MAX(seq) AS last FROM party_saves GROUP BY at) AS s \
              ON s.at = party_fights.at WHERE last > ?1 AND party_fights.at > COALESCE( \
              (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'party_floor'), 0) \
@@ -118,7 +119,7 @@ impl History {
         let heads: Vec<(u64, PartyRecord)> = query
             .query_map(
                 params![sequence.cast_signed(), crate::numeric::to_i64(limit)],
-                |row| Ok((row.get::<_, i64>(6)?.cast_unsigned(), party_head(row)?)),
+                |row| Ok((row.get::<_, i64>(12)?.cast_unsigned(), party_head(row)?)),
             )
             .map_or_default(|rows| rows.flatten().collect());
         heads

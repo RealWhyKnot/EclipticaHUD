@@ -69,7 +69,10 @@ fn damage_is_sent_from_the_first_fight_on() {
         "damage has been taken: 25, from source: (Kakarot) attack_RockStomp",
     );
     app.poll_party();
-    let sent = Some(Totals::from((100, 25)));
+    let sent = Some(Totals {
+        max_dealt: 100,
+        ..Totals::from((100, 25))
+    });
     assert_eq!(fake.take(), [(Some(want.clone()), sent)]);
     feed(
         &mut app,
@@ -77,10 +80,99 @@ fn damage_is_sent_from_the_first_fight_on() {
         "Boss Kakarot dead, personal damage dealt: ",
     );
     app.poll_party();
-    assert_eq!(fake.take(), [(Some(want), sent)]);
+    let killed = Some(Totals {
+        flags: crate::relay::proto::FLAG_IS_KILL,
+        max_dealt: 100,
+        ..Totals::from((100, 25))
+    });
+    assert_eq!(fake.take(), [(Some(want), killed)]);
     app.flags.set(Flag::VrcRunning, false);
     app.poll_party();
     assert_eq!(fake.take(), [(None, None)]);
+}
+
+#[test]
+fn intermediate_phase_kill_does_not_set_kill_or_totals_flags() {
+    let (mut app, want) = party_app();
+    let fake = fake_relay(&mut app);
+    app.flags.set(Flag::VrcRunning, true);
+    feed(
+        &mut app,
+        "09:13:00",
+        "ECLIPTICA - now fighting boss: Yuki(Clone) on phase: 0.5",
+    );
+    feed(&mut app, "09:13:01", "Dealing 120 STRIKE damage");
+    feed(
+        &mut app,
+        "09:13:10",
+        "Boss Yuki dead, personal damage dealt: ",
+    );
+    feed(&mut app, "09:13:10", "STRIKE DMG: 120");
+    feed(&mut app, "09:13:10", "NON-STRIKE DMG: 0");
+    app.poll_party();
+    let mid = Some(Totals {
+        max_dealt: 120,
+        flags: 0,
+        ..Totals::from((120, 0))
+    });
+    assert_eq!(fake.take(), [(Some(want.clone()), mid)]);
+    feed(
+        &mut app,
+        "09:13:11",
+        "ECLIPTICA - now fighting boss: YukiPhase2(Clone) on phase: 0.5",
+    );
+    feed(&mut app, "09:13:12", "Dealing 200 STRIKE damage");
+    feed(
+        &mut app,
+        "09:13:20",
+        "Boss YukiPhase2 dead, personal damage dealt: ",
+    );
+    feed(&mut app, "09:13:20", "STRIKE DMG: 200");
+    feed(&mut app, "09:13:20", "NON-STRIKE DMG: 0");
+    app.poll_party();
+    let done = Some(Totals {
+        boss_strike: 320,
+        boss_non_strike: 0,
+        max_dealt: 200,
+        flags: crate::relay::proto::FLAG_HAS_BOSS_TOTALS | crate::relay::proto::FLAG_IS_KILL,
+        ..Totals::from((320, 0))
+    });
+    assert_eq!(fake.take(), [(Some(want), done)]);
+}
+
+#[test]
+fn wipe_in_one_poll_flushes_is_lost_before_end() {
+    let (mut app, want) = party_app();
+    let fake = fake_relay(&mut app);
+    app.flags.set(Flag::VrcRunning, true);
+    feed(
+        &mut app,
+        "09:12:50",
+        "ECLIPTICA - now in stage: Stage_Forest on phase: 0.7 as class: Spellhammer",
+    );
+    feed(
+        &mut app,
+        "09:13:00",
+        "ECLIPTICA - now fighting boss: Pandora(Clone) on phase: 0.76",
+    );
+    feed(&mut app, "09:13:05", "Dealing 80 STRIKE damage");
+    feed(
+        &mut app,
+        "09:13:20",
+        "Boss Pandora dead, personal damage dealt: ",
+    );
+    feed(&mut app, "09:13:20", "ECLIPTICA - now in lobby");
+    app.poll_party();
+    let lost = Some(Totals {
+        max_dealt: 80,
+        flags: crate::relay::proto::FLAG_IS_LOST,
+        class_id: 2,
+        ..Totals::from((80, 0))
+    });
+    assert_eq!(
+        fake.take(),
+        [(Some(want.clone()), lost), (Some(want), None)]
+    );
 }
 
 #[test]
@@ -95,7 +187,16 @@ fn turning_sharing_off_tells_the_relay_once() {
     );
     feed(&mut app, "09:13:01", "Dealing 100 STRIKE damage");
     app.poll_party();
-    assert_eq!(fake.take(), [(Some(want), Some(Totals::from((100, 0))))]);
+    assert_eq!(
+        fake.take(),
+        [(
+            Some(want),
+            Some(Totals {
+                max_dealt: 100,
+                ..Totals::from((100, 0))
+            })
+        )]
+    );
     app.set_party(false);
     assert!(app.poll_party());
     assert_eq!(fake.take(), [(None, None)]);

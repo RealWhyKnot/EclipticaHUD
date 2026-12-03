@@ -73,7 +73,20 @@ fn fields(event: &Event, scrub: &mut Scrub) -> Option<(&'static str, String)> {
         Event::WorldLine(text) => scrub.clean(text),
         Event::PlayerJoined { name, .. } => return Some(("player_join", scrub.who(name))),
         Event::PlayerLeft { name, .. } => return Some(("player_left", scrub.who(name))),
-        Event::Intermission | Event::Lobby | Event::RoomLeft | Event::PlayerDead => String::new(),
+        Event::WorldMeta {
+            version,
+            updated_at,
+            label,
+        } => format!(
+            "{version}\t{}\t{}",
+            scrub.clean(updated_at),
+            scrub.clean(label)
+        ),
+        Event::Intermission
+        | Event::Lobby
+        | Event::RoomLeft
+        | Event::PlayerDead
+        | Event::Spectator => String::new(),
         Event::EnemyRetire(_) | Event::SelfName { .. } => return None,
     };
     Some((event.label(), out))
@@ -84,6 +97,10 @@ pub(super) fn party_line(sequence: u64, record: &PartyRecord, scrub: &mut Scrub)
         return None;
     }
     scrub.reset();
+    let unix_at = unix(record.at);
+    let boss = scrub.clean(&record.boss);
+    let progress = float(record.progress).unwrap_or_default();
+    let mut who_labels = Vec::with_capacity(record.rows.len().min(MAX_ROWS));
     let rows: Vec<String> = record
         .rows
         .iter()
@@ -94,18 +111,37 @@ pub(super) fn party_line(sequence: u64, record: &PartyRecord, scrub: &mut Scrub)
             } else {
                 scrub.who(&row.name)
             };
+            who_labels.push(who.clone());
             format!("{}:{}:{who}", row.dealt, row.taken)
         })
         .collect();
+    let stage = scrub.clean(&record.stage);
+    let meta_rows: Vec<String> = record
+        .rows
+        .iter()
+        .take(MAX_ROWS)
+        .zip(&who_labels)
+        .map(|(row, who)| {
+            format!(
+                "{}:{}:{}:{}:{}:{who}",
+                row.boss_strike, row.boss_non_strike, row.max_dealt, row.flags, row.class_id
+            )
+        })
+        .collect();
     Some(format!(
-        "0\tparty\t{sequence}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-        unix(record.at),
-        scrub.clean(&record.boss),
-        float(record.progress).unwrap_or_default(),
+        "0\tparty\t{sequence}\t{unix_at}\t{boss}\t{progress}\t{}\t{}\t{}\t{}\n\
+         0\tparty_meta\t{sequence}\t{unix_at}\t{boss}\t{progress}\t{}\t{}\t{stage}\t{}\t{}\t{}\t{}\t{}",
         record.secs,
         u8::from(record.is_down),
         record.present_count,
-        rows.join(",")
+        rows.join(","),
+        record.stage_here,
+        record.present_count,
+        record.adds,
+        record.outcome,
+        record.world_ver,
+        record.session_id,
+        meta_rows.join(",")
     ))
 }
 
@@ -213,8 +249,14 @@ fn run_lines(run: &Run, timestamp: u64, out: &mut Out, scrub: &mut Scrub) {
                     (strike.to_string(), non_strike.to_string())
                 });
             let name = scrub.clean(&fight.name);
+            let boss_progress = fight
+                .progress
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .map_or_else(String::new, |value| format!("{value:.6}"));
+            let elapsed_run_s = fight.start_timestamp.saturating_sub(run.start_timestamp);
             let rest = format!(
-                "{name}\t{}\t{result}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{strike}\t{non_strike}",
+                "{name}\t{}\t{result}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{strike}\t{non_strike}\t\
+                 {boss_progress}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{elapsed_run_s}\t{}\t{}",
                 group_index + 1,
                 offset(fight.start_timestamp),
                 fight.secs(end),
@@ -222,7 +264,21 @@ fn run_lines(run: &Run, timestamp: u64, out: &mut Out, scrub: &mut Scrub) {
                 fight.taken,
                 fight.hits,
                 fight.max_hit,
-                fight.deaths
+                fight.deaths,
+                scrub.clean(&fight.stage_name),
+                fight.stage_index,
+                scrub.clean(&fight.class),
+                fight.stage_roster,
+                fight.fight_roster,
+                fight.active_owners,
+                fight.adds_spawned,
+                fight.joins_during,
+                fight.leaves_during,
+                fight.world_version,
+                fight.session_id.unwrap_or(0),
+                u8::from(fight.join.was_rejoin),
+                fight.max_dealt,
+                u8::from(fight.join.late_join),
             );
             out.push(timestamp, "fight_end", &rest);
             for tally in &fight.attacks {
@@ -306,6 +362,78 @@ fn sink() -> Out {
     }
 }
 
+struct LogTracker {
+    present: HashSet<String>,
+    is_inside: bool,
+    need_players_baseline: bool,
+}
+
+impl LogTracker {
+    fn new(from: u64) -> Self {
+        LogTracker {
+            present: HashSet::new(),
+            is_inside: false,
+            need_players_baseline: from > 0,
+        }
+    }
+
+    fn process(
+        &mut self,
+        timestamp: u64,
+        message: &str,
+        is_live: bool,
+        out: &mut Out,
+        scrub: &mut Scrub,
+    ) {
+        let Some(event) = parse_message(message) else {
+            return;
+        };
+        let count = self.present.len();
+        let was_inside = self.is_inside;
+        match &event {
+            Event::PlayerJoined { user_id, .. } => {
+                self.present.insert(user_id.clone());
+            }
+            Event::PlayerLeft { user_id, .. } => {
+                self.present.remove(user_id);
+            }
+            Event::RoomJoin(_) => {
+                self.present.clear();
+            }
+            Event::RoomLeft => {
+                self.present.clear();
+                self.is_inside = false;
+            }
+            Event::RoomEnter(room) => {
+                self.is_inside = room.starts_with("Ecliptica");
+            }
+            _ => {}
+        }
+        if !(self.is_inside
+            || (was_inside && matches!(event, Event::RoomLeft))
+            || matches!(event, Event::WorldMeta { .. }))
+        {
+            if matches!(event, Event::RoomEnter(_)) {
+                out.push(timestamp, "room_enter", "other");
+            }
+            return;
+        }
+        if let Event::EnemyRetire(slot) = event {
+            out.retire(timestamp, slot);
+        } else if let Some((tag, rest)) = fields(&event, scrub) {
+            out.push(timestamp, tag, &rest);
+        }
+        if is_live
+            && self.is_inside
+            && !self.present.is_empty()
+            && (self.present.len() != count || self.need_players_baseline)
+        {
+            out.push(timestamp, "players", &self.present.len().to_string());
+            self.need_players_baseline = false;
+        }
+    }
+}
+
 pub(super) fn log_lines(
     database: &History,
     name: &str,
@@ -322,8 +450,7 @@ pub(super) fn log_lines(
     scrub.reset();
     let mut skip = sink();
     let mut derived = Derived::new();
-    let mut present: HashSet<String> = HashSet::new();
-    let mut is_inside = false;
+    let mut tracker = LogTracker::new(from);
     let mut is_marked = false;
     for (line_index, (timestamp, message)) in lines.iter().enumerate() {
         let line_index = crate::numeric::to_u64(line_index);
@@ -348,40 +475,7 @@ pub(super) fn log_lines(
         }
         derived.game_state.feed_message(timestamp, message);
         derived.emit(timestamp, out, scrub);
-        let Some(event) = parse_message(message) else {
-            continue;
-        };
-        let count = present.len();
-        let was_inside = is_inside;
-        match &event {
-            Event::PlayerJoined { user_id, .. } => {
-                present.insert(user_id.clone());
-            }
-            Event::PlayerLeft { user_id, .. } => {
-                present.remove(user_id);
-            }
-            Event::RoomJoin(_) => present.clear(),
-            Event::RoomLeft => {
-                present.clear();
-                is_inside = false;
-            }
-            Event::RoomEnter(room) => is_inside = room.starts_with("Ecliptica"),
-            _ => {}
-        }
-        if !(is_inside || was_inside && matches!(event, Event::RoomLeft)) {
-            if matches!(event, Event::RoomEnter(_)) {
-                out.push(timestamp, "room_enter", "other");
-            }
-            continue;
-        }
-        if let Event::EnemyRetire(slot) = event {
-            out.retire(timestamp, slot);
-        } else if let Some((tag, rest)) = fields(&event, scrub) {
-            out.push(timestamp, tag, &rest);
-        }
-        if present.len() != count && !present.is_empty() {
-            out.push(timestamp, "players", &present.len().to_string());
-        }
+        tracker.process(timestamp, message, is_live, out, scrub);
     }
     let end = crate::numeric::to_u64(lines.len());
     if is_closed {

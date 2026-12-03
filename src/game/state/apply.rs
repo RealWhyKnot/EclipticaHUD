@@ -1,25 +1,25 @@
-use super::{GameState, Mode, TOKEN_ALERT_SECS};
+use super::{GameState, Mode, SessionOrigin, TOKEN_ALERT_SECS};
 use crate::game::event::Event;
 use crate::game::names::is_player_summon;
 use crate::game::run::{
-    BossFight, KillSummary, RunEnd, StageStats, TakenEntry, TargetEntry, base_name, is_final_phase,
+    BossFight, FightJoin, KillSummary, RunEnd, StageStats, TakenEntry, base_name, is_final_phase,
     is_next_phase, phase_number, tally,
 };
 use crate::game::source::describe_source;
 
 const LOG_LIMIT: usize = 500;
-pub(super) const ROSTER_LIMIT: usize = 128;
 const NAME_LAG: u64 = 1;
 
 impl GameState {
     pub(crate) fn apply(&mut self, timestamp: u64, event: Event) {
-        if matches!(event, Event::WorldLine(_)) {
+        if let Event::WorldLine(ref text) = event {
+            self.world_line_session(text);
             return;
         }
         self.has_changed = true;
         self.sequence += 1;
         match event {
-            Event::BossFight { name, .. } => self.boss_fight(timestamp, name),
+            Event::BossFight { name, phase } => self.boss_fight(timestamp, name, &phase),
             Event::BossDead { name } => self.boss_dead(timestamp, &name),
             Event::StrikeTotal(amount) => {
                 if let Some(pending) = self.pending_kill.as_mut() {
@@ -47,6 +47,7 @@ impl GameState {
             }
             Event::RoomLeft => self.leave_world(timestamp),
             Event::RoomEnter(name) => {
+                self.is_spectating = false;
                 if !name.starts_with("Ecliptica") {
                     self.leave_world(timestamp);
                 }
@@ -56,7 +57,10 @@ impl GameState {
                 is_rune: rune,
                 chance,
             } => self.pending_tokens.push((rune, chance)),
-            Event::SessionSave(_) => {
+            Event::SessionSave(id) => {
+                if let Ok(parsed) = id.trim().parse::<u64>() {
+                    self.set_session_id(parsed);
+                }
                 if self.mode == Mode::Stage
                     && !self.level_tokens.is_empty()
                     && !self.seen.has_stage_boss
@@ -68,6 +72,9 @@ impl GameState {
             Event::RoomJoin(location) => {
                 if self.location.as_ref() != Some(&location) {
                     self.clear_roster();
+                    self.is_spectating = false;
+                    self.stage_active_owners.clear();
+                    self.enemy_names.clear();
                 }
                 self.location = Some(location);
             }
@@ -75,17 +82,14 @@ impl GameState {
                 self.me = Some(name);
                 self.me_user_id = Some(user_id);
             }
-            Event::PlayerJoined { name, user_id } => self.player_joined(name, user_id),
-            Event::PlayerLeft { user_id, .. } => {
-                if let Some(index) = self
-                    .roster
-                    .iter()
-                    .position(|(member_id, _)| *member_id == user_id)
-                {
-                    self.roster.remove(index);
-                    self.roster_sequence += 1;
-                }
-            }
+            Event::PlayerJoined { name, user_id } => self.on_player_joined(name, user_id),
+            Event::PlayerLeft { user_id, .. } => self.on_player_left(&user_id),
+            Event::Spectator => self.is_spectating = true,
+            Event::WorldMeta {
+                version,
+                updated_at,
+                label,
+            } => self.on_world_meta(version, updated_at, label),
             Event::EnemySpawn { slot, kind } => self.enemy_spawn(timestamp, slot, kind),
             Event::EnemyRetire(slot) => self.enemy_retire(timestamp, slot),
             Event::EnemyName(name) => self.enemy_name(timestamp, &name),
@@ -93,10 +97,15 @@ impl GameState {
         }
     }
 
-    fn boss_fight(&mut self, timestamp: u64, name: String) {
+    fn boss_fight(&mut self, timestamp: u64, name: String, phase: &str) {
         if matches!(self.mode, Mode::Lobby | Mode::Intermission) {
             return;
         }
+        let boss_progress = phase
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|value| value.is_finite() && *value >= 0.0);
         self.bosses.insert(name.clone());
         let last = self
             .runs
@@ -111,6 +120,12 @@ impl GameState {
         let is_transition = last.is_some_and(|fight| is_next_phase(fight, &name));
         if self.boss.as_deref() == Some(&name) || is_echo {
             return;
+        }
+        if let Some(parsed) = boss_progress
+            && parsed > 0.0
+            && (self.progress == 0.0 || self.stage.is_empty())
+        {
+            self.progress = parsed;
         }
         let stage_deaths = self.stage_stats.deaths;
         self.close_stage(self.last_clear.unwrap_or(timestamp));
@@ -128,26 +143,48 @@ impl GameState {
             self.fight_taken = 0;
             self.fight_hits = 0;
             self.fight_max_hit = 0;
+            self.fight_max_dealt = 0;
             self.fight_attacks.clear();
+            self.fight_roster = self.roster.len();
+            self.pending_end_totals = None;
         }
         if let Some(fight) = self.open_fight() {
             fight.end_timestamp = Some(timestamp);
         }
-        self.open_run(timestamp).fights.push(BossFight {
+        let stage_name = self.stage.clone();
+        let class = self.class.clone();
+        let world_version = self.world_version;
+        let session_id = self.session_id;
+        let fight_roster = self.fight_roster;
+        let stage_roster = self.stage_roster;
+        let active_owners = self.stage_active_owners.len();
+        let was_rejoin = self.session_origin == SessionOrigin::Rejoin;
+        let run = self.open_run(timestamp);
+        if was_rejoin {
+            run.was_rejoin = true;
+        }
+        let late_join = run.stages.is_empty();
+        let join = FightJoin {
+            was_rejoin,
+            late_join,
+        };
+        let stage_index = run
+            .stage_count(false)
+            .unwrap_or_else(|| crate::numeric::to_u32(run.stages.len()));
+        run.fights.push(BossFight {
             name,
             start_timestamp: timestamp,
-            end_timestamp: None,
-            damage: 0,
-            taken: 0,
-            hits: 0,
-            max_hit: 0,
-            attacks: Vec::new(),
-            deaths: 0,
-            kill: None,
-            is_lost: false,
-            series: Vec::new(),
-            taken_series: Vec::new(),
-            is_missed: false,
+            progress: boss_progress,
+            stage_name,
+            stage_index,
+            class,
+            world_version,
+            session_id,
+            join,
+            stage_roster,
+            fight_roster,
+            active_owners,
+            ..Default::default()
         });
     }
 
@@ -173,9 +210,12 @@ impl GameState {
     fn dealt(&mut self, timestamp: u64, amount: u64) {
         self.hits.push_back((timestamp, amount));
         if self.boss.is_some() {
+            let hit = crate::numeric::to_u32(amount);
             self.fight_damage += amount;
+            self.fight_max_dealt = self.fight_max_dealt.max(hit);
             if let Some(fight) = self.open_fight() {
                 fight.damage += amount;
+                fight.max_dealt = fight.max_dealt.max(hit);
                 fight.add_damage(timestamp, amount);
             }
         } else if self.is_pre_boss() {
@@ -222,26 +262,9 @@ impl GameState {
         }
     }
 
-    fn ownership(&mut self, timestamp: u64, object: String, player: String) {
-        if !self.bosses.contains(&object) {
-            return;
-        }
-        self.target = Some(player.clone());
-        self.target_since = timestamp;
-        self.targets_total += 1;
-        self.history.push_back(TargetEntry {
-            timestamp,
-            sequence: self.sequence,
-            player,
-            boss: object,
-        });
-        if self.history.len() > LOG_LIMIT {
-            self.history.pop_front();
-        }
-    }
-
     fn stage(&mut self, timestamp: u64, name: String, progress: f32, class: String) {
         self.mode = Mode::Stage;
+        self.is_spectating = false;
         if !self.pending_tokens.is_empty() {
             self.level_tokens = std::mem::take(&mut self.pending_tokens);
             self.reset_stage_tokens();
@@ -255,9 +278,16 @@ impl GameState {
             self.close_stage(timestamp);
             self.seen.has_stage_boss = false;
             self.is_pool_known = std::mem::take(&mut self.seen.has_pool_reset);
+            self.stage_roster = self.roster.len();
+            self.stage_active_owners.clear();
+            self.enemy_names.clear();
             self.stage_stats = StageStats {
                 name: name.clone(),
                 start_timestamp: timestamp,
+                stage_roster: self.stage_roster,
+                stage_name: name.clone(),
+                world_version: self.world_version,
+                session_id: self.session_id,
                 ..Default::default()
             };
         }
@@ -267,6 +297,7 @@ impl GameState {
             self.class = class;
         }
         let class = self.class.clone();
+        self.stage_stats.class.clone_from(&class);
         let run = self.open_run(timestamp);
         run.stage = name;
         run.class = class;
@@ -274,12 +305,17 @@ impl GameState {
             run.is_from_start |= progress <= 0.0;
             run.stage_number = run.stage_count(true);
         }
-        self.stage_number = run.stage_number;
+        let stage_number = run.stage_number;
+        if fresh {
+            self.stage_stats.stage_index = stage_number.unwrap_or(0);
+        }
+        self.stage_number = stage_number;
     }
 
     fn intermission(&mut self, timestamp: u64) {
         self.close_stage(timestamp);
         self.mode = Mode::Intermission;
+        self.is_spectating = false;
         self.boss = None;
         self.target = None;
         if let Some(fight) = self.open_fight() {
@@ -325,7 +361,7 @@ impl GameState {
         }
     }
 
-    fn end_run(&mut self, timestamp: u64, how: RunEnd) {
+    pub(super) fn end_run(&mut self, timestamp: u64, how: RunEnd) {
         let is_in_fight = self.mode == Mode::Stage && self.seen.has_stage_boss;
         self.close_stage(timestamp);
         if let Some(run) = self
@@ -354,6 +390,9 @@ impl GameState {
             run.targets = std::mem::take(&mut self.history);
             run.death_log = std::mem::take(&mut self.deaths_log);
         }
+        if how == RunEnd::Lobby {
+            self.save_pending_end_totals(timestamp);
+        }
         self.drop_borrowed();
         self.boss = None;
         self.target = None;
@@ -368,6 +407,7 @@ impl GameState {
         self.fight_taken = 0;
         self.fight_hits = 0;
         self.fight_max_hit = 0;
+        self.fight_max_dealt = 0;
         self.fight_attacks.clear();
         self.hits.clear();
         self.taken_hits.clear();
@@ -382,45 +422,24 @@ impl GameState {
         self.class.clear();
         self.progress = 0.0;
         self.stage_number = None;
-    }
-
-    fn player_joined(&mut self, name: String, user_id: String) {
-        let is_full = self.roster.len() >= ROSTER_LIMIT;
-        match self
-            .roster
-            .iter_mut()
-            .find(|(member_id, _)| *member_id == user_id)
-        {
-            Some((_, known)) if *known == name => return,
-            Some((_, known)) => *known = name,
-            None if is_full => return,
-            None => self.roster.push((user_id, name)),
-        }
-        self.roster_sequence += 1;
-    }
-
-    fn clear_roster(&mut self) {
-        if !self.roster.is_empty() {
-            self.roster.clear();
-            self.roster_sequence += 1;
-        }
-    }
-
-    fn leave_world(&mut self, timestamp: u64) {
-        self.clear_roster();
-        self.end_run(timestamp, RunEnd::Left);
-        self.seen.has_pool_reset = false;
-        self.mode = Mode::Idle;
-        self.location = None;
-        self.world = None;
-    }
-
-    pub(crate) fn log_rotated(&mut self) {
-        self.leave_world(self.last_timestamp);
-        self.has_changed = true;
+        self.is_spectating = false;
+        self.session_id = None;
+        self.session_origin = SessionOrigin::Fresh;
+        self.stage_roster = 0;
+        self.fight_roster = 0;
+        self.stage_active_owners.clear();
+        self.enemy_names.clear();
     }
 
     fn enemy_spawn(&mut self, timestamp: u64, slot: u32, kind: u32) {
+        if self.boss.is_some()
+            && slot != 0
+            && !(87..=90).contains(&kind)
+            && !self.summon_kinds.contains(&kind)
+            && let Some(fight) = self.open_fight()
+        {
+            fight.adds_spawned = fight.adds_spawned.saturating_add(1);
+        }
         if !self.is_pre_boss() || !self.is_pool_known {
             self.drop_pending();
             return;
@@ -455,6 +474,9 @@ impl GameState {
     }
 
     fn enemy_name(&mut self, timestamp: u64, name: &str) {
+        if !is_player_summon(name) {
+            self.enemy_names.insert(name.to_string());
+        }
         self.expire_pending(timestamp);
         let Some((slot, kind, _)) = self.pending_spawns.pop_front() else {
             return;

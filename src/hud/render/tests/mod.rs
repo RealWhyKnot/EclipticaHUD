@@ -236,6 +236,7 @@ pub(super) fn party_row(
         life: 0,
         share,
         dps,
+        ..Default::default()
     }
 }
 

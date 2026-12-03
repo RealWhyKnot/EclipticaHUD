@@ -55,6 +55,12 @@ pub(crate) enum Event {
         name: String,
         user_id: String,
     },
+    Spectator,
+    WorldMeta {
+        version: u32,
+        updated_at: String,
+        label: String,
+    },
     WorldLine(String),
 }
 
@@ -108,6 +114,8 @@ impl Event {
             Event::SelfName { .. } => "self_name",
             Event::PlayerJoined { .. } => "player_joined",
             Event::PlayerLeft { .. } => "player_left",
+            Event::Spectator => "spectator",
+            Event::WorldMeta { .. } => "world_meta",
             Event::WorldLine(_) => "world_line",
         }
     }
@@ -205,6 +213,32 @@ fn parse_damage(message: &str) -> Option<Event> {
 }
 
 fn parse_mode(message: &str) -> Option<Event> {
+    if let Some(rest) = message.strip_prefix("ECLIPTICA_META version=") {
+        let (version, rest) = rest.split_once(" updated=")?;
+        let (updated_at, label) = rest.split_once(" label=")?;
+        let updated_at = updated_at.trim();
+        let label = label.trim();
+        if updated_at.len() > 32
+            || label.len() > 32
+            || !updated_at.chars().all(|character| {
+                character.is_ascii_digit() || matches!(character, 'T' | 'Z' | ':' | '.' | '+' | '-')
+            })
+            || label
+                .chars()
+                .any(|character| character.is_control() || character.is_whitespace())
+        {
+            return None;
+        }
+        return Some(Event::WorldMeta {
+            version: version.trim().parse().ok()?,
+            updated_at: updated_at.to_string(),
+            label: label.to_string(),
+        });
+    }
+    let trimmed = message.trim();
+    if trimmed.starts_with("specytaty imput") || trimmed.starts_with("new specatator") {
+        return Some(Event::Spectator);
+    }
     if let Some(rest) = message.strip_prefix("ECLIPTICA - now ") {
         if let Some(rest) = rest.strip_prefix("fighting boss: ") {
             let (name, rest) = rest.split_once("(Clone)")?;
@@ -798,5 +832,35 @@ mod tests {
         assert_eq!(next_line.timestamp, line.timestamp + 1);
         assert!(split_line("  at UnityEngine.EventSystems.ExecuteEvents.Execute").is_none());
         assert!(split_line("").is_none());
+    }
+
+    #[test]
+    fn world_meta_spectator_and_localization_keys() {
+        assert_eq!(
+            parse_message("ECLIPTICA_META version=54 updated=2026-11-02T22:26:02.207Z label=v0.61"),
+            Some(Event::WorldMeta {
+                version: 54,
+                updated_at: "2026-11-02T22:26:02.207Z".into(),
+                label: "v0.61".into(),
+            })
+        );
+        assert_eq!(
+            parse_message("ECLIPTICA_META version=54 updated= label="),
+            Some(Event::WorldMeta {
+                version: 54,
+                updated_at: String::new(),
+                label: String::new(),
+            })
+        );
+        assert_eq!(parse_message("specytaty imput"), Some(Event::Spectator));
+        assert_eq!(parse_message("new specatator\r"), Some(Event::Spectator));
+        assert_eq!(
+            parse_message("[LocalizationHandler] Key \"e_boss_foo\""),
+            None
+        );
+        assert_eq!(
+            parse_message("[LocalizationHandler] Key \"upg_slash\""),
+            None
+        );
     }
 }

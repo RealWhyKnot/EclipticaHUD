@@ -1,5 +1,5 @@
 use super::*;
-use crate::game::state::apply::ROSTER_LIMIT;
+use crate::game::state::meta::ROSTER_LIMIT;
 
 const JOIN_FIRST_INSTANCE: &str = "[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:98473~hidden(usr_4e64)~region(use)";
 const JOIN_SECOND_INSTANCE: &str = "[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:11111~hidden(usr_4e64)~region(use)";

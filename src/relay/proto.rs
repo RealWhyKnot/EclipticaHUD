@@ -11,25 +11,38 @@ pub(crate) const SNAPSHOT: u8 = 0x03;
 pub(crate) const END: u8 = 0x04;
 pub(crate) const DAMAGE2: u8 = 0x05;
 pub(crate) const SNAPSHOT2: u8 = 0x06;
+pub(crate) const DAMAGE3: u8 = 0x09;
+pub(crate) const SNAPSHOT3: u8 = 0x0A;
 pub(crate) const JOIN_LEN: usize = 41;
 pub(crate) const DAMAGE_LEN: usize = 17;
 pub(crate) const DAMAGE2_LEN: usize = 18;
+pub(crate) const DAMAGE3_LEN: usize = 39;
 pub(crate) const SNAPSHOT_ENTRY: usize = 24;
 pub(crate) const SNAPSHOT2_ENTRY: usize = 25;
+pub(crate) const SNAPSHOT3_ENTRY: usize = 46;
 pub(crate) const MAX_MEMBERS: usize = 82;
 pub(crate) const MAX_SNAPSHOT_LEN: usize = 1 + SNAPSHOT2_ENTRY * MAX_MEMBERS;
+pub(crate) const MAX_SNAPSHOT3_LEN: usize = 1 + SNAPSHOT3_ENTRY * MAX_MEMBERS;
 pub(crate) const MAX_DAMAGE: u64 = 1 << 40;
 pub(crate) const MAX_LIFE: u8 = 3;
+pub(crate) const FLAG_HAS_BOSS_TOTALS: u8 = 0x01;
+pub(crate) const FLAG_IS_KILL: u8 = 0x02;
+pub(crate) const FLAG_IS_LOST: u8 = 0x04;
+pub(crate) const FLAG_SPECTATING: u8 = 0x08;
+pub(crate) const BOSS_END_FLAGS: u8 = FLAG_HAS_BOSS_TOTALS | FLAG_IS_LOST;
 pub(crate) const RUN: u8 = 0x07;
 pub(crate) const RUNS: u8 = 0x08;
 pub(crate) const RUN_VERSION: u8 = 1;
 pub(crate) const MAX_NAME: usize = 64;
 pub(crate) const MAX_RUN_LEN: usize = 7 + MAX_MARKS * (10 + MAX_NAME);
 pub(crate) const MAX_AGE: u32 = 86_400;
-pub(crate) const MAX_RECEIVE: usize = if MAX_SNAPSHOT_LEN > 5 + MAX_RUN_LEN {
-    MAX_SNAPSHOT_LEN
-} else {
-    5 + MAX_RUN_LEN
+const fn max_usize(left: usize, right: usize) -> usize {
+    if left > right { left } else { right }
+}
+pub(crate) const MAX_RECEIVE: usize = max_usize(MAX_SNAPSHOT3_LEN, 5 + MAX_RUN_LEN);
+const _: () = {
+    assert!(MAX_RECEIVE >= MAX_SNAPSHOT3_LEN);
+    assert!(MAX_RECEIVE >= 5 + MAX_RUN_LEN);
 };
 const BOSS: u8 = 1;
 const KILLED: u8 = 2;
@@ -136,6 +149,11 @@ pub(crate) struct Totals {
     pub dealt: u64,
     pub taken: u64,
     pub life: u8,
+    pub boss_strike: u64,
+    pub boss_non_strike: u64,
+    pub max_dealt: u32,
+    pub flags: u8,
+    pub class_id: u8,
 }
 
 impl From<(u64, u64)> for Totals {
@@ -143,7 +161,7 @@ impl From<(u64, u64)> for Totals {
         Totals {
             dealt,
             taken,
-            life: 0,
+            ..Totals::default()
         }
     }
 }
@@ -154,7 +172,24 @@ impl Totals {
             dealt: self.dealt.min(MAX_DAMAGE),
             taken: self.taken.min(MAX_DAMAGE),
             life: self.life.min(MAX_LIFE),
+            boss_strike: self.boss_strike.min(MAX_DAMAGE),
+            boss_non_strike: self.boss_non_strike.min(MAX_DAMAGE),
+            max_dealt: self.max_dealt,
+            flags: self.flags & 0x0F,
+            class_id: self.class_id & 0x0F,
         }
+    }
+
+    fn has_v3_fields(self) -> bool {
+        self.boss_strike != 0
+            || self.boss_non_strike != 0
+            || self.max_dealt != 0
+            || self.flags != 0
+            || self.class_id != 0
+    }
+
+    fn meta_byte(self) -> u8 {
+        (self.flags & 0x0F) | ((self.class_id & 0x0F) << 4)
     }
 
     fn write(self, out: &mut Vec<u8>) {
@@ -162,13 +197,43 @@ impl Totals {
         out.extend_from_slice(&self.taken.to_le_bytes());
     }
 
+    fn write_v3(self, out: &mut Vec<u8>) {
+        self.write(out);
+        out.push(self.life);
+        out.extend_from_slice(&self.boss_strike.to_le_bytes());
+        out.extend_from_slice(&self.boss_non_strike.to_le_bytes());
+        out.extend_from_slice(&self.max_dealt.to_le_bytes());
+        out.push(self.meta_byte());
+    }
+
     fn read(bytes: &[u8]) -> Option<Totals> {
         let totals = Totals {
             dealt: u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?),
             taken: u64::from_le_bytes(bytes.get(8..16)?.try_into().ok()?),
-            life: 0,
+            ..Totals::default()
         };
         (totals.dealt <= MAX_DAMAGE && totals.taken <= MAX_DAMAGE).then_some(totals)
+    }
+
+    fn read_v3(bytes: &[u8]) -> Option<Totals> {
+        let base = Totals::read(bytes.get(..16)?)?;
+        let life = *bytes.get(16)?;
+        if life > MAX_LIFE {
+            return None;
+        }
+        let boss_strike = u64::from_le_bytes(bytes.get(17..25)?.try_into().ok()?);
+        let boss_non_strike = u64::from_le_bytes(bytes.get(25..33)?.try_into().ok()?);
+        let max_dealt = u32::from_le_bytes(bytes.get(33..37)?.try_into().ok()?);
+        let meta = *bytes.get(37)?;
+        (boss_strike <= MAX_DAMAGE && boss_non_strike <= MAX_DAMAGE).then_some(Totals {
+            life,
+            boss_strike,
+            boss_non_strike,
+            max_dealt,
+            flags: meta & 0x0F,
+            class_id: (meta >> 4) & 0x0F,
+            ..base
+        })
     }
 }
 
@@ -206,6 +271,7 @@ pub(crate) enum Message {
         claim: Claim,
     },
     Damage(Totals),
+    Damage3(Totals),
     End,
     Snapshot(Vec<(Member, Totals)>),
     Run(Vec<u8>),
@@ -237,21 +303,37 @@ impl Message {
                 out.push(totals.life);
                 out
             }
+            Message::Damage3(totals) => {
+                let mut out = Vec::with_capacity(DAMAGE3_LEN);
+                out.push(DAMAGE3);
+                totals.write_v3(&mut out);
+                out
+            }
             Message::End => vec![END],
             Message::Run(payload) => [&[RUN][..], payload].concat(),
             Message::Runs { held, payload } => [&[RUNS][..], &held.to_le_bytes(), payload].concat(),
             Message::Snapshot(entries) => {
-                let has_life = entries.iter().any(|(_, totals)| totals.life != 0);
-                let mut out = Vec::with_capacity(1 + SNAPSHOT2_ENTRY * entries.len());
-                out.push(if has_life { SNAPSHOT2 } else { SNAPSHOT });
-                for (entry_member, totals) in entries {
-                    out.extend_from_slice(entry_member);
-                    totals.write(&mut out);
-                    if has_life {
-                        out.push(totals.life);
+                if entries.iter().any(|(_, totals)| totals.has_v3_fields()) {
+                    let mut out = Vec::with_capacity(1 + SNAPSHOT3_ENTRY * entries.len());
+                    out.push(SNAPSHOT3);
+                    for (entry_member, totals) in entries {
+                        out.extend_from_slice(entry_member);
+                        totals.write_v3(&mut out);
                     }
+                    out
+                } else {
+                    let has_life = entries.iter().any(|(_, totals)| totals.life != 0);
+                    let mut out = Vec::with_capacity(1 + SNAPSHOT2_ENTRY * entries.len());
+                    out.push(if has_life { SNAPSHOT2 } else { SNAPSHOT });
+                    for (entry_member, totals) in entries {
+                        out.extend_from_slice(entry_member);
+                        totals.write(&mut out);
+                        if has_life {
+                            out.push(totals.life);
+                        }
+                    }
+                    out
                 }
-                out
             }
         }
     }
@@ -284,6 +366,7 @@ impl Message {
                 let totals = Totals::read(rest)?;
                 (life <= MAX_LIFE).then_some(Message::Damage(Totals { life, ..totals }))
             }
+            DAMAGE3 if bytes.len() == DAMAGE3_LEN => Totals::read_v3(rest).map(Message::Damage3),
             SNAPSHOT
                 if rest.len() % SNAPSHOT_ENTRY == 0
                     && bytes.len() <= 1 + SNAPSHOT_ENTRY * MAX_MEMBERS =>
@@ -300,6 +383,13 @@ impl Message {
                     let life = chunk[24].min(MAX_LIFE);
                     let totals = Totals::read(&chunk[8..24])?;
                     entries.push((chunk[..8].try_into().ok()?, Totals { life, ..totals }));
+                }
+                Some(Message::Snapshot(entries))
+            }
+            SNAPSHOT3 if rest.len() % SNAPSHOT3_ENTRY == 0 && bytes.len() <= MAX_SNAPSHOT3_LEN => {
+                let mut entries = Vec::with_capacity(rest.len() / SNAPSHOT3_ENTRY);
+                for chunk in rest.as_chunks::<SNAPSHOT3_ENTRY>().0 {
+                    entries.push((chunk[..8].try_into().ok()?, Totals::read_v3(&chunk[8..])?));
                 }
                 Some(Message::Snapshot(entries))
             }
@@ -577,7 +667,7 @@ pub(crate) mod tests {
             );
         }
         assert_eq!(Message::decode(&[]), None);
-        for kind in [0x00, 0x09, 0x7f, 0xff] {
+        for kind in [0x00, 0x0b, 0x7f, 0xff] {
             assert_eq!(Message::decode(&[kind]), None);
             assert_eq!(Message::decode(&[kind; 9]), None);
             assert_eq!(Message::decode(&[kind; 17]), None);
@@ -631,6 +721,69 @@ pub(crate) mod tests {
         assert_eq!(decode_run(&bytes, 1500), Some(summary.clone()));
         summary.stages = Some(300);
         assert_eq!(encode_run(&summary, 1500)[5], 0);
+    }
+
+    #[test]
+    fn damage3_and_snap3_round_trip_and_bounds() {
+        let rich = Totals {
+            dealt: 123_456_789,
+            taken: 42,
+            life: 2,
+            boss_strike: 98_000,
+            boss_non_strike: 4_321,
+            max_dealt: 999,
+            flags: FLAG_HAS_BOSS_TOTALS | FLAG_IS_KILL | FLAG_SPECTATING,
+            class_id: 3,
+        };
+        let encoded = Message::Damage3(rich).encode();
+        assert_eq!(encoded.len(), DAMAGE3_LEN);
+        assert_eq!(encoded[0], DAMAGE3);
+        assert_eq!(encoded[38], (3 << 4) | 0x0B);
+        assert_eq!(Message::decode(&encoded), Some(Message::Damage3(rich)));
+
+        let mut bad_life = encoded.clone();
+        bad_life[17] = MAX_LIFE + 1;
+        assert_eq!(Message::decode(&bad_life), None);
+        let mut short = encoded.clone();
+        short.pop();
+        assert_eq!(Message::decode(&short), None);
+        let mut long = encoded;
+        long.push(0);
+        assert_eq!(Message::decode(&long), None);
+
+        let full = Message::Snapshot(
+            (0..crate::numeric::to_u8(MAX_MEMBERS))
+                .map(|index| {
+                    (
+                        [index; 8],
+                        Totals {
+                            dealt: u64::from(index) * 10,
+                            taken: 1,
+                            life: index % 4,
+                            boss_strike: u64::from(index) * 5,
+                            boss_non_strike: 2,
+                            max_dealt: u32::from(index),
+                            flags: FLAG_HAS_BOSS_TOTALS,
+                            class_id: 2,
+                        },
+                    )
+                })
+                .collect(),
+        );
+        let snap_bytes = full.encode();
+        assert_eq!(snap_bytes[0], SNAPSHOT3);
+        assert_eq!(snap_bytes.len(), MAX_SNAPSHOT3_LEN);
+        assert_eq!(snap_bytes.len(), 3773);
+        assert!(snap_bytes.len() <= MAX_RECEIVE);
+        assert_eq!(Message::decode(&snap_bytes), Some(full));
+
+        let mut bad_snap_life = snap_bytes.clone();
+        bad_snap_life[1 + 8 + 16] = MAX_LIFE + 1;
+        assert_eq!(Message::decode(&bad_snap_life), None);
+
+        let mut over = snap_bytes;
+        over.extend_from_slice(&[0; SNAPSHOT3_ENTRY]);
+        assert_eq!(Message::decode(&over), None);
     }
 
     #[test]

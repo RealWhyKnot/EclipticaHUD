@@ -144,6 +144,7 @@ fn end_run_clears_live_state() {
     assert_eq!(game_state.fight_taken, 0);
     assert_eq!(game_state.fight_hits, 0);
     assert_eq!(game_state.fight_max_hit, 0);
+    assert_eq!(game_state.fight_max_dealt, 0);
     assert_eq!(game_state.fight_attacks.len(), 0);
     assert!(
         game_state.taken.is_empty()

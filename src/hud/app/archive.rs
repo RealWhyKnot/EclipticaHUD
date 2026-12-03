@@ -98,11 +98,9 @@ pub(super) fn backfill(
                 let mut kept = Vec::new();
                 let mut end = 0;
                 let read = read_lines(&path, |line| {
-                    if let Some((timestamp, keep)) = game_state.feed_kept(line) {
+                    if let Some((timestamp, lines)) = game_state.feed_kept(line) {
                         end = end.max(timestamp);
-                        if let Some(at) = keep {
-                            kept.push((timestamp, line[at..].to_string()));
-                        }
+                        lines.push_to(timestamp, &mut kept);
                     }
                 });
                 if read.is_ok() {

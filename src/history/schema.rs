@@ -93,3 +93,21 @@ INSERT OR REPLACE INTO meta (key, value)
         MAX(n, COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'party_floor'), 0))
     FROM usage_cursor WHERE name = '';
 ";
+
+pub(super) const TO_VERSION_4_COLUMNS: &[(&str, &str, &str)] = &[
+    ("party_fights", "stage_here", "INTEGER NOT NULL DEFAULT 0"),
+    ("party_fights", "stage", "TEXT NOT NULL DEFAULT ''"),
+    ("party_fights", "adds", "INTEGER NOT NULL DEFAULT 0"),
+    ("party_fights", "outcome", "INTEGER NOT NULL DEFAULT 0"),
+    ("party_fights", "world_ver", "INTEGER NOT NULL DEFAULT 0"),
+    ("party_fights", "session_id", "INTEGER NOT NULL DEFAULT 0"),
+    ("party_rows", "boss_strike", "INTEGER NOT NULL DEFAULT 0"),
+    (
+        "party_rows",
+        "boss_non_strike",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("party_rows", "max_dealt", "INTEGER NOT NULL DEFAULT 0"),
+    ("party_rows", "flags", "INTEGER NOT NULL DEFAULT 0"),
+    ("party_rows", "class_id", "INTEGER NOT NULL DEFAULT 0"),
+];

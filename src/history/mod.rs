@@ -8,7 +8,7 @@ mod usage;
 
 mod schema;
 
-use schema::{REOPENED, SCHEMA, TO_VERSION_2, TO_VERSION_3};
+use schema::{REOPENED, SCHEMA, TO_VERSION_2, TO_VERSION_3, TO_VERSION_4_COLUMNS};
 
 const BUSY_WAIT: Duration = Duration::from_secs(2);
 
@@ -35,7 +35,7 @@ fn align(stored: &[(u64, String)], kept: &[(u64, String)]) -> u64 {
     )
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct PartyRecord {
     pub at: u64,
     pub boss: String,
@@ -43,15 +43,26 @@ pub(crate) struct PartyRecord {
     pub secs: u64,
     pub is_down: bool,
     pub present_count: usize,
+    pub stage_here: usize,
+    pub stage: String,
+    pub adds: u32,
+    pub outcome: u8,
+    pub world_ver: u32,
+    pub session_id: u64,
     pub rows: Vec<SavedRow>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct SavedRow {
     pub name: String,
     pub is_local_player: bool,
     pub dealt: u64,
     pub taken: u64,
+    pub boss_strike: u64,
+    pub boss_non_strike: u64,
+    pub max_dealt: u32,
+    pub flags: u8,
+    pub class_id: u8,
 }
 
 pub(crate) struct History {
@@ -129,9 +140,12 @@ impl History {
                 ))
                 .ok()?;
         }
+        if version < 4 {
+            migrate_v4(&database).ok()?;
+        }
         database
             .execute(
-                "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', '3')",
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '4')",
                 [],
             )
             .ok()?;
@@ -344,6 +358,40 @@ impl History {
     }
 }
 
+fn has_column(database: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut statement = database.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn migrate_v4(database: &Connection) -> rusqlite::Result<()> {
+    database.execute_batch("BEGIN;")?;
+    let step = (|| -> rusqlite::Result<()> {
+        for &(table, column, definition) in TO_VERSION_4_COLUMNS {
+            if !has_column(database, table, column)? {
+                database.execute(
+                    &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+                    [],
+                )?;
+            }
+        }
+        database.execute_batch("UPDATE logs SET skew = NULL; PRAGMA user_version = 4;")?;
+        Ok(())
+    })();
+    match step {
+        Ok(()) => database.execute_batch("COMMIT;"),
+        Err(err) => {
+            let _ = database.execute_batch("ROLLBACK;");
+            Err(err)
+        }
+    }
+}
+
 fn party_head(row: &rusqlite::Row) -> rusqlite::Result<PartyRecord> {
     Ok(PartyRecord {
         at: row.get::<_, i64>(0)?.cast_unsigned(),
@@ -352,6 +400,12 @@ fn party_head(row: &rusqlite::Row) -> rusqlite::Result<PartyRecord> {
         secs: row.get::<_, i64>(3)?.cast_unsigned(),
         is_down: row.get(4)?,
         present_count: crate::numeric::to_usize(row.get::<_, i64>(5)?),
+        stage_here: crate::numeric::to_usize(row.get::<_, i64>(6)?),
+        stage: row.get(7)?,
+        adds: crate::numeric::to_u32(row.get::<_, i64>(8)?),
+        outcome: crate::numeric::to_u8(row.get::<_, i64>(9)?),
+        world_ver: crate::numeric::to_u32(row.get::<_, i64>(10)?),
+        session_id: row.get::<_, i64>(11)?.cast_unsigned(),
         rows: Vec::new(),
     })
 }

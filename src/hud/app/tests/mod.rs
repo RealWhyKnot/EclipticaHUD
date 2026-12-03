@@ -103,14 +103,17 @@ fn kept_of(text: &str, is_old: bool) -> Vec<(u64, String)> {
     let mut game_state = GameState::default();
     let mut kept = Vec::new();
     for line in text.lines() {
-        if let Some((timestamp, Some(at))) = game_state.feed_kept(line) {
-            let message = &line[at..];
-            let world = matches!(
-                crate::game::event::parse_message(message),
-                Some(crate::game::event::Event::WorldLine(_))
-            );
-            if !(is_old && world) {
-                kept.push((timestamp, message.to_string()));
+        if let Some((timestamp, lines)) = game_state.feed_kept(line) {
+            let mut batch = Vec::new();
+            lines.push_to(timestamp, &mut batch);
+            for (ts, message) in batch {
+                let world = matches!(
+                    crate::game::event::parse_message(&message),
+                    Some(crate::game::event::Event::WorldLine(_))
+                );
+                if !(is_old && world) {
+                    kept.push((ts, message));
+                }
             }
         }
     }
