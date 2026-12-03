@@ -10,6 +10,9 @@ extend-exclude = [
   ".yarn/",
 ]
 
+[default]
+extend-ignore-re = ["specytaty imput"]
+
 [default.extend-identifiers]
 TME_LEAVE = "TME_LEAVE"
 KetDSVHQU7Y = "KetDSVHQU7Y"

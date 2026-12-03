@@ -355,13 +355,13 @@ mod tests {
                 label: "v0.61".to_string(),
             }
         );
-        let msg = meta.format_message();
+        let line = meta.format_message();
         assert_eq!(
-            msg,
+            line,
             "ECLIPTICA_META version=54 updated=2026-11-02T22:26:02.207Z label=v0.61"
         );
-        assert!(!msg.contains("usr_"));
-        assert!(!msg.contains("secret"));
+        assert!(!line.contains("usr_"));
+        assert!(!line.contains("secret"));
 
         let single = r#"{"world":{"description":"Patch v1.2.3\u2024alpha","name":"Ecliptica","updated_at":"2026-11-03T01:02:03Z","version":55}}"#;
         assert_eq!(

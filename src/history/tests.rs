@@ -394,8 +394,8 @@ fn v3_migrates_to_v4_idempotently_and_preserves_pre_v4_rows() {
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("history.db");
     {
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection.execute_batch(
             "CREATE TABLE logs (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, end_ts INTEGER NOT NULL DEFAULT 0, skew INTEGER);
              CREATE TABLE msgs (id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE);
              CREATE TABLE lines (log INTEGER NOT NULL, n INTEGER NOT NULL, ts INTEGER NOT NULL, msg INTEGER NOT NULL, PRIMARY KEY (log, n)) WITHOUT ROWID;
@@ -437,7 +437,7 @@ fn v3_migrates_to_v4_idempotently_and_preserves_pre_v4_rows() {
             old.stage_here,
             old.adds,
             old.outcome,
-            old.world_ver,
+            old.world_version,
             old.session_id
         ),
         (0, 0, 0, 0, 0)
@@ -454,7 +454,7 @@ fn v3_migrates_to_v4_idempotently_and_preserves_pre_v4_rows() {
         stage: "GMBigcity".into(),
         adds: 3,
         outcome: 2,
-        world_ver: 54,
+        world_version: 54,
         session_id: 999,
         rows: vec![SavedRow {
             name: "Alice".into(),

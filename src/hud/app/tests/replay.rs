@@ -379,9 +379,9 @@ fn world_meta_handles_pending_and_attached_timestamps_with_archive_resume() {
         if let Some((timestamp, lines)) = probe.feed_kept(line) {
             let mut batch = Vec::new();
             lines.push_to(timestamp, &mut batch);
-            for (ts, message) in batch {
+            for (timestamp, message) in batch {
                 if !message.starts_with("ECLIPTICA_META ") {
-                    old_kept.push((ts, message));
+                    old_kept.push((timestamp, message));
                 }
             }
         }
@@ -414,12 +414,12 @@ fn world_meta_handles_pending_and_attached_timestamps_with_archive_resume() {
         .database
         .as_ref()
         .unwrap()
-        .replay(log_name, |ts, msg| replayed.push((ts, msg.to_string())));
-    assert!(
-        replayed
-            .iter()
-            .any(|(_, m)| m == "ECLIPTICA_META version=55 updated=2026-11-03T00:00:00Z label=v0.62")
-    );
+        .replay(log_name, |timestamp, message| {
+            replayed.push((timestamp, message.to_string()));
+        });
+    assert!(replayed.iter().any(|(_, message)| {
+        message == "ECLIPTICA_META version=55 updated=2026-11-03T00:00:00Z label=v0.62"
+    }));
     assert_eq!(replayed.len(), old_kept.len() + 1);
     std::fs::remove_dir_all(&directory).unwrap();
 }

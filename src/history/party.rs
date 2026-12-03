@@ -24,7 +24,7 @@ impl History {
                 record.stage,
                 i64::from(record.adds),
                 i64::from(record.outcome),
-                i64::from(record.world_ver),
+                i64::from(record.world_version),
                 record.session_id.cast_signed(),
             ],
         )?;

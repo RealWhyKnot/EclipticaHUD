@@ -12,7 +12,7 @@ pub(super) struct FightMeta {
     pub stage: String,
     pub adds: u32,
     pub outcome: u8,
-    pub world_ver: u32,
+    pub world_version: u32,
     pub session_id: u64,
 }
 
@@ -28,7 +28,7 @@ impl FightMeta {
                 .unwrap_or_else(|| game_state.stage.clone()),
             adds: group_adds(game_state),
             outcome: last.map_or(0, fight_outcome),
-            world_ver: last.map_or(game_state.world_version, |fight| fight.world_version),
+            world_version: last.map_or(game_state.world_version, |fight| fight.world_version),
             session_id: last
                 .and_then(|fight| fight.session_id)
                 .or(game_state.session_id)
@@ -46,9 +46,9 @@ impl FightMeta {
         {
             self.session_id = session_id;
         }
-        let world_ver = last.map_or(0, |fight| fight.world_version);
-        if world_ver != 0 {
-            self.world_ver = world_ver;
+        let world_version = last.map_or(0, |fight| fight.world_version);
+        if world_version != 0 {
+            self.world_version = world_version;
         }
     }
 
@@ -93,7 +93,7 @@ impl FightMeta {
             stage: self.stage.clone(),
             adds: self.adds,
             outcome: self.outcome,
-            world_ver: self.world_ver,
+            world_version: self.world_version,
             session_id: self.session_id,
             rows: pane
                 .rows

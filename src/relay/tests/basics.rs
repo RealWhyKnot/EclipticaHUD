@@ -95,7 +95,7 @@ fn throttle_sends_changes_at_most_once_a_second() {
 }
 
 #[test]
-fn throttle_flushes_boss_end_immediately_and_supports_dmg2_downgrade() {
+fn throttle_flushes_boss_end_immediately_and_supports_damage_v2_downgrade() {
     let mut throttle = Throttle::default();
     let live = Totals {
         dealt: 100,
@@ -126,10 +126,7 @@ fn throttle_flushes_boss_end_immediately_and_supports_dmg2_downgrade() {
     assert_eq!(throttle.wait_ms(1250, Some(kill_again)), 950);
     assert_eq!(throttle.due(1250, Some(kill_again)), None);
 
-    let mut downgraded = Throttle {
-        downgrade_dmg2: true,
-        ..Throttle::default()
-    };
+    let mut downgraded = Throttle::new(true);
     assert_eq!(downgraded.due(0, Some(live)), Some(Message::Damage(live)));
     let v3_only = Totals {
         max_dealt: 55,

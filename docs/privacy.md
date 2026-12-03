@@ -1,6 +1,6 @@
 # Privacy
 
-EclipticaHUD reads your VRChat log on your PC. Nothing leaves your PC unless you turn on one of the features below. All of them send data to `ecliptica.whyknot.dev`.
+EclipticaHUD reads your VRChat log on your PC. Nothing leaves your PC unless you turn on one of the features below. They talk to `ecliptica.whyknot.dev`, and Music falls back to `vrcresolver.com` if a hosted track is missing.
 
 ## Shared damage
 
@@ -40,6 +40,14 @@ The first time, the HUD makes a random key in `%APPDATA%\EclipticaHUD\board-key.
 
 To stop, turn Leaderboard off. That stops new kills from being sent. To remove kills already on the board, click Delete next to BOARD KILLS in settings.
 
+## Music
+
+Turn on Music in settings to play Ecliptica tracks from the HUD. It's off by default.
+
+When it's on, the HUD downloads `.m4a` tracks from `https://ecliptica.whyknot.dev/music/` and caches them in `%APPDATA%\EclipticaHUD\music`. If a track isn't hosted there, it asks `vrcresolver.com` (or a local resolver pipe if you run one) for a stream link and downloads the audio from the returned host (usually a YouTube CDN).
+
+Music requests send the track's YouTube video ID, the HUD version in the User-Agent, and a random per-connection ID when using the fallback resolver. No VRChat log lines, account names, or user data are included.
+
 ## Stored on your PC
 
-The HUD copies the Ecliptica lines it uses from your VRChat log into `%APPDATA%\EclipticaHUD\history.db`, so your runs stay in the panel after VRChat deletes its old logs. Shared fights get saved there when they end. The file stays on your PC.
+The HUD copies the Ecliptica lines it uses from your VRChat log into `%APPDATA%\EclipticaHUD\history.db`, so your runs stay in the panel after VRChat deletes its old logs. Shared fights get saved there when they end. Downloaded music tracks are cached in `%APPDATA%\EclipticaHUD\music`. Those files stay on your PC.

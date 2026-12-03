@@ -47,7 +47,7 @@ pub(crate) struct PartyRecord {
     pub stage: String,
     pub adds: u32,
     pub outcome: u8,
-    pub world_ver: u32,
+    pub world_version: u32,
     pub session_id: u64,
     pub rows: Vec<SavedRow>,
 }
@@ -404,7 +404,7 @@ fn party_head(row: &rusqlite::Row) -> rusqlite::Result<PartyRecord> {
         stage: row.get(7)?,
         adds: crate::numeric::to_u32(row.get::<_, i64>(8)?),
         outcome: crate::numeric::to_u8(row.get::<_, i64>(9)?),
-        world_ver: crate::numeric::to_u32(row.get::<_, i64>(10)?),
+        world_version: crate::numeric::to_u32(row.get::<_, i64>(10)?),
         session_id: row.get::<_, i64>(11)?.cast_unsigned(),
         rows: Vec::new(),
     })

@@ -140,7 +140,7 @@ pub(super) fn party_line(sequence: u64, record: &PartyRecord, scrub: &mut Scrub)
         record.present_count,
         record.adds,
         record.outcome,
-        record.world_ver,
+        record.world_version,
         record.session_id,
         meta_rows.join(",")
     ))

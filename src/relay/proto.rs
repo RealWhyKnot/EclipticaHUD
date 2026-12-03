@@ -724,7 +724,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn damage3_and_snap3_round_trip_and_bounds() {
+    fn damage_v3_and_snapshot_v3_round_trip_and_bounds() {
         let rich = Totals {
             dealt: 123_456_789,
             taken: 42,

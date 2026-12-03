@@ -212,7 +212,7 @@ fn unreachable_server_retries_without_blocking_sync() {
 }
 
 #[test]
-fn client_downgrades_to_dmg2_after_1008_on_dmg3_and_receives_large_snap3() {
+fn client_downgrades_to_damage_v2_after_1008_on_damage_v3_and_receives_large_snapshot_v3() {
     let hub: &'static Hub = Box::leak(Box::new(Hub::new()));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -220,21 +220,21 @@ fn client_downgrades_to_dmg2_after_1008_on_dmg3_and_receives_large_snap3() {
     hub.sync(Some(want), Some(dealt(77)));
     let mut first = Peer::accept(&listener);
     first.data().unwrap();
-    let (_, dmg3_payload) = first.data().unwrap();
-    assert_eq!(dmg3_payload[0], proto::DAMAGE3);
+    let (_, damage_v3_payload) = first.data().unwrap();
+    assert_eq!(damage_v3_payload[0], proto::DAMAGE3);
     first.send(0x8, &1008u16.to_be_bytes());
     let _ = first.data();
 
     let mut second = Peer::accept(&listener);
     second.data().unwrap();
-    let (_, dmg2_payload) = second.data().unwrap();
-    assert_eq!(dmg2_payload[0], proto::DAMAGE2);
+    let (_, damage_v2_payload) = second.data().unwrap();
+    assert_eq!(damage_v2_payload[0], proto::DAMAGE2);
     assert_eq!(
-        Message::decode(&dmg2_payload),
+        Message::decode(&damage_v2_payload),
         Some(Message::Damage(dealt(77)))
     );
 
-    let full_snap3 = Message::Snapshot(
+    let full_snapshot_v3 = Message::Snapshot(
         (0..crate::numeric::to_u8(proto::MAX_MEMBERS))
             .map(|index| {
                 (
@@ -249,7 +249,7 @@ fn client_downgrades_to_dmg2_after_1008_on_dmg3_and_receives_large_snap3() {
             })
             .collect(),
     );
-    second.send(0x2, &full_snap3.encode());
+    second.send(0x2, &full_snapshot_v3.encode());
     let snapshots = wait_for(|| Some(hub.poll().snapshots).filter(|list| !list.is_empty()));
     assert_eq!(snapshots[0].entries.len(), proto::MAX_MEMBERS);
     assert_eq!(snapshots[0].entries[10].1.boss_strike, 5);
@@ -261,7 +261,7 @@ fn client_downgrades_to_dmg2_after_1008_on_dmg3_and_receives_large_snap3() {
 }
 
 #[test]
-fn policy_close_before_dmg3_does_not_downgrade() {
+fn policy_close_before_damage_v3_does_not_downgrade() {
     let hub: &'static Hub = Box::leak(Box::new(Hub::new()));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -283,7 +283,7 @@ fn policy_close_before_dmg3_does_not_downgrade() {
 }
 
 #[test]
-fn policy_close_after_snap3_does_not_downgrade() {
+fn policy_close_after_snapshot_v3_does_not_downgrade() {
     let hub: &'static Hub = Box::leak(Box::new(Hub::new()));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -291,16 +291,16 @@ fn policy_close_after_snap3_does_not_downgrade() {
     hub.sync(Some(want), Some(dealt(77)));
     let mut first = Peer::accept(&listener);
     first.data().unwrap();
-    let (_, dmg3_payload) = first.data().unwrap();
-    assert_eq!(dmg3_payload[0], proto::DAMAGE3);
-    let snap3 = Message::Snapshot(vec![(
+    let (_, damage_v3_payload) = first.data().unwrap();
+    assert_eq!(damage_v3_payload[0], proto::DAMAGE3);
+    let snapshot_v3 = Message::Snapshot(vec![(
         [1; 8],
         Totals {
             boss_strike: 5,
             ..dealt(1)
         },
     )]);
-    first.send(0x2, &snap3.encode());
+    first.send(0x2, &snapshot_v3.encode());
     wait_for(|| Some(hub.poll().snapshots).filter(|list| !list.is_empty()));
     first.send(0x8, &1008u16.to_be_bytes());
     let _ = first.data();
@@ -342,7 +342,7 @@ fn policy_close_after_downgrade_backs_off_instead_of_looping() {
 }
 
 #[test]
-fn changing_relay_url_resets_downgrade_and_saw_snap3() {
+fn changing_relay_url_resets_downgrade_and_saw_snapshot_v3() {
     let hub: &'static Hub = Box::leak(Box::new(Hub::new()));
     let first_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let first_port = first_listener.local_addr().unwrap().port();
@@ -350,14 +350,14 @@ fn changing_relay_url_resets_downgrade_and_saw_snap3() {
     let mut first = Peer::accept(&first_listener);
     first.data().unwrap();
     assert_eq!(first.data().unwrap().1[0], proto::DAMAGE3);
-    let snap3 = Message::Snapshot(vec![(
+    let snapshot_v3 = Message::Snapshot(vec![(
         [1; 8],
         Totals {
             boss_strike: 5,
             ..dealt(1)
         },
     )]);
-    first.send(0x2, &snap3.encode());
+    first.send(0x2, &snapshot_v3.encode());
     wait_for(|| Some(hub.poll().snapshots).filter(|list| !list.is_empty()));
 
     let second_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -399,10 +399,10 @@ fn flag_is_lost_goes_out_on_wire_before_end() {
     };
     hub.sync(Some(want.clone()), Some(lost));
     hub.sync(Some(want), None);
-    let (_, final_dmg) = peer.data().unwrap();
-    assert_eq!(Message::decode(&final_dmg), Some(Message::Damage3(lost)));
-    let (_, end_msg) = peer.data().unwrap();
-    assert_eq!(Message::decode(&end_msg), Some(Message::End));
+    let (_, final_damage) = peer.data().unwrap();
+    assert_eq!(Message::decode(&final_damage), Some(Message::Damage3(lost)));
+    let (_, end_message) = peer.data().unwrap();
+    assert_eq!(Message::decode(&end_message), Some(Message::End));
     let closed = peer.close_later();
     assert!(hub.shutdown(Duration::from_secs(5)));
     assert_eq!(closed.join().unwrap(), 1001);

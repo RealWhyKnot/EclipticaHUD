@@ -219,13 +219,13 @@ impl Backoff {
 pub(crate) struct Throttle {
     sent: Option<Totals>,
     at: Option<u64>,
-    pub downgrade_dmg2: bool,
+    use_damage_v2: bool,
 }
 
-fn same_sent(sent: Option<Totals>, next: Option<Totals>, downgrade_dmg2: bool) -> bool {
+fn same_sent(sent: Option<Totals>, next: Option<Totals>, use_damage_v2: bool) -> bool {
     match (sent, next) {
         (None, None) => true,
-        (Some(previous), Some(current)) if downgrade_dmg2 => {
+        (Some(previous), Some(current)) if use_damage_v2 => {
             (previous.dealt, previous.taken, previous.life)
                 == (current.dealt, current.taken, current.life)
         }
@@ -239,23 +239,23 @@ fn end_flags(totals: Option<Totals>) -> u8 {
 }
 
 impl Throttle {
-    pub(crate) fn new(downgrade_dmg2: bool) -> Self {
+    pub(crate) fn new(use_damage_v2: bool) -> Self {
         Throttle {
-            downgrade_dmg2,
+            use_damage_v2,
             ..Throttle::default()
         }
     }
 
     pub(crate) fn is_already_sent(&self, damage: Option<Totals>) -> bool {
-        same_sent(self.sent, damage.map(Totals::capped), self.downgrade_dmg2)
+        same_sent(self.sent, damage.map(Totals::capped), self.use_damage_v2)
     }
 
     pub(crate) fn due(&mut self, now_ms: u64, damage: Option<Totals>) -> Option<Message> {
         let capped = damage.map(Totals::capped);
-        if same_sent(self.sent, capped, self.downgrade_dmg2) {
+        if same_sent(self.sent, capped, self.use_damage_v2) {
             return None;
         }
-        let is_urgent = !self.downgrade_dmg2 && (end_flags(capped) & !end_flags(self.sent)) != 0;
+        let is_urgent = !self.use_damage_v2 && (end_flags(capped) & !end_flags(self.sent)) != 0;
         if !is_urgent
             && self
                 .at
@@ -267,15 +267,15 @@ impl Throttle {
         self.at = Some(now_ms);
         Some(match capped {
             None => Message::End,
-            Some(totals) if self.downgrade_dmg2 => Message::Damage(totals),
+            Some(totals) if self.use_damage_v2 => Message::Damage(totals),
             Some(totals) => Message::Damage3(totals),
         })
     }
 
     pub(crate) fn wait_ms(&self, now_ms: u64, damage: Option<Totals>) -> u64 {
         let capped = damage.map(Totals::capped);
-        let is_pending = !same_sent(self.sent, capped, self.downgrade_dmg2);
-        if is_pending && !self.downgrade_dmg2 && (end_flags(capped) & !end_flags(self.sent)) != 0 {
+        let is_pending = !same_sent(self.sent, capped, self.use_damage_v2);
+        if is_pending && !self.use_damage_v2 && (end_flags(capped) & !end_flags(self.sent)) != 0 {
             return 1;
         }
         match (is_pending, self.at) {

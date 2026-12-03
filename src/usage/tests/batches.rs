@@ -8,7 +8,7 @@ fn shared_fights_go_last_without_names() {
         stage: "GMBigcity".into(),
         adds: 4,
         outcome: 1,
-        world_ver: 54,
+        world_version: 54,
         session_id: 4242,
         rows: vec![
             SavedRow {

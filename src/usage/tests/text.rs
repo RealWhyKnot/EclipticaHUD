@@ -299,7 +299,12 @@ fn world_meta_spectator_and_rich_fight_end_pass_v2_limits() {
         ]
     );
     for line in batch.text.lines() {
-        assert!(!line.chars().any(|c| c.is_control() && c != '\t'), "{line}");
+        assert!(
+            !line
+                .chars()
+                .any(|character| character.is_control() && character != '\t'),
+            "{line}"
+        );
         let line_fields: Vec<&str> = line.split('\t').collect();
         assert!(line_fields.len() <= 32, "{line}");
         for field in line_fields {

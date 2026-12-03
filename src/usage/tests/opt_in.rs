@@ -259,8 +259,8 @@ fn a_small_limit_splits_without_losing_lines() {
         if let Some(count_text) = line.strip_prefix("players\t") {
             let count: usize = count_text.parse().unwrap();
             assert_eq!(count, players);
-            let after_roster_change = stripped.last().is_some_and(|prev: &String| {
-                prev.starts_with("player_join\t") || prev.starts_with("player_left\t")
+            let after_roster_change = stripped.last().is_some_and(|previous: &String| {
+                previous.starts_with("player_join\t") || previous.starts_with("player_left\t")
             });
             if expect_baseline_next || (need_baseline && !after_roster_change) {
                 baselines_seen += 1;
