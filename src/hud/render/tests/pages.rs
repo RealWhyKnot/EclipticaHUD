@@ -311,9 +311,7 @@ fn write_missed_page_images() {
         );
     }
     sheet.save(&format!("missed_{tag}.png"));
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(".devflow")
-        .join("pick");
+    let directory = debug_sheets_directory();
     std::fs::write(
         directory.join(format!("missed_{tag}.rgb")),
         [

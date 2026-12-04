@@ -403,9 +403,7 @@ impl Sheet {
     }
 
     fn save(&self, name: &str) {
-        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(".devflow")
-            .join("pick");
+        let directory = debug_sheets_directory();
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(
             directory.join(name),
@@ -413,6 +411,12 @@ impl Sheet {
         )
         .unwrap();
     }
+}
+
+fn debug_sheets_directory() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("debug-sheets")
 }
 
 fn boss_fight(boss: &str) -> (GameState, u64) {

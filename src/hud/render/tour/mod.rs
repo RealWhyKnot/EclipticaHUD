@@ -127,7 +127,7 @@ fn intermission_game_state() -> (GameState, u64) {
 fn output_directory() -> std::path::PathBuf {
     let tag = std::env::var("EHUD_TOUR").unwrap_or_else(|_| "after".to_string());
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(".devflow")
+        .join("target")
         .join("ui-tour")
         .join(tag);
     std::fs::create_dir_all(&directory).unwrap();
