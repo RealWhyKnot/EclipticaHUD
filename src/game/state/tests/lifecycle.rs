@@ -223,3 +223,87 @@ fn other_world_and_quit_end_the_run() {
     assert!(game_state.world.is_none());
     assert_eq!(game_state.mode, Mode::Idle);
 }
+
+#[test]
+fn world_meta_before_left_room_survives_entering_ecliptica() {
+    let mut game_state = GameState::default();
+    feed_at(
+        &mut game_state,
+        "13:00:00",
+        "[Behaviour] Entering Room: VRChat Home",
+    );
+    feed_at(
+        &mut game_state,
+        "13:01:00",
+        "ECLIPTICA_META version=54 updated=2026-11-02T22:26:02.207Z label=v0.61",
+    );
+    feed_at(&mut game_state, "13:01:05", "[Behaviour] OnLeftRoom");
+    feed_at(
+        &mut game_state,
+        "13:01:06",
+        "[Behaviour] Entering Room: Ecliptica - Demo Playtest",
+    );
+    feed_at(&mut game_state, "13:01:20", HALL);
+    feed_at(
+        &mut game_state,
+        "13:02:00",
+        "ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.1",
+    );
+    assert_eq!(game_state.world_version, 54);
+    assert_eq!(game_state.world_label, "v0.61");
+    assert_eq!(game_state.runs[0].world_version, 54);
+    assert_eq!(game_state.runs[0].fights[0].world_version, 54);
+
+    feed_at(&mut game_state, "13:05:00", "[Behaviour] OnLeftRoom");
+    assert_eq!(game_state.world_version, 0);
+    assert_eq!(game_state.world_label, "");
+
+    feed_at(
+        &mut game_state,
+        "13:06:00",
+        "ECLIPTICA_META version=55 updated=2026-11-03T00:00:00Z label=v0.62",
+    );
+    feed_at(&mut game_state, "13:06:05", "[Behaviour] OnLeftRoom");
+    feed_at(
+        &mut game_state,
+        "13:06:06",
+        "[Behaviour] Entering Room: Sky Dream",
+    );
+    assert_eq!(game_state.world_version, 0);
+}
+
+#[test]
+fn fresh_stage_entry_clears_stale_fight_start_while_intermission_keeps_it() {
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "13:10:00", HALL);
+    let fight_start = feed_at(
+        &mut game_state,
+        "13:11:00",
+        "ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.1",
+    );
+    feed_at(&mut game_state, "13:11:05", "Dealing 500 STRIKE damage");
+    feed_at(
+        &mut game_state,
+        "13:11:20",
+        "Boss Kakarot dead, personal damage dealt: ",
+    );
+    feed_at(&mut game_state, "13:11:20", "STRIKE DMG: 500");
+    feed_at(&mut game_state, "13:11:20", "NON-STRIKE DMG: 0");
+    feed_at(
+        &mut game_state,
+        "13:11:30",
+        "ECLIPTICA - now in intermission",
+    );
+    assert_eq!(game_state.fight_start, fight_start);
+
+    feed_at(
+        &mut game_state,
+        "13:12:00",
+        "ECLIPTICA - now in stage: Stage_Hallow on phase: 0.2 as class: Spellhammer",
+    );
+    assert_eq!(game_state.fight_start, 0);
+    assert!(game_state.relay_damage().is_none());
+
+    feed_at(&mut game_state, "13:12:30", "ECLIPTICA - now in lobby");
+    assert!(game_state.take_pending_end_totals().is_none());
+}

@@ -1,19 +1,20 @@
 mod panels;
 mod tips;
 
-pub(crate) use panels::{LogHit, PartyHit, Pointer};
+pub(crate) use panels::{LogHit, PartyHit, PartyHitOptions, Pointer};
 pub(crate) use tips::TooltipContext;
 
 use super::Renderer;
 use super::layout::{
     ALPHA_DOWN_HIT, ALPHA_UP_HIT, BOARD_DELETE_HIT, BOARD_HIT, BODY_OFFSET_Y, CLOSE_BUTTON,
     CLOSE_HIT, DISCORD_DOT, DISCORD_HIT, FIGHT_NEXT_HIT, FIGHT_PREVIOUS_HIT, GRAPH_OFFSET_Y,
-    LOG_BUTTON, LOG_HIT, LOGICAL_WIDTH, MUSIC_HIT, MUSIC_SKIP_HIT, MUSIC_TRACK_BOUNDS,
-    MUSIC_VOLUME_HIT, MUTE_HIT, PARTY_BUTTON, PARTY_HIT, PIN_BUTTON, PIN_HIT, RUN_NEXT_HIT,
-    RUN_PREVIOUS_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT, SETTINGS_BUTTON, SETTINGS_CARD, SETTINGS_HIT,
-    SOUND_HIT, SOUND_VOLUME_HIT, SPLITS_CARD, STAGES_BUTTON, TAKEN_CARD_TOP, UPDATE_HIT,
-    UPDATE_LATER_HIT, UPDATE_NOW_HIT, UPDATE_SKIP_HIT, USAGE_HIT, USAGE_NO_HIT, USAGE_YES_HIT,
-    VOLUME_TRACK, WINDOW_DOWN_HIT, WINDOW_UP_HIT, footer_top,
+    LOG_BUTTON, LOG_HIT, LOGICAL_WIDTH, MUSIC_CACHE_CLEAR_HIT, MUSIC_HIT, MUSIC_MUTE_HIT,
+    MUSIC_SKIP_HIT, MUSIC_TRACK_BOUNDS, MUSIC_VOLUME_HIT, MUTE_HIT, PARTY_BUTTON, PARTY_HIT,
+    PIN_BUTTON, PIN_HIT, RUN_NEXT_HIT, RUN_PREVIOUS_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT,
+    SETTINGS_BUTTON, SETTINGS_CARD, SETTINGS_HIT, SOUND_HIT, SOUND_VOLUME_HIT, SPLITS_CARD,
+    STAGES_BUTTON, TAKEN_CARD_TOP, UPDATE_HIT, UPDATE_LATER_HIT, UPDATE_NOW_HIT, UPDATE_SKIP_HIT,
+    USAGE_HIT, USAGE_NO_HIT, USAGE_YES_HIT, VOLUME_TRACK, VR_HAND_HIT, VR_PLACE_HIT,
+    WINDOW_DOWN_HIT, WINDOW_UP_HIT, footer_top,
 };
 
 const TIP_DELAY_MS: u128 = 450;
@@ -58,7 +59,11 @@ pub(crate) enum Hit {
     Discord,
     Music,
     MusicVolume,
+    MusicCacheClear,
+    MusicMute,
     MusicSkip,
+    VrHand,
+    VrPlace,
     Usage,
     Board,
     BoardDelete,
@@ -196,7 +201,7 @@ impl Hit {
 
     #[cfg(test)]
     pub(in super::super) fn bounds(self) -> (i32, i32, i32, i32) {
-        self.bounds_for(self == Hit::MusicSkip)
+        self.bounds_for(matches!(self, Hit::MusicSkip | Hit::MusicMute))
     }
 
     pub(in super::super) fn bounds_for(self, is_music_on: bool) -> (i32, i32, i32, i32) {
@@ -205,6 +210,9 @@ impl Hit {
         }
         if self == Hit::Update {
             return update_bounds(is_music_on);
+        }
+        if self == Hit::MusicMute {
+            return MUSIC_MUTE_HIT;
         }
         if self == Hit::MusicSkip {
             return MUSIC_SKIP_HIT;
@@ -218,7 +226,7 @@ impl Hit {
     }
 }
 
-const CONTROL_BOUNDS: [(Hit, (i32, i32, i32, i32)); 20] = [
+const CONTROL_BOUNDS: [(Hit, (i32, i32, i32, i32)); 23] = [
     (Hit::ScaleDown, body(SCALE_DOWN_HIT)),
     (Hit::ScaleUp, body(SCALE_UP_HIT)),
     (Hit::AlphaDown, body(ALPHA_DOWN_HIT)),
@@ -229,6 +237,9 @@ const CONTROL_BOUNDS: [(Hit, (i32, i32, i32, i32)); 20] = [
     (Hit::SoundVolume, body(SOUND_VOLUME_HIT)),
     (Hit::Music, body(MUSIC_HIT)),
     (Hit::MusicVolume, body(MUSIC_VOLUME_HIT)),
+    (Hit::MusicCacheClear, body(MUSIC_CACHE_CLEAR_HIT)),
+    (Hit::VrHand, body(VR_HAND_HIT)),
+    (Hit::VrPlace, body(VR_PLACE_HIT)),
     (Hit::Discord, body(DISCORD_HIT)),
     (Hit::Usage, body(USAGE_HIT)),
     (Hit::Board, body(BOARD_HIT)),
@@ -326,6 +337,7 @@ impl Renderer {
         CONTROL_BOUNDS
             .iter()
             .map(|(hit, bounds)| (*bounds, *hit))
+            .chain(is_music_on.then_some((MUSIC_MUTE_HIT, Hit::MusicMute)))
             .chain(is_music_on.then_some((MUSIC_SKIP_HIT, Hit::MusicSkip)))
             .chain(
                 info_regions(is_music_on)

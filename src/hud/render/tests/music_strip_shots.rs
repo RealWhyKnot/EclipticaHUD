@@ -243,15 +243,21 @@ fn append_music_strip_nodes(nodes: &mut Vec<Node>, renderer: &Renderer, frame: &
         MUSIC_STRIP_BOUNDS,
         Interactive::No,
     ));
-    let (label, color) = if frame.flags.has(Flag::MusicFailing) {
+    let (label, color) = if frame.flags.has(Flag::MusicDeviceFailing) {
+        ("Audio device error", DANGER)
+    } else if frame.flags.has(Flag::MusicFailing) {
         ("Track unavailable", DANGER)
+    } else if frame.flags.has(Flag::MusicMuted) {
+        ("Muted", DIM)
+    } else if frame.flags.has(Flag::MusicLoading) {
+        ("Loading\u{2026}", DIM)
     } else if let Some(info) = frame.music_track.and_then(crate::music::track_info) {
         (info.title, TEXT)
     } else {
         ("Silent", DIM)
     };
     let text_left = MUSIC_STRIP_BOUNDS.0 + 12 + 16 + 8;
-    let text_width = MUSIC_SKIP_HIT.0 - 8 - text_left;
+    let text_width = MUSIC_MUTE_HIT.0 - 8 - text_left;
     let is_truncated =
         text_width_of(renderer, FONT_BODY, label) > renderer.device_pixels(text_width);
     let mut strip_text = text_node(
@@ -267,6 +273,13 @@ fn append_music_strip_nodes(nodes: &mut Vec<Node>, renderer: &Renderer, frame: &
         node_text.has_full_text = true;
     }
     nodes.push(strip_text);
+    nodes.push(plain_node(
+        "music_mute",
+        Some("music_strip"),
+        "button",
+        MUSIC_MUTE_HIT,
+        Interactive::Enabled,
+    ));
     let skip_state = if frame.flags.has(Flag::MusicReroll) {
         Interactive::Enabled
     } else {

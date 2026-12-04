@@ -62,6 +62,8 @@ pub(crate) struct PartyWindow {
     pub alpha: u8,
     pub alpha_shown: u8,
     opened_at: Option<Instant>,
+    copied_at: Option<Instant>,
+    was_copied: bool,
     vr_rgba: Vec<u8>,
     last_tip: Option<PartyHit>,
 }
@@ -97,6 +99,8 @@ pub(crate) struct App {
     pub alpha: u8,
     pub split_top: usize,
     split_wheel_accumulator: i32,
+    sound_wheel_accumulator: i32,
+    music_wheel_accumulator: i32,
     split_seen: Option<(usize, usize)>,
     flash_at: Option<Instant>,
     warning_at: Option<Instant>,
@@ -119,7 +123,9 @@ pub(crate) struct App {
     pub sound_volume: u8,
     pub music_volume: u8,
     last_music_track: Option<&'static str>,
+    last_music_cache_bytes: u64,
     could_reroll_music: bool,
+    last_fight_strike: Option<(u64, u64, u64)>,
 }
 
 fn start_flags() -> Flags {
@@ -184,6 +190,8 @@ impl App {
                 alpha: 0,
                 alpha_shown: 0,
                 opened_at: None,
+                copied_at: None,
+                was_copied: false,
                 vr_rgba: Vec::new(),
                 last_tip: None,
             },
@@ -216,6 +224,8 @@ impl App {
 
             split_top: 0,
             split_wheel_accumulator: 0,
+            sound_wheel_accumulator: 0,
+            music_wheel_accumulator: 0,
             split_seen: None,
             flash_at: None,
             warning_at: None,
@@ -236,11 +246,13 @@ impl App {
             last_log_tip: None,
             timer_ms: 1000,
             badge: Badge::None,
-            music: crate::music::Player::default(),
+            music: crate::music::Player::new(),
             sound_volume: DEFAULT_SOUND_VOLUME,
             music_volume: crate::music::DEFAULT_VOLUME,
             last_music_track: None,
+            last_music_cache_bytes: 0,
             could_reroll_music: false,
+            last_fight_strike: None,
         }
     }
 
@@ -348,8 +360,13 @@ impl App {
             | Hit::SoundVolume
             | Hit::Music
             | Hit::MusicVolume
+            | Hit::VrHand
+            | Hit::VrPlace
             | Hit::Usage
             | Hit::Board => self.flags.has(Flag::SettingsOpen),
+            Hit::MusicCacheClear => {
+                self.flags.has(Flag::SettingsOpen) && self.music.cache_bytes() > 0
+            }
             Hit::BoardDelete => {
                 self.flags.has(Flag::SettingsOpen) && !self.flags.has(Flag::BoardDeleting)
             }
@@ -401,7 +418,7 @@ impl App {
             Hit::Info(Info::Pages) => !self.is_live() && self.viewed_group().is_some(),
             Hit::Info(info) if info.is_live_only() => self.is_live(),
             Hit::Info(info) if info.is_history_only() => !self.is_live(),
-            Hit::Info(Info::MusicTrack) => self.flags.has(Flag::Music),
+            Hit::Info(Info::MusicTrack) | Hit::MusicMute => self.flags.has(Flag::Music),
             Hit::Close | Hit::Log | Hit::Pin | Hit::Settings | Hit::Party | Hit::Info(_) => true,
             Hit::MusicSkip => self.can_reroll_music(),
             Hit::Update => self.badge != Badge::None,
@@ -424,16 +441,19 @@ impl App {
     }
 
     pub(crate) fn hover_hit(&self, point_x: i32, point_y: i32) -> Option<Hit> {
+        let is_free = !self.is_prompt_shown() && !self.is_usage_prompt_shown();
         self.renderer.hit_test_where(point_x, point_y, |hit| {
             self.is_hit_enabled(hit)
-                || (hit == Hit::MusicSkip
-                    && self.flags.has(Flag::Music)
-                    && !self.is_prompt_shown()
-                    && !self.is_usage_prompt_shown())
+                || (is_free
+                    && ((hit == Hit::MusicSkip && self.flags.has(Flag::Music))
+                        || (hit == Hit::MusicCacheClear && self.flags.has(Flag::SettingsOpen))))
         })
     }
 
     pub(crate) fn activate(&mut self, hit: Hit) -> bool {
+        if let Some(handled) = self.activate_setting(hit) {
+            return handled;
+        }
         match hit {
             Hit::Mute | Hit::Sound => {
                 self.flags.set(Flag::Sound, !self.flags.has(Flag::Sound));
@@ -450,36 +470,6 @@ impl App {
             Hit::Pin => {
                 self.flags
                     .set(Flag::Topmost, !self.flags.has(Flag::Topmost));
-                true
-            }
-            Hit::Discord => {
-                self.set_discord(!self.flags.has(Flag::Discord));
-                true
-            }
-            Hit::Music => {
-                self.set_music(!self.flags.has(Flag::Music));
-                true
-            }
-            Hit::MusicSkip => self.skip_music_track(),
-            Hit::Usage => {
-                self.set_usage(!self.flags.has(Flag::Usage));
-                true
-            }
-            Hit::Board => {
-                self.set_board(!self.flags.has(Flag::Board));
-                true
-            }
-            Hit::BoardDelete => {
-                let now = Instant::now();
-                if self
-                    .board_armed
-                    .is_some_and(|armed_at| now.duration_since(armed_at) < animation::DELETE_ARM)
-                {
-                    self.board_armed = None;
-                    self.delete_board();
-                } else {
-                    self.board_armed = Some(now);
-                }
                 true
             }
             Hit::Settings => {
@@ -521,7 +511,17 @@ impl App {
             | Hit::Splits
             | Hit::SoundVolume
             | Hit::MusicVolume
-            | Hit::Info(_) => false,
+            | Hit::Info(_)
+            | Hit::Discord
+            | Hit::Music
+            | Hit::MusicMute
+            | Hit::MusicCacheClear
+            | Hit::MusicSkip
+            | Hit::VrHand
+            | Hit::VrPlace
+            | Hit::Usage
+            | Hit::Board
+            | Hit::BoardDelete => false,
         }
     }
 

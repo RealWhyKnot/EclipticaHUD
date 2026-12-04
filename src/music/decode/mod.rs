@@ -17,6 +17,7 @@ pub(crate) enum DecodeError {
     Open(Hresult),
     Format(Hresult),
     Read(Hresult),
+    StreamError,
     Unsupported { rate_hz: u32, channels: u32 },
     TooLong,
 }
@@ -32,6 +33,7 @@ impl std::fmt::Display for DecodeError {
                 write!(formatter, "couldn't convert to PCM ({hresult})")
             }
             DecodeError::Read(hresult) => write!(formatter, "couldn't read audio ({hresult})"),
+            DecodeError::StreamError => write!(formatter, "audio stream reported a read error"),
             DecodeError::Unsupported { rate_hz, channels } => {
                 write!(
                     formatter,

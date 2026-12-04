@@ -37,7 +37,7 @@ impl Renderer {
         if !frame.is_live() {
             return self.draw_boss_history(
                 frame,
-                frame.view_run.map(|index| &game_state.runs[index]),
+                frame.view_run.and_then(|index| game_state.runs.get(index)),
                 history,
                 text_x,
             );
@@ -111,16 +111,19 @@ impl Renderer {
         history: Option<&FightGroup>,
         is_mine: bool,
     ) -> i32 {
-        let has_fights = frame
-            .view_run
-            .is_some_and(|run_index| !game_state.runs[run_index].pages().is_empty());
+        let has_fights = frame.view_run.is_some_and(|run_index| {
+            game_state
+                .runs
+                .get(run_index)
+                .is_some_and(|run| !run.pages().is_empty())
+        });
         let is_stage_page =
             !frame.is_live() && history.is_some_and(crate::game::run::FightGroup::is_stage);
         let viewed = frame
             .view_run
             .zip(frame.view_group)
             .and_then(|(run_index, group)| {
-                let run = &game_state.runs[run_index];
+                let run = game_state.runs.get(run_index)?;
                 Some(run.stage_of(&run.pages().into_iter().nth(group)?))
             });
         let live_number = game_state.stage_number.filter(|_| frame.is_live());
@@ -149,8 +152,9 @@ impl Renderer {
         if has_fights
             && !frame.is_live()
             && let (Some(run_index), Some(group)) = (frame.view_run, frame.view_group)
+            && let Some(run) = game_state.runs.get(run_index)
         {
-            self.kind_strip(&game_state.runs[run_index], group);
+            self.kind_strip(run, group);
         }
         if has_fights {
             let is_free =

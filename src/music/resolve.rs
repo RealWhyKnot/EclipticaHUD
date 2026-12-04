@@ -1,3 +1,4 @@
+use super::fetch::Cancel;
 use super::pipe::Pipe;
 use super::tracks::VideoId;
 use crate::relay::client::{Connection, GOING_AWAY, NORMAL, WebSocket};
@@ -20,6 +21,7 @@ const REQUEST_ID: &str = "ehud1";
 const MAX_MESSAGE: usize = 256 * 1024;
 const PIPE_TIMEOUT: Duration = Duration::from_secs(20);
 const MESH_TIMEOUT: Duration = Duration::from_secs(45);
+const CANCEL_POLL: Duration = Duration::from_millis(50);
 const MAX_FRAMES: usize = 400;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,7 @@ pub(crate) enum ResolveError {
     RateLimited,
     Protocol,
     TimedOut,
+    Cancelled,
 }
 
 impl std::fmt::Display for ResolveError {
@@ -41,6 +44,7 @@ impl std::fmt::Display for ResolveError {
             ResolveError::RateLimited => write!(formatter, "vrcresolver asked us to slow down"),
             ResolveError::Protocol => write!(formatter, "vrcresolver sent something unexpected"),
             ResolveError::TimedOut => write!(formatter, "vrcresolver took too long"),
+            ResolveError::Cancelled => write!(formatter, "vrcresolver lookup was cancelled"),
         }
     }
 }
@@ -95,30 +99,61 @@ pub(crate) fn host(url: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or_default()
 }
 
-pub(crate) fn resolve(video: VideoId) -> Result<Resolved, ResolveError> {
-    if let Some(Ok(url)) = pipe(PIPE, PIPE_TIMEOUT, video) {
-        return Ok(Resolved {
-            url,
-            via: Via::Pipe,
-        });
+pub(crate) fn resolve(video: VideoId, cancel: &Cancel) -> Result<Resolved, ResolveError> {
+    if cancel.is_cancelled() {
+        return Err(ResolveError::Cancelled);
     }
-    let url = mesh(video, Instant::now() + MESH_TIMEOUT)?;
+    match pipe(PIPE, PIPE_TIMEOUT, video, cancel) {
+        Some(Ok(url)) => {
+            return Ok(Resolved {
+                url,
+                via: Via::Pipe,
+            });
+        }
+        Some(Err(ResolveError::Cancelled)) => return Err(ResolveError::Cancelled),
+        _ => {}
+    }
+    if cancel.is_cancelled() {
+        return Err(ResolveError::Cancelled);
+    }
+    let url = mesh(video, Instant::now() + MESH_TIMEOUT, cancel)?;
     Ok(Resolved {
         url,
         via: Via::Mesh,
     })
 }
 
-fn pipe(path: &str, limit: Duration, video: VideoId) -> Option<Result<String, ResolveError>> {
-    let mut pipe = Pipe::open(path, limit).ok()?;
+fn pipe(
+    path: &str,
+    limit: Duration,
+    video: VideoId,
+    cancel: &Cancel,
+) -> Option<Result<String, ResolveError>> {
+    if cancel.is_cancelled() {
+        return Some(Err(ResolveError::Cancelled));
+    }
+    let mut pipe = match Pipe::open(path, limit, cancel.clone()) {
+        Ok(pipe) => pipe,
+        Err(_) if cancel.is_cancelled() => return Some(Err(ResolveError::Cancelled)),
+        Err(_) => return None,
+    };
     let line = format!("{}\n", request(video));
-    pipe.write_all(line.as_bytes()).ok()?;
+    if pipe.write_all(line.as_bytes()).is_err() {
+        return cancel
+            .is_cancelled()
+            .then_some(Err(ResolveError::Cancelled));
+    }
     let mut reader = BufReader::new(pipe.take(crate::numeric::to_u64(MAX_MESSAGE)));
     let mut body = String::new();
     loop {
+        if cancel.is_cancelled() {
+            return Some(Err(ResolveError::Cancelled));
+        }
         body.clear();
-        if reader.read_line(&mut body).ok()? == 0 {
-            return None;
+        match reader.read_line(&mut body) {
+            Ok(0) | Err(_) if cancel.is_cancelled() => return Some(Err(ResolveError::Cancelled)),
+            Ok(0) | Err(_) => return None,
+            Ok(_) => {}
         }
         if let Some(answer) = answer(&body) {
             return Some(answer);
@@ -149,35 +184,77 @@ fn read_text(web_socket: &WebSocket, buf: &mut [u8]) -> Result<String, ResolveEr
     }
 }
 
-fn mesh(video: VideoId, deadline: Instant) -> Result<String, ResolveError> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WatchOutcome {
+    Done,
+    TimedOut,
+    Cancelled,
+}
+
+fn watch_until(
+    finished: &mpsc::Receiver<()>,
+    deadline: Instant,
+    cancel: &Cancel,
+    on_abort: impl FnOnce(),
+) -> WatchOutcome {
+    loop {
+        if cancel.is_cancelled() {
+            on_abort();
+            return WatchOutcome::Cancelled;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            on_abort();
+            return WatchOutcome::TimedOut;
+        }
+        match finished.recv_timeout(left.min(CANCEL_POLL)) {
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => return WatchOutcome::Done,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+fn mesh(video: VideoId, deadline: Instant, cancel: &Cancel) -> Result<String, ResolveError> {
+    if cancel.is_cancelled() {
+        return Err(ResolveError::Cancelled);
+    }
     let url = Url::parse(MESH_URL).ok_or(ResolveError::Protocol)?;
     let connection = Connection::open_protocol(&url, PROTOCOL).ok_or(ResolveError::Offline)?;
     let (done, finished) = mpsc::channel::<()>();
     let watched = Arc::clone(connection.web_socket());
+    let cancel_watch = cancel.clone();
     let watchdog = std::thread::Builder::new()
         .name("ehud-music-resolve".into())
         .spawn(move || {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let is_late = finished.recv_timeout(left) == Err(RecvTimeoutError::Timeout);
-            if is_late {
+            watch_until(&finished, deadline, &cancel_watch, || {
                 watched.abort(GOING_AWAY);
-            }
-            is_late
+            })
         })
         .map_err(|error| {
             tracing::debug!("resolver watchdog didn't start: {error}");
             ResolveError::Offline
         })?;
-    let answer = exchange(connection.web_socket(), video);
+    let answer = exchange(connection.web_socket(), video, cancel);
     drop(done);
-    let is_late = watchdog.join().unwrap_or(true);
+    let outcome = watchdog.join().unwrap_or(WatchOutcome::TimedOut);
     match answer {
-        Err(_) if is_late => Err(ResolveError::TimedOut),
+        Err(_) if outcome == WatchOutcome::Cancelled || cancel.is_cancelled() => {
+            Err(ResolveError::Cancelled)
+        }
+        Err(_) if outcome == WatchOutcome::TimedOut => Err(ResolveError::TimedOut),
+        Ok(_) if cancel.is_cancelled() => Err(ResolveError::Cancelled),
         answer => answer,
     }
 }
 
-fn exchange(web_socket: &WebSocket, video: VideoId) -> Result<String, ResolveError> {
+fn exchange(
+    web_socket: &WebSocket,
+    video: VideoId,
+    cancel: &Cancel,
+) -> Result<String, ResolveError> {
+    if cancel.is_cancelled() {
+        return Err(ResolveError::Cancelled);
+    }
     let hello = format!(
         "{{\"action\":\"client_hello\",\"client_id\":\"{:016x}{:016x}\",\"accept_formats\":[\"json\"]}}",
         random(),
@@ -189,6 +266,9 @@ fn exchange(web_socket: &WebSocket, video: VideoId) -> Result<String, ResolveErr
     let mut buf = vec![0u8; 16 * 1024];
     let mut has_sent = false;
     for _ in 0..MAX_FRAMES {
+        if cancel.is_cancelled() {
+            return Err(ResolveError::Cancelled);
+        }
         let body = read_text(web_socket, &mut buf)?;
         match json_str(&body, "action").as_deref() {
             Some("welcome") if !has_sent => {
@@ -286,7 +366,63 @@ mod tests {
     #[test]
     fn a_silent_resolver_pipe_is_given_up_at_its_deadline() {
         let (name, _server) = super::super::pipe::test_server();
-        assert_eq!(pipe(&name, Duration::from_millis(50), "lhuJa0xypYc"), None);
+        assert_eq!(
+            pipe(
+                &name,
+                Duration::from_millis(50),
+                "lhuJa0xypYc",
+                &Cancel::default()
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn resolve_and_pipe_abort_promptly_when_cancelled() {
+        let pre_cancelled = Cancel::default();
+        pre_cancelled.cancel();
+        assert!(matches!(
+            resolve("lhuJa0xypYc", &pre_cancelled),
+            Err(ResolveError::Cancelled)
+        ));
+
+        let (name, _server) = super::super::pipe::test_server();
+        let cancel = Cancel::default();
+        let trigger = cancel.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            trigger.cancel();
+        });
+        let started = Instant::now();
+        assert_eq!(
+            pipe(&name, Duration::from_secs(20), "lhuJa0xypYc", &cancel),
+            Some(Err(ResolveError::Cancelled))
+        );
+        canceller.join().expect("canceller thread exits cleanly");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn mesh_watchdog_aborts_promptly_when_cancelled() {
+        let (_done, finished) = mpsc::channel::<()>();
+        let cancel = Cancel::default();
+        let trigger = cancel.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            trigger.cancel();
+        });
+        let started = Instant::now();
+        let mut aborted = false;
+        let outcome = watch_until(
+            &finished,
+            Instant::now() + Duration::from_secs(45),
+            &cancel,
+            || aborted = true,
+        );
+        canceller.join().expect("canceller thread exits cleanly");
+        assert_eq!(outcome, WatchOutcome::Cancelled);
+        assert!(aborted);
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
@@ -305,7 +441,12 @@ mod tests {
             asked
         });
         assert_eq!(
-            pipe(&name, Duration::from_mins(1), "lhuJa0xypYc"),
+            pipe(
+                &name,
+                Duration::from_mins(1),
+                "lhuJa0xypYc",
+                &Cancel::default()
+            ),
             Some(Ok("https://a/b".to_string()))
         );
         let asked = answering.join().expect("the server thread doesn't panic");

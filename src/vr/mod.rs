@@ -1,3 +1,4 @@
+mod config;
 mod pose;
 #[cfg(test)]
 mod pose_tests;
@@ -6,6 +7,7 @@ use crate::process;
 use pose::Matrix34;
 use std::time::Instant;
 
+pub(crate) use config::{VrConfig, load_config, save_config};
 pub(crate) use pose::{Hand, Place};
 
 const OVERLAY_KEY: &str = "whyknot.eclipticahud";
@@ -16,66 +18,6 @@ pub(crate) const WIDTH_METERS: f32 = 0.28;
 const RETRY_SECS: u64 = 10;
 const MAX_FAILURES: u32 = 3;
 const MAX_GRIP_OFFSET_METERS: f32 = 0.25;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct VrConfig {
-    pub hand: Hand,
-    pub place: Place,
-}
-
-impl Default for VrConfig {
-    fn default() -> Self {
-        VrConfig {
-            hand: Hand::Left,
-            place: Place::Back,
-        }
-    }
-}
-
-fn apply(config: &mut VrConfig, key: &str, value: &str) {
-    let lowered = value.trim().to_ascii_lowercase();
-    match key.trim().to_ascii_lowercase().as_str() {
-        "hand" => match lowered.as_str() {
-            "left" | "l" => config.hand = Hand::Left,
-            "right" | "r" => config.hand = Hand::Right,
-            _ => {}
-        },
-        "place" => match lowered.as_str() {
-            "old" => config.place = Place::Old,
-            "back" => config.place = Place::Back,
-            "inside" => config.place = Place::Inside,
-            _ => {}
-        },
-        _ => {}
-    }
-}
-
-pub(crate) fn config_from(text: &str, environment: &dyn Fn(&str) -> Option<String>) -> VrConfig {
-    let mut config = VrConfig::default();
-    for line in text.lines() {
-        if let Some((file_key, value)) = line.split_once('=') {
-            apply(&mut config, file_key, value);
-        }
-    }
-    for key in ["hand", "place"] {
-        if let Some(value) = environment(&format!("EHUD_VR_{}", key.to_ascii_uppercase())) {
-            apply(&mut config, key, &value);
-        }
-    }
-    config
-}
-
-pub(crate) fn load_config() -> VrConfig {
-    let text = std::env::var_os("APPDATA")
-        .map(|base| {
-            std::path::PathBuf::from(base)
-                .join("EclipticaHUD")
-                .join("vr.txt")
-        })
-        .and_then(|config_path| std::fs::read_to_string(config_path).ok())
-        .unwrap_or_default();
-    config_from(&text, &|name| std::env::var(name).ok())
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -151,7 +93,7 @@ pub(crate) struct VrOverlay {
     config: VrConfig,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum VrStatus {
     Off,
     On,
@@ -337,13 +279,33 @@ impl VrOverlay {
         }
     }
 
+    pub(crate) fn config(&self) -> VrConfig {
+        self.config
+    }
+
     pub(crate) fn set_config(&mut self, config: VrConfig) {
+        if self.config == config {
+            return;
+        }
         self.config = config;
+        let Some(inner) = self.inner.as_mut() else {
+            return;
+        };
+        inner.grip = None;
+        inner.main.placed = None;
+        let main_size = inner.main_size;
+        if main_size.0 > 0.0 && main_size.1 > 0.0 {
+            let main_target = inner.target(config, Kind::Main, main_size);
+            inner.main.place(&inner.context, main_target);
+        }
+        if let Some(party_slot) = inner.party.as_mut() {
+            party_slot.placed = None;
+        }
     }
 
     fn try_init(&mut self) {
         self.last_try = Some(Instant::now());
-        if !process::is_running("vrserver.exe") {
+        if cfg!(test) || !process::is_running("vrserver.exe") {
             return;
         }
         // SAFETY: this runs only while `inner` is None, which means no other context is live.
@@ -447,36 +409,6 @@ impl VrOverlay {
 mod tests {
     use super::*;
 
-    fn no_environment(_: &str) -> Option<String> {
-        None
-    }
-
-    #[test]
-    fn config_defaults_to_left_back() {
-        let config = config_from("", &no_environment);
-        assert_eq!(config, VrConfig::default());
-        assert_eq!((config.hand, config.place), (Hand::Left, Place::Back));
-    }
-
-    #[test]
-    fn config_reads_the_file_and_environment_wins() {
-        let text = "hand = Right\nplace=inside\nlook=bar\nbuzz=off\njunk\n=\nhand=sideways\n";
-        let config = config_from(text, &no_environment);
-        assert_eq!((config.hand, config.place), (Hand::Right, Place::Inside));
-        let environment = |key: &str| match key {
-            "EHUD_VR_PLACE" => Some("old".to_string()),
-            _ => None,
-        };
-        let config = config_from(text, &environment);
-        assert_eq!((config.hand, config.place), (Hand::Right, Place::Old));
-    }
-
-    #[test]
-    fn oversized_config_text_is_ignored_safely() {
-        let long = format!("hand={}\nplace={}\n", "x".repeat(100_000), "é".repeat(5000));
-        assert_eq!(config_from(&long, &no_environment), VrConfig::default());
-    }
-
     #[test]
     fn grip_sanity_check_rejects_garbage() {
         assert!(is_plausible_grip(&pose::component(
@@ -542,5 +474,24 @@ mod tests {
             let gap = (party_transform[0][3] - matrix[0][3]) - WIDTH_METERS * scale;
             assert!((gap - 0.02 * scale).abs() < 0.0005, "{scale} {gap}");
         }
+    }
+
+    #[test]
+    fn submit_stays_off_in_tests() {
+        let mut first = VrOverlay::new();
+        let mut second = VrOverlay::new();
+        let panel = Panel {
+            rgba: &[0u8; 16],
+            width: 2,
+            height: 2,
+            has_changed: true,
+            is_visible: true,
+            alpha: 1.0,
+            scale: 1.0,
+        };
+        first.submit(&panel);
+        second.submit(&panel);
+        assert_eq!(first.status(), VrStatus::Off);
+        assert_eq!(second.status(), VrStatus::Off);
     }
 }

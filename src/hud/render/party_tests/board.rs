@@ -186,6 +186,11 @@ fn party_layout_lines_up() {
         (page_x, newer_x)
     );
     assert_eq!(older_x, PARTY_WIDTH - (newer_x + newer_width));
+    assert_eq!(PARTY_MODE_HIT, (MARGIN, 386, 84, 20));
+    assert!(PARTY_MODE_HIT.0 + PARTY_MODE_HIT.2 < older_x);
+    assert_eq!(PARTY_COPY_HIT, (292, 386, 54, 20));
+    assert!(newer_x + newer_width < PARTY_COPY_HIT.0);
+    assert_eq!(PARTY_COPY_HIT.0 + PARTY_COPY_HIT.2, PARTY_WIDTH - MARGIN);
     assert_eq!(first_card_y, PARTY_CLOSE_HIT.1 + PARTY_CLOSE_HIT.3 + 8);
     let rows_end = PARTY_ROW_TOP + crate::numeric::to_i32(PARTY_ROWS) * PARTY_ROW_HEIGHT;
     assert!(
@@ -225,7 +230,7 @@ fn party_hit_regions() {
                 renderer.device_pixels(left),
                 renderer.device_pixels(top),
                 pointer,
-                false,
+                PartyHitOptions::default(),
             )
         };
         assert_eq!(at(PARTY_WIDTH - 1, 0, false), Some(PartyHit::Close));
@@ -252,15 +257,73 @@ fn party_hit_regions() {
         assert_eq!(at(PARTY_WIDTH - 1, 0, true), None);
         assert_eq!(at(toggle_x + 4, toggle_y + 4, true), None);
         assert_eq!(at(100, 200, true), Some(PartyHit::Board));
+        let full = PartyHitOptions {
+            has_pager: true,
+            has_mode: true,
+            has_copy: true,
+            row_count: 3,
+        };
+        assert_eq!(
+            renderer.party_hit_test(
+                renderer.device_pixels(PARTY_MODE_HIT.0 + 4),
+                renderer.device_pixels(PARTY_MODE_HIT.1 + 4),
+                Pointer::Mouse,
+                full,
+            ),
+            Some(PartyHit::Mode)
+        );
+        assert_eq!(
+            renderer.party_hit_test(
+                renderer.device_pixels(PARTY_COPY_HIT.0 + 4),
+                renderer.device_pixels(PARTY_COPY_HIT.1 + 4),
+                Pointer::Mouse,
+                full,
+            ),
+            Some(PartyHit::Copy)
+        );
+        assert_eq!(
+            renderer.party_hit_test(
+                renderer.device_pixels(100),
+                renderer.device_pixels(PARTY_ROW_TOP + 4),
+                Pointer::Mouse,
+                full,
+            ),
+            Some(PartyHit::Row(0))
+        );
+        assert_eq!(
+            renderer.party_hit_test(
+                renderer.device_pixels(100),
+                renderer.device_pixels(PARTY_ROW_TOP + 4 * PARTY_ROW_HEIGHT + 4),
+                Pointer::Mouse,
+                full,
+            ),
+            Some(PartyHit::Board)
+        );
     }
-    assert!(PartyHit::Close.is_clickable() && PartyHit::Toggle.is_clickable());
-    for hit in [PartyHit::Status, PartyHit::Rank, PartyHit::Board] {
+}
+
+#[test]
+fn party_hit_clickability_and_tips() {
+    assert!(
+        PartyHit::Close.is_clickable()
+            && PartyHit::Toggle.is_clickable()
+            && PartyHit::Mode.is_clickable()
+            && PartyHit::Copy.is_clickable()
+    );
+    for hit in [
+        PartyHit::Status,
+        PartyHit::Rank,
+        PartyHit::Board,
+        PartyHit::Row(0),
+    ] {
         assert!(!hit.is_clickable());
     }
     for is_on in [false, true] {
         for hit in [
             PartyHit::Close,
             PartyHit::Toggle,
+            PartyHit::Mode,
+            PartyHit::Copy,
             PartyHit::Status,
             PartyHit::Rank,
             PartyHit::Board,
@@ -279,9 +342,12 @@ fn party_tooltips_fit_the_window() {
             for hit in [
                 PartyHit::Close,
                 PartyHit::Toggle,
+                PartyHit::Mode,
+                PartyHit::Copy,
                 PartyHit::Status,
                 PartyHit::Rank,
                 PartyHit::Board,
+                PartyHit::Row(0),
             ] {
                 for link in [Link::Connected, Link::Retrying, Link::Full, Link::Taken] {
                     tip_inside(dpi, hit, is_on, link);
@@ -376,5 +442,38 @@ fn party_window_stress_never_leaves_its_columns() {
             + short_renderer.unscale(short_renderer.text_width(FONT_BODY, of));
         assert!(need <= card_width - 24, "{need} at {dpi}");
         assert!(card_x + 12 + need <= PARTY_WIDTH - MARGIN - 12);
+    }
+}
+
+#[test]
+fn boss_mode_and_class_spec_tags_stay_inside_name_column() {
+    use crate::relay::proto::FLAG_SPECTATING;
+    let mut rows = sample_party();
+    rows[0].class_id = 1;
+    rows[0].boss_strike = 400_000;
+    rows[0].boss_non_strike = 100_000;
+    rows[1].class_id = 4;
+    rows[1].boss_strike = 700_000;
+    rows[1].boss_non_strike = 50_000;
+    rows[2].flags = FLAG_SPECTATING;
+    let mut shown = pane(rows);
+    shown.mode = DamageMode::Boss;
+    assert!(shown.is_boss_mode());
+    assert_eq!(shown.ordered_rows()[0].name, "Me (Alt)");
+    assert_eq!(shown.local_player_index(), Some(0));
+    for dpi in DPIS {
+        let renderer = draw(dpi, &shown, false);
+        let scaled = |value: i32| renderer.device_pixels(value);
+        let rows_top = scaled(PARTY_ROW_TOP);
+        let rows_bottom =
+            scaled(PARTY_ROW_TOP + crate::numeric::to_i32(PARTY_ROWS) * PARTY_ROW_HEIGHT);
+        for row_y in rows_top..rows_bottom {
+            for left in scaled(PARTY_NAME.0 + PARTY_NAME.1)..scaled(PARTY_BAR.0) {
+                assert!(
+                    !is_ink(pixel_at(&renderer, left, row_y)),
+                    "tag leaked past name column at {left},{row_y} ({dpi})"
+                );
+            }
+        }
     }
 }

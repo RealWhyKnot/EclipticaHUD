@@ -44,6 +44,7 @@ fn draw(dpi: u32, pane: &PartyPane, is_vr: bool) -> Renderer {
         pressed: None,
         tip: None,
         is_vr,
+        is_copied: false,
     });
     renderer
 }
@@ -91,8 +92,11 @@ fn tip_inside(dpi: u32, hit: PartyHit, is_on: bool, link: Link) {
         ..pane(sample_party())
     };
     let tip = shown_pane.tip(hit);
-    assert!(!tip.is_empty() && tip.chars().count() <= 70, "{tip}");
+    assert!(!tip.is_empty(), "{tip}");
     assert!(!tip.contains(['\u{2014}', '\u{2013}']), "{tip}");
+    if !matches!(hit, PartyHit::Row(_)) {
+        assert!(tip.chars().count() <= 70, "{tip}");
+    }
     let mut renderer = Renderer::new(dpi, PARTY_WIDTH, PARTY_HEIGHT);
     renderer.draw_party(&PartyView {
         pane: &shown_pane,
@@ -100,10 +104,13 @@ fn tip_inside(dpi: u32, hit: PartyHit, is_on: bool, link: Link) {
         pressed: None,
         tip: Some(hit),
         is_vr: false,
+        is_copied: false,
     });
-    let (width, lines) = renderer.tip_lines(tip, PARTY_WIDTH);
+    let (width, lines) = renderer.tip_lines(&tip, PARTY_WIDTH);
     assert!(width <= PARTY_WIDTH - 16, "{hit:?} at {dpi}");
-    assert!(lines.len() <= 2, "{hit:?} at {dpi}");
+    if !matches!(hit, PartyHit::Row(_)) {
+        assert!(lines.len() <= 2, "{hit:?} at {dpi}");
+    }
     for line in &lines {
         assert!(
             renderer.text_width(FONT_TINY, line) + renderer.device_pixels(TIP_INSET)
@@ -131,7 +138,8 @@ fn assert_outside_cards_blank(renderer: &Renderer, what: &str) {
         }
     }
     for pixel_y in (scaled(first_card_y + first_card_height)..scaled(second_card_y))
-        .chain(scaled(second_card_y + second_card_height)..renderer.height)
+        .chain(scaled(second_card_y + second_card_height)..scaled(PARTY_COPY_HIT.1))
+        .chain(scaled(PARTY_COPY_HIT.1 + PARTY_COPY_HIT.3)..renderer.height)
     {
         for pixel_x in 0..renderer.width {
             assert_eq!(

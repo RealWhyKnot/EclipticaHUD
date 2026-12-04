@@ -20,9 +20,12 @@ mod theme;
 #[cfg(test)]
 mod tour;
 
-pub(crate) use frame::{Environment, Frame, LogView, PartyFight, PartyPane, PartyView, RunSync};
+pub(crate) use format::group_digits;
+pub(crate) use frame::{
+    DamageMode, Environment, Frame, LogView, PartyFight, PartyPane, PartyView, RunSync,
+};
 pub(crate) use hit::{
-    DELETE_ARMED, DELETE_BUSY, Hit, Info, LogHit, PartyHit, Pointer, is_tip_ready,
+    DELETE_ARMED, DELETE_BUSY, Hit, Info, LogHit, PartyHit, PartyHitOptions, Pointer, is_tip_ready,
 };
 pub(crate) use layout::*;
 pub(crate) use theme::ease_out_cubic;
@@ -35,11 +38,11 @@ use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
     CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen, CreateSolidBrush,
-    DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX,
-    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FF_DONTCARE, FW_BOLD,
-    FW_NORMAL, FW_SEMIBOLD, FillRect, GetStockObject, GetTextExtentPoint32W, GetTextMetricsW,
-    HBITMAP, HDC, HFONT, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PS_INSIDEFRAME, RoundRect,
-    SelectObject, SetBkMode, SetTextColor, SetViewportOrgEx, TEXTMETRICW, TRANSPARENT,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
+    DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
+    FF_DONTCARE, FW_BOLD, FW_NORMAL, FW_SEMIBOLD, FillRect, GetStockObject, GetTextExtentPoint32W,
+    GetTextMetricsW, HBITMAP, HDC, HFONT, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PS_INSIDEFRAME,
+    RoundRect, SelectObject, SetBkMode, SetTextColor, SetViewportOrgEx, TEXTMETRICW, TRANSPARENT,
 };
 
 pub(crate) struct Renderer {
@@ -434,6 +437,36 @@ impl Renderer {
         window_width: i32,
     ) -> (i32, Vec<&'text str>) {
         let max = window_width - 16;
+        if text.contains('\n') {
+            let mut lines = Vec::new();
+            let mut widest_px = 0;
+            for segment in text.split('\n') {
+                if self.text_width(FONT_TINY, segment) + self.device_pixels(TIP_PADDING)
+                    <= self.device_pixels(max)
+                {
+                    widest_px = widest_px.max(self.text_width(FONT_TINY, segment));
+                    lines.push(segment);
+                } else if let Some((first, second)) = segment
+                    .match_indices(' ')
+                    .map(|(split, _)| (&segment[..split], &segment[split + 1..]))
+                    .min_by_key(|(first, second)| {
+                        self.text_width(FONT_TINY, first)
+                            .max(self.text_width(FONT_TINY, second))
+                    })
+                {
+                    widest_px = widest_px
+                        .max(self.text_width(FONT_TINY, first))
+                        .max(self.text_width(FONT_TINY, second));
+                    lines.push(first);
+                    lines.push(second);
+                } else {
+                    widest_px = widest_px.max(self.text_width(FONT_TINY, segment));
+                    lines.push(segment);
+                }
+            }
+            let width = (self.unscale(widest_px) + 1 + TIP_PADDING).min(max);
+            return (width, lines);
+        }
         let width = (crate::numeric::to_i32(text.chars().count()) * 6 + 20).min(max);
         if self.text_width(FONT_TINY, text) + self.device_pixels(TIP_INSET)
             <= self.device_pixels(width)
@@ -473,7 +506,7 @@ impl Renderer {
         let top = if below + height <= window_height - 8 {
             below
         } else {
-            near.1 - height - 6
+            (near.1 - height - 6).max(8)
         };
         self.fill_rounded(left, top, width, height, 6, ACCENT);
         self.fill_rounded(left + 1, top + 1, width - 2, height - 2, 5, CARD_HIGHLIGHT);
@@ -487,14 +520,19 @@ impl Renderer {
             );
             return;
         }
+        let is_structured = text.contains('\n');
+        let (text_left, text_width, align) = if is_structured {
+            (left + 8, width - 16, DT_LEFT)
+        } else {
+            (left, width, DT_CENTER)
+        };
         for (index, line) in lines.iter().enumerate() {
             let line_y = top + 4 + TIP_LINE_HEIGHT * crate::numeric::to_i32(index);
-            let flags = DT_CENTER | DT_VCENTER;
             self.text_in_bounds(
-                (left, line_y, width, TIP_LINE_HEIGHT),
+                (text_left, line_y, text_width, TIP_LINE_HEIGHT),
                 FONT_TINY,
                 TEXT,
-                flags,
+                align | DT_VCENTER,
                 line,
             );
         }

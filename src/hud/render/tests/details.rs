@@ -431,6 +431,7 @@ fn write_tooltip_wrap_images() {
         board_status: 0,
         board_delete: 0,
         music_track: None,
+        music_cache_bytes: 0,
     };
     let cases = [
         (96, Hit::Party),

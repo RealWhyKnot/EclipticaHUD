@@ -5,7 +5,7 @@ use crate::hud::flags::{Flag, Flags};
 use crate::hud::timeline::Filter;
 use crate::relay::party::PartyRow;
 use crate::update::Badge;
-use crate::vr::VrStatus;
+use crate::vr::{VrConfig, VrStatus};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum RunSync {
@@ -57,6 +57,10 @@ pub(crate) struct Frame {
     pub split_top: usize,
     pub sync: RunSync,
     pub music_track: Option<&'static str>,
+    pub music_cache_bytes: u64,
+    pub vr_config: VrConfig,
+    pub fight_strike: u64,
+    pub fight_non_strike: u64,
 }
 
 impl Frame {
@@ -92,12 +96,21 @@ pub(crate) struct LogView {
     pub thumb: Option<(i32, i32)>,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DamageMode {
+    #[default]
+    Total,
+    Boss,
+}
+
 #[derive(Default, Clone, PartialEq, Eq, Debug)]
 pub(crate) struct PartyFight {
     pub name: String,
+    pub stage: String,
     pub secs: u64,
     pub is_live: bool,
     pub is_down: bool,
+    pub is_lost: bool,
 }
 
 #[derive(Default, Clone, PartialEq, Eq, Debug)]
@@ -111,11 +124,39 @@ pub(crate) struct PartyPane {
     pub saved: Option<u64>,
     pub page: usize,
     pub pages: usize,
+    pub mode: DamageMode,
 }
 
 impl PartyPane {
+    pub(crate) fn has_boss_totals(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.boss_strike.saturating_add(row.boss_non_strike) > 0)
+    }
+
+    pub(crate) fn is_boss_mode(&self) -> bool {
+        self.mode == DamageMode::Boss && self.has_boss_totals()
+    }
+
+    pub(crate) fn ordered_rows(&self) -> Vec<&PartyRow> {
+        let mut rows: Vec<&PartyRow> = self.rows.iter().collect();
+        if self.is_boss_mode() {
+            rows.sort_by(|left, right| {
+                let left_boss = left.boss_strike.saturating_add(left.boss_non_strike);
+                let right_boss = right.boss_strike.saturating_add(right.boss_non_strike);
+                right_boss
+                    .cmp(&left_boss)
+                    .then(right.damage.cmp(&left.damage))
+                    .then(right.is_local_player.cmp(&left.is_local_player))
+            });
+        }
+        rows
+    }
+
     pub(crate) fn local_player_index(&self) -> Option<usize> {
-        self.rows.iter().position(|row| row.is_local_player)
+        self.ordered_rows()
+            .iter()
+            .position(|row| row.is_local_player)
     }
 }
 
@@ -125,6 +166,7 @@ pub(crate) struct PartyView<'pane> {
     pub pressed: Option<PartyHit>,
     pub tip: Option<PartyHit>,
     pub is_vr: bool,
+    pub is_copied: bool,
 }
 
 impl PartyView<'_> {

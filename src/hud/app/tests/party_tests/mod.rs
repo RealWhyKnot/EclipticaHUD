@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 mod fights;
 mod sharing;
+mod wipes;
 
 const FIRST_WORLD: &str = "[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:98473~hidden(usr_me)~region(use)";
 const SECOND_WORLD: &str = "[Behaviour] Joining wrld_0fb88df3-2057-4c2f-8e06-e948864378fd:11111~hidden(usr_me)~region(use)";

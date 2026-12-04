@@ -105,7 +105,7 @@ impl Renderer {
     }
 
     pub(super) fn draw_run_pager(&self, frame: &Frame, game_state: &GameState) {
-        let is_free = !frame.flags.has(Flag::PromptOpen);
+        let is_free = !frame.flags.has(Flag::PromptOpen) && !frame.flags.has(Flag::UsageAsk);
         self.glyph_button(
             RUN_PREVIOUS_HIT,
             frame
@@ -134,31 +134,33 @@ impl Renderer {
                 }
                 (label, DIM)
             }
-            Some(index) => {
-                let run = &game_state.runs[index];
-                let (tag, color) = match run.end {
-                    Some(RunEnd::Won) => ("WON", GOOD),
-                    Some(RunEnd::Lost) => ("LOST", DANGER),
-                    Some(RunEnd::Lobby) => ("ENDED", TEXT),
-                    Some(RunEnd::Left) => ("LEFT", TEXT),
-                    None => ("RUN", TEXT),
-                };
-                let mut label = format!(
-                    "{} {}/{}   {}   {}",
-                    tag,
-                    index + 1,
-                    frame.pages,
-                    &format_clock(run.start_timestamp)[..5],
-                    stage_name(&run.stage)
-                );
-                if let Some(stage) = run.stage_number {
-                    let _ = write!(label, "   stage {stage}");
+            Some(index) => match game_state.runs.get(index) {
+                Some(run) => {
+                    let (tag, color) = match run.end {
+                        Some(RunEnd::Won) => ("WON", GOOD),
+                        Some(RunEnd::Lost) => ("LOST", DANGER),
+                        Some(RunEnd::Lobby) => ("ENDED", TEXT),
+                        Some(RunEnd::Left) => ("LEFT", TEXT),
+                        None => ("RUN", TEXT),
+                    };
+                    let mut label = format!(
+                        "{} {}/{}   {}   {}",
+                        tag,
+                        index + 1,
+                        frame.pages,
+                        &format_clock(run.start_timestamp)[..5],
+                        stage_name(&run.stage)
+                    );
+                    if let Some(stage) = run.stage_number {
+                        let _ = write!(label, "   stage {stage}");
+                    }
+                    if run.deaths > 0 {
+                        let _ = write!(label, "   {}", format_run_deaths(run.deaths));
+                    }
+                    (label, color)
                 }
-                if run.deaths > 0 {
-                    let _ = write!(label, "   {}", format_run_deaths(run.deaths));
-                }
-                (label, color)
-            }
+                None => (format!("RUN {}/{}", frame.view_page + 1, frame.pages), DIM),
+            },
         };
         let tag = tag.filter(|_| frame.view_run.is_none() || frame.is_live());
         if let Some((tag, color)) = tag {

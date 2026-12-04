@@ -1,8 +1,8 @@
 use super::super::Renderer;
 use super::super::layout::{
     LOG_CLOSE_BUTTON, LOG_CLOSE_HIT, LOG_COUNT, LOG_TAB_HEIGHT, LOG_TAB_TOP, LOG_TABS, LOG_TITLE,
-    LOG_TRACK, PARTY_CARD2, PARTY_CLOSE_BUTTON, PARTY_CLOSE_HIT, PARTY_NEWER, PARTY_OLDER,
-    PARTY_TOGGLE,
+    LOG_TRACK, PARTY_CARD2, PARTY_CLOSE_BUTTON, PARTY_CLOSE_HIT, PARTY_COPY_HIT, PARTY_MODE_HIT,
+    PARTY_NEWER, PARTY_OLDER, PARTY_ROW_HEIGHT, PARTY_ROW_TOP, PARTY_ROWS, PARTY_TOGGLE,
 };
 use crate::hud::timeline::Filter;
 
@@ -61,9 +61,20 @@ pub(crate) enum PartyHit {
     Toggle,
     Older,
     Newer,
+    Mode,
+    Copy,
     Status,
     Rank,
     Board,
+    Row(usize),
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct PartyHitOptions {
+    pub has_pager: bool,
+    pub has_mode: bool,
+    pub has_copy: bool,
+    pub row_count: usize,
 }
 
 const PARTY_STATUS: (i32, i32, i32, i32) = (180, 44, 166, 24);
@@ -73,7 +84,12 @@ impl PartyHit {
     pub(crate) fn is_clickable(self) -> bool {
         matches!(
             self,
-            PartyHit::Close | PartyHit::Toggle | PartyHit::Older | PartyHit::Newer
+            PartyHit::Close
+                | PartyHit::Toggle
+                | PartyHit::Older
+                | PartyHit::Newer
+                | PartyHit::Mode
+                | PartyHit::Copy
         )
     }
 
@@ -84,9 +100,11 @@ impl PartyHit {
             PartyHit::Toggle => "Share your boss damage with others here who turn this on too",
             PartyHit::Older => "Show an earlier shared fight",
             PartyHit::Newer => "Show a later shared fight",
+            PartyHit::Mode => "Switch between boss-only and total fight damage",
+            PartyHit::Copy => "Copy fight summary for Discord",
             PartyHit::Status => "Connection to the shared damage server",
             PartyHit::Rank => "Your place among the players here who share, by damage this fight",
-            PartyHit::Board => {
+            PartyHit::Board | PartyHit::Row(_) => {
                 "Boss damage, highest first. Amber DEAD can be revived, red DEAD can't"
             }
         }
@@ -98,9 +116,17 @@ impl PartyHit {
             PartyHit::Toggle => PARTY_TOGGLE,
             PartyHit::Older => PARTY_OLDER,
             PartyHit::Newer => PARTY_NEWER,
+            PartyHit::Mode => PARTY_MODE_HIT,
+            PartyHit::Copy => PARTY_COPY_HIT,
             PartyHit::Status => PARTY_STATUS,
             PartyHit::Rank => PARTY_RANK_AREA,
             PartyHit::Board => PARTY_CARD2,
+            PartyHit::Row(slot) => (
+                PARTY_CARD2.0 + 6,
+                PARTY_ROW_TOP + crate::numeric::to_i32(slot) * PARTY_ROW_HEIGHT,
+                PARTY_CARD2.2 - 12,
+                PARTY_ROW_HEIGHT,
+            ),
         }
     }
 }
@@ -165,24 +191,39 @@ impl Renderer {
         point_x: i32,
         point_y: i32,
         pointer: Pointer,
-        has_pager: bool,
+        options: PartyHitOptions,
     ) -> Option<PartyHit> {
-        const PARTY_HITS: [PartyHit; 6] = [
+        const PARTY_HITS: [PartyHit; 7] = [
             PartyHit::Toggle,
             PartyHit::Older,
             PartyHit::Newer,
+            PartyHit::Mode,
+            PartyHit::Copy,
             PartyHit::Status,
             PartyHit::Rank,
-            PartyHit::Board,
         ];
         let is_vr = pointer == Pointer::Laser;
         if !is_vr && self.is_in_bounds(PARTY_CLOSE_HIT, point_x, point_y) {
             return Some(PartyHit::Close);
         }
-        PARTY_HITS
+        if let Some(hit) = PARTY_HITS
             .into_iter()
             .filter(|hit| !is_vr || !hit.is_clickable())
-            .filter(|hit| has_pager || !matches!(hit, PartyHit::Older | PartyHit::Newer))
+            .filter(|hit| options.has_pager || !matches!(hit, PartyHit::Older | PartyHit::Newer))
+            .filter(|hit| options.has_mode || *hit != PartyHit::Mode)
+            .filter(|hit| options.has_copy || *hit != PartyHit::Copy)
             .find(|hit| self.is_in_bounds(hit.bounds(), point_x, point_y))
+        {
+            return Some(hit);
+        }
+        if self.is_in_bounds(PARTY_CARD2, point_x, point_y) {
+            for slot in 0..options.row_count.min(PARTY_ROWS) {
+                if self.is_in_bounds(PartyHit::Row(slot).bounds(), point_x, point_y) {
+                    return Some(PartyHit::Row(slot));
+                }
+            }
+            return Some(PartyHit::Board);
+        }
+        None
     }
 }

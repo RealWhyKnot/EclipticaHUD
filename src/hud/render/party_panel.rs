@@ -1,20 +1,23 @@
 use super::format::{compact, group_digits};
-use super::frame::{PartyPane, PartyView};
+use super::frame::{DamageMode, PartyPane, PartyView};
 use super::hit::PartyHit;
 use super::layout::{
-    MARGIN, PARTY_CARD1, PARTY_CARD2, PARTY_CLOSE_BUTTON, PARTY_DAMAGE, PARTY_HEIGHT, PARTY_NEWER,
-    PARTY_OLDER, PARTY_PAGE, PARTY_ROWS, PARTY_TAKEN, PARTY_TOGGLE, PARTY_WIDTH,
+    MARGIN, PARTY_CARD1, PARTY_CARD2, PARTY_CLOSE_BUTTON, PARTY_COPY_HIT, PARTY_DAMAGE,
+    PARTY_HEIGHT, PARTY_MODE_HIT, PARTY_NEWER, PARTY_OLDER, PARTY_PAGE, PARTY_ROWS, PARTY_TAKEN,
+    PARTY_TOGGLE, PARTY_WIDTH,
 };
 use super::party_board::BoardLook;
 use super::theme::{
-    ACCENT, AMBER, BACKGROUND, CARD, DANGER, DIM, FONT_BIG, FONT_BODY, FONT_LABEL, FONT_TINY,
-    GLYPH_CLOSE, GLYPH_NEXT, GLYPH_PREVIOUS, GOOD, TEXT, mix,
+    ACCENT, AMBER, BACKGROUND, CARD, CONTROL_HOVER, DANGER, DIM, EDGE, FONT_BIG, FONT_BODY,
+    FONT_LABEL, FONT_TINY, GLYPH_CLOSE, GLYPH_NEXT, GLYPH_PREVIOUS, GOOD, TEXT, mix,
 };
 use super::{Renderer, wide};
 use crate::game::event::{format_clock, format_date};
 use crate::game::state::Life;
+use crate::hud::summary::format_row_tooltip;
 use crate::relay::Link;
 use crate::relay::party::PartyRow;
+use std::borrow::Cow;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
     DT_CALCRECT, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_VCENTER, DT_WORDBREAK, DrawTextW,
@@ -86,15 +89,30 @@ impl PartyPane {
         format!("{}/{}", total - self.page.min(self.pages), total)
     }
 
-    pub(crate) fn tip(&self, hit: PartyHit) -> &'static str {
+    pub(crate) fn tip(&self, hit: PartyHit) -> Cow<'static, str> {
         match (hit, self.is_enabled, self.is_ready, self.link) {
             (PartyHit::Status, true, true, Link::Full) => {
-                "Too many players are sharing in this instance right now"
+                Cow::Borrowed("Too many players are sharing in this instance right now")
             }
-            (PartyHit::Status, true, true, Link::Taken) => {
-                "Your VRChat account is sharing here from another HUD; close that one"
+            (PartyHit::Status, true, true, Link::Taken) => Cow::Borrowed(
+                "Your VRChat account is sharing here from another HUD; close that one",
+            ),
+            (PartyHit::Mode, _, _, _) if self.is_boss_mode() => {
+                Cow::Borrowed("Showing boss-only damage; click for total fight damage")
             }
-            _ => hit.tip(self.is_enabled),
+            (PartyHit::Mode, _, _, _) => {
+                Cow::Borrowed("Showing total fight damage; click for boss-only damage")
+            }
+            (PartyHit::Row(slot), _, _, _) => {
+                let total_damage: u64 = self.rows.iter().map(|row| row.damage).sum();
+                match self.board().into_iter().nth(slot) {
+                    Some((_, row)) => {
+                        Cow::Owned(format_row_tooltip(row, total_damage, self.is_boss_mode()))
+                    }
+                    None => Cow::Borrowed(PartyHit::Board.tip(self.is_enabled)),
+                }
+            }
+            _ => Cow::Borrowed(hit.tip(self.is_enabled)),
         }
     }
 
@@ -110,26 +128,41 @@ impl PartyPane {
         }
     }
 
-    pub(super) fn board(&self) -> Vec<(usize, &PartyRow)> {
-        let mut out: Vec<_> = self.rows.iter().enumerate().take(PARTY_ROWS).collect();
-        if let Some(index) = self
-            .local_player_index()
+    pub(crate) fn board(&self) -> Vec<(usize, &PartyRow)> {
+        let ordered = self.ordered_rows();
+        let mut out: Vec<_> = ordered
+            .iter()
+            .copied()
+            .enumerate()
+            .take(PARTY_ROWS)
+            .collect();
+        if let Some(index) = ordered
+            .iter()
+            .position(|row| row.is_local_player)
             .filter(|&index| index >= PARTY_ROWS)
         {
             out.truncate(PARTY_ROWS - 1);
-            out.push((index, &self.rows[index]));
+            out.push((index, ordered[index]));
         }
         out
     }
 
     pub(super) fn gap_line(&self) -> Option<String> {
-        let index = self.local_player_index()?;
-        let me = &self.rows[index];
+        let ordered = self.ordered_rows();
+        let index = ordered.iter().position(|row| row.is_local_player)?;
+        let me = ordered[index];
         let (other, ahead) = match index {
-            0 => (self.rows.get(1)?, true),
-            _ => (&self.rows[index - 1], false),
+            0 => (ordered.get(1).copied()?, true),
+            _ => (ordered[index - 1], false),
         };
-        let gap = me.damage.abs_diff(other.damage);
+        let metric = |row: &PartyRow| {
+            if self.is_boss_mode() {
+                row.boss_strike.saturating_add(row.boss_non_strike)
+            } else {
+                row.damage
+            }
+        };
+        let gap = metric(me).abs_diff(metric(other));
         Some(match (gap, ahead) {
             (0, _) => format!("tied with {}", other.name),
             (_, true) => format!("{} ahead of {}", compact(gap), other.name),
@@ -186,11 +219,18 @@ impl Renderer {
         }
         self.draw_party_status(pane);
         self.draw_party_board(pane);
+        if !view.is_vr && pane.has_boss_totals() {
+            self.draw_party_mode_toggle(view);
+        }
         if pane.pages > 0 {
             self.draw_party_pager(view);
         }
+        if !view.is_vr && !pane.rows.is_empty() {
+            self.draw_party_copy(view);
+        }
         if let Some(hit) = view.tip.filter(|_| !view.is_vr) {
-            self.tooltip(hit.bounds(), pane.tip(hit), PARTY_WIDTH, PARTY_HEIGHT);
+            let tip = pane.tip(hit);
+            self.tooltip(hit.bounds(), &tip, PARTY_WIDTH, PARTY_HEIGHT);
         }
         // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
         unsafe { GdiFlush() };
@@ -307,23 +347,69 @@ impl Renderer {
         self.text_in_bounds(PARTY_PAGE, FONT_TINY, DIM, DT_CENTER | DT_VCENTER, &label);
     }
 
+    fn draw_party_mode_toggle(&self, view: &PartyView) {
+        let (left, top, width, height) = PARTY_MODE_HIT;
+        let half = width / 2;
+        let is_boss = view.pane.is_boss_mode();
+        let is_hovered = view.hover == Some(PartyHit::Mode);
+        let is_pressed = view.pressed == Some(PartyHit::Mode);
+        if is_hovered {
+            self.fill_rounded(left, top, width, height, 6, CONTROL_HOVER);
+        }
+        self.outline(left, top, width, height, 6, EDGE);
+        let active_x = if is_boss { left } else { left + half };
+        let active_fill = if is_hovered && !is_pressed {
+            mix(ACCENT, TEXT, 0.2)
+        } else {
+            ACCENT
+        };
+        self.fill_rounded(active_x, top, half, height, 6, active_fill);
+        let inactive_ink = if is_hovered { TEXT } else { DIM };
+        let (boss_ink, total_ink) = if is_boss {
+            (BACKGROUND, inactive_ink)
+        } else {
+            (inactive_ink, BACKGROUND)
+        };
+        self.text_in_bounds(
+            (left, top, half, height),
+            FONT_TINY,
+            boss_ink,
+            DT_CENTER | DT_VCENTER,
+            "Boss",
+        );
+        self.text_in_bounds(
+            (left + half, top, width - half, height),
+            FONT_TINY,
+            total_ink,
+            DT_CENTER | DT_VCENTER,
+            "Total",
+        );
+    }
+
+    fn draw_party_copy(&self, view: &PartyView) {
+        if view.is_copied {
+            let (left, top, width, height) = PARTY_COPY_HIT;
+            self.fill_rounded(left, top, width, height, 6, mix(BACKGROUND, GOOD, 0.18));
+            self.outline(left, top, width, height, 6, GOOD);
+            self.text_in_bounds(
+                PARTY_COPY_HIT,
+                FONT_LABEL,
+                GOOD,
+                DT_CENTER | DT_VCENTER,
+                "Copied",
+            );
+            return;
+        }
+        self.text_button(PARTY_COPY_HIT, view.control(PartyHit::Copy, false), "Copy");
+    }
+
     fn draw_party_board(&self, pane: &PartyPane) {
         let (card_x, card_y, card_width, card_height) = PARTY_CARD2;
         self.fill_rounded(card_x, card_y, card_width, card_height, 8, CARD);
         let (left, width) = (card_x + 12, card_width - 24);
         let middle = DT_VCENTER;
         if !pane.is_enabled && pane.saved.is_none() {
-            self.text_in_bounds(
-                (left, card_y + 6, width, 18),
-                FONT_LABEL,
-                DIM,
-                DT_LEFT | middle,
-                "WHAT GETS SHARED",
-            );
-            let mut row_y = card_y + 34;
-            for line in OFF_LINES {
-                row_y += self.paragraph(left, row_y, width, FONT_BODY, DIM, line) + 12;
-            }
+            self.draw_party_off_explainer(card_y, left, width);
             return;
         }
         self.text_in_bounds(
@@ -352,8 +438,10 @@ impl Renderer {
         };
         let (damage_x, damage_width) = PARTY_DAMAGE;
         let (taken_x, taken_width) = PARTY_TAKEN;
+        let is_boss = pane.is_boss_mode();
+        let damage_head = if is_boss { "BOSS" } else { "DEALT" };
         let head_width = self.unscale(self.text_width(FONT_LABEL, pane.board_head()));
-        let dealt_width = self.unscale(self.text_width(FONT_LABEL, "DEALT"));
+        let dealt_width = self.unscale(self.text_width(FONT_LABEL, damage_head));
         let count_x = left + head_width + 10;
         let count_width = damage_x + damage_width - dealt_width - 6 - count_x;
         self.text_in_bounds(
@@ -368,7 +456,7 @@ impl Renderer {
             FONT_LABEL,
             DIM,
             DT_RIGHT | middle,
-            "DEALT",
+            damage_head,
         );
         self.text_in_bounds(
             (taken_x, card_y + 6, taken_width, 18),
@@ -378,9 +466,16 @@ impl Renderer {
             "TAKEN",
         );
         let board = pane.board();
-        let leader = pane.rows[0].damage.max(1);
+        let metric = |row: &PartyRow| {
+            if is_boss {
+                row.boss_strike.saturating_add(row.boss_non_strike)
+            } else {
+                row.damage
+            }
+        };
+        let leader = board.first().map_or(1, |(_, row)| metric(row).max(1));
         let is_full = board.iter().all(|(_, row)| {
-            self.text_width(FONT_BODY, &group_digits(row.damage))
+            self.text_width(FONT_BODY, &group_digits(metric(row)))
                 <= self.device_pixels(damage_width)
         });
         let is_full_taken = board.iter().all(|(_, row)| {
@@ -392,9 +487,28 @@ impl Renderer {
             is_full,
             is_full_taken,
             is_stale,
+            mode: if is_boss {
+                DamageMode::Boss
+            } else {
+                DamageMode::Total
+            },
         };
         for (slot, (index, row)) in board.into_iter().enumerate() {
             self.party_board_row(row, slot, index, &look);
+        }
+    }
+
+    fn draw_party_off_explainer(&self, card_y: i32, left: i32, width: i32) {
+        self.text_in_bounds(
+            (left, card_y + 6, width, 18),
+            FONT_LABEL,
+            DIM,
+            DT_LEFT | DT_VCENTER,
+            "WHAT GETS SHARED",
+        );
+        let mut row_y = card_y + 34;
+        for line in OFF_LINES {
+            row_y += self.paragraph(left, row_y, width, FONT_BODY, DIM, line) + 12;
         }
     }
 

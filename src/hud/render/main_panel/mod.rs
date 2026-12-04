@@ -1,5 +1,5 @@
 use super::Renderer;
-use super::format::{format_animated, group_digits};
+use super::format::{compact, format_animated, group_digits};
 use super::frame::{Frame, RunSync};
 use super::hit::{Hit, TooltipContext};
 use super::layout::{
@@ -96,6 +96,7 @@ struct LiveTaken {
     second_value: String,
     third_label: &'static str,
     third_value: String,
+    third_color: u32,
     hits: String,
     big: String,
     average: String,
@@ -118,6 +119,7 @@ impl LiveTaken {
                 second_value: group_digits(game_state.stage_taken_rate(now)),
                 third_label: "STAGE TAKEN",
                 third_value: group_digits(stats.taken),
+                third_color: DANGER,
                 hits: stats.hits.to_string(),
                 big: stats.max_hit.to_string(),
                 average: average_hit(stats.taken, stats.hits),
@@ -126,13 +128,32 @@ impl LiveTaken {
             },
             Live::Inter(run) => {
                 let active = run.active_secs(now).max(1);
+                let max_dealt = run
+                    .fights
+                    .iter()
+                    .map(|fight| fight.max_dealt)
+                    .chain(run.stages.iter().map(|stage| stage.max_dealt))
+                    .max()
+                    .unwrap_or(0)
+                    .max(game_state.fight_max_dealt);
+                let (third_value, third_color) = if max_dealt > 0 {
+                    let formatted = if max_dealt >= 10_000_000 {
+                        compact(u64::from(max_dealt))
+                    } else {
+                        group_digits(u64::from(max_dealt))
+                    };
+                    (formatted, AMBER)
+                } else {
+                    (DASH.to_string(), DIM)
+                };
                 LiveTaken {
                     first_label: "RUN DTPS".to_string(),
                     first_value: group_digits(run.taken() / active),
                     second_label: "RUN TAKEN",
                     second_value: group_digits(run.taken()),
-                    third_label: "DEATHS",
-                    third_value: run.deaths.to_string(),
+                    third_label: "MAX HIT",
+                    third_value,
+                    third_color,
                     hits: run.hit_count().to_string(),
                     big: run.max_hit().to_string(),
                     average: average_hit(run.taken(), run.hit_count()),
@@ -147,6 +168,7 @@ impl LiveTaken {
                 second_value: format_animated(frame.taken_rate_shown),
                 third_label: "FIGHT TAKEN",
                 third_value: group_digits(game_state.fight_taken),
+                third_color: DANGER,
                 hits: game_state.fight_hits.to_string(),
                 big: game_state.fight_max_hit.to_string(),
                 average: average_hit(game_state.fight_taken, game_state.fight_hits),
@@ -160,6 +182,7 @@ impl LiveTaken {
                 second_value: DASH.to_string(),
                 third_label: "FIGHT TAKEN",
                 third_value: DASH.to_string(),
+                third_color: DANGER,
                 hits: DASH.to_string(),
                 big: DASH.to_string(),
                 average: DASH.to_string(),
@@ -171,19 +194,15 @@ impl LiveTaken {
 }
 
 pub(super) const SPLIT_COLUMNS: [(i32, i32, u32, &str); 5] = [
-    (MARGIN + 12, 118, DT_LEFT, "STAGE"),
-    (MARGIN + 132, 44, DT_RIGHT, "TIME"),
-    (MARGIN + 178, 60, DT_RIGHT, "DEALT"),
-    (MARGIN + 240, 48, DT_RIGHT, "TAKEN"),
-    (MARGIN + 288, 32, DT_RIGHT, "DIED"),
+    (MARGIN + 12, 102, DT_LEFT, "STAGE"),
+    (MARGIN + 116, 44, DT_RIGHT, "TIME"),
+    (MARGIN + 162, 56, DT_RIGHT, "DEALT"),
+    (MARGIN + 220, 50, DT_RIGHT, "TAKEN"),
+    (MARGIN + 272, 48, DT_RIGHT, "MAX"),
 ];
 
 pub(super) fn format_split(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
-}
-
-fn format_deaths(deaths: u32) -> String {
-    format!("{deaths} death{}", if deaths == 1 { "" } else { "s" })
 }
 
 pub(super) const STRIP_LEFT: i32 = MARGIN + 12;
@@ -209,7 +228,12 @@ impl Renderer {
         let history = frame
             .view_run
             .zip(frame.view_group)
-            .and_then(|(run_index, group_index)| game_state.runs[run_index].page(group_index));
+            .and_then(|(run_index, group_index)| {
+                game_state
+                    .runs
+                    .get(run_index)
+                    .and_then(|run| run.page(group_index))
+            });
         let is_music_on = frame.flags.has(Flag::Music);
         self.is_music_on = is_music_on;
         self.fill(0, 0, LOGICAL_WIDTH, self.logical_height, BACKGROUND);
@@ -265,10 +289,17 @@ impl Renderer {
                     .with(Flag::Stages, frame.flags.has(Flag::Stages))
                     .with(Flag::Music, is_music_on)
                     .with(Flag::MusicFailing, frame.flags.has(Flag::MusicFailing))
+                    .with(
+                        Flag::MusicDeviceFailing,
+                        frame.flags.has(Flag::MusicDeviceFailing),
+                    )
+                    .with(Flag::MusicMuted, frame.flags.has(Flag::MusicMuted))
+                    .with(Flag::MusicLoading, frame.flags.has(Flag::MusicLoading))
                     .with(Flag::MusicReroll, frame.flags.has(Flag::MusicReroll)),
                 board_status: frame.board_status,
                 board_delete: frame.board_delete,
                 music_track: frame.music_track,
+                music_cache_bytes: frame.music_cache_bytes,
             };
             self.tooltip(
                 hit.bounds_for(is_music_on),
@@ -313,7 +344,7 @@ impl Renderer {
             DT_LEFT | DT_VCENTER,
             "ECLIPTICA HUD",
         );
-        let is_free = !frame.flags.has(Flag::PromptOpen);
+        let is_free = !frame.flags.has(Flag::PromptOpen) && !frame.flags.has(Flag::UsageAsk);
         self.glyph_button(
             PARTY_BUTTON,
             frame

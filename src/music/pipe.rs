@@ -1,3 +1,4 @@
+use super::fetch::Cancel;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
@@ -12,13 +13,20 @@ use windows_sys::Win32::System::IO::{
 };
 use windows_sys::core::BOOL;
 
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
 pub(super) struct Pipe {
     file: File,
     deadline: Instant,
+    cancel: Cancel,
 }
 
 fn is_os_error(error: &io::Error, code: u32) -> bool {
     error.raw_os_error() == Some(crate::numeric::to_i32(code))
+}
+
+fn cancelled() -> io::Error {
+    io::ErrorKind::ConnectionAborted.into()
 }
 
 fn closed_as_end(error: io::Error) -> io::Result<usize> {
@@ -30,7 +38,10 @@ fn closed_as_end(error: io::Error) -> io::Result<usize> {
 }
 
 impl Pipe {
-    pub(super) fn open(path: &str, limit: Duration) -> io::Result<Pipe> {
+    pub(super) fn open(path: &str, limit: Duration, cancel: Cancel) -> io::Result<Pipe> {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -39,6 +50,7 @@ impl Pipe {
         Ok(Pipe {
             file,
             deadline: Instant::now() + limit,
+            cancel,
         })
     }
 
@@ -53,29 +65,41 @@ impl Pipe {
                 return closed_as_end(error);
             }
         }
-        let left = self.deadline.saturating_duration_since(Instant::now());
         let mut moved = 0u32;
-        // SAFETY: `overlapped` is the request just issued on this open handle and outlives the wait.
-        let done = unsafe {
-            GetOverlappedResultEx(
-                self.handle(),
-                overlapped,
-                &raw mut moved,
-                crate::numeric::to_u32(left.as_millis()),
-                0,
-            )
-        };
-        if done != 0 {
-            return Ok(crate::numeric::to_usize(moved));
-        }
-        let error = io::Error::last_os_error();
-        if !is_os_error(&error, WAIT_TIMEOUT) && !is_os_error(&error, ERROR_IO_INCOMPLETE) {
-            return closed_as_end(error);
+        loop {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            let wait = left.min(CANCEL_POLL);
+            // SAFETY: `overlapped` is the request just issued on this open handle and outlives the wait.
+            let done = unsafe {
+                GetOverlappedResultEx(
+                    self.handle(),
+                    overlapped,
+                    &raw mut moved,
+                    crate::numeric::to_u32(wait.as_millis()),
+                    0,
+                )
+            };
+            if done != 0 {
+                return Ok(crate::numeric::to_usize(moved));
+            }
+            let error = io::Error::last_os_error();
+            if !is_os_error(&error, WAIT_TIMEOUT) && !is_os_error(&error, ERROR_IO_INCOMPLETE) {
+                return closed_as_end(error);
+            }
+            if Instant::now() >= self.deadline {
+                break;
+            }
         }
         // SAFETY: the request named by `overlapped` is still pending on this open handle.
         unsafe { CancelIoEx(self.handle(), overlapped) };
         // SAFETY: waiting here until the cancelled request settles keeps its buffer and `overlapped` alive for it.
         let settled = unsafe { GetOverlappedResult(self.handle(), overlapped, &raw mut moved, 1) };
+        if self.cancel.is_cancelled() {
+            return Err(cancelled());
+        }
         if settled != 0 && moved > 0 {
             return Ok(crate::numeric::to_usize(moved));
         }
@@ -85,6 +109,9 @@ impl Pipe {
 
 impl Read for Pipe {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(cancelled());
+        }
         let mut overlapped = OVERLAPPED::default();
         // SAFETY: `finish` waits until the request completes or is cancelled, so `buf` and `overlapped` outlive it.
         let started = unsafe {
@@ -102,6 +129,9 @@ impl Read for Pipe {
 
 impl Write for Pipe {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(cancelled());
+        }
         let mut overlapped = OVERLAPPED::default();
         // SAFETY: `finish` waits until the request completes or is cancelled, so `buf` and `overlapped` outlive it.
         let started = unsafe {
@@ -169,11 +199,13 @@ pub(super) fn accept(server: &File) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::BufRead;
 
     #[test]
     fn a_read_with_no_answer_gives_up_at_the_deadline() {
         let (name, _server) = test_server();
-        let mut pipe = Pipe::open(&name, Duration::from_millis(50)).expect("the test pipe opens");
+        let mut pipe = Pipe::open(&name, Duration::from_millis(50), Cancel::default())
+            .expect("the test pipe opens");
         let started = Instant::now();
         let mut byte = [0u8; 1];
         assert_eq!(
@@ -184,9 +216,41 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_read_aborts_before_the_deadline() {
+        let (name, _server) = test_server();
+        let cancel = Cancel::default();
+        let mut pipe = Pipe::open(&name, Duration::from_secs(20), cancel.clone())
+            .expect("the test pipe opens");
+        let trigger = cancel;
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            trigger.cancel();
+        });
+        let started = Instant::now();
+        let mut byte = [0u8; 1];
+        assert_eq!(
+            pipe.read(&mut byte).map_err(|error| error.kind()),
+            Err(io::ErrorKind::ConnectionAborted)
+        );
+        canceller.join().expect("canceller thread exits cleanly");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(
+            pipe.write_all(b"hi\n").map_err(|error| error.kind()),
+            Err(io::ErrorKind::ConnectionAborted)
+        );
+        let mut reader = io::BufReader::new(pipe);
+        let mut line = String::new();
+        assert_eq!(
+            reader.read_line(&mut line).map_err(|error| error.kind()),
+            Err(io::ErrorKind::ConnectionAborted)
+        );
+    }
+
+    #[test]
     fn data_flows_both_ways_and_a_closed_server_reads_as_the_end() {
         let (name, mut server) = test_server();
-        let mut pipe = Pipe::open(&name, Duration::from_mins(1)).expect("the test pipe opens");
+        let mut pipe = Pipe::open(&name, Duration::from_mins(1), Cancel::default())
+            .expect("the test pipe opens");
         pipe.write_all(b"hi\n").expect("the request is written");
         let mut asked = [0u8; 3];
         server.read_exact(&mut asked).expect("the server reads it");

@@ -52,16 +52,106 @@ fn contrast(foreground: u32, background: u32) -> f32 {
 
 const FONT_PIXELS: [i32; 6] = [11, 13, 11, 16, 26, 10];
 
+fn settings_label(row_y: i32, text: &str) -> Node {
+    texted(
+        "label",
+        (MARGIN + 12, row_y, SCALE_DOWN_HIT.0 - MARGIN - 20, 24),
+        (text, FONT_LABEL, DIM),
+        false,
+    )
+}
+
+fn push_settings_extra_nodes(nodes: &mut Vec<Node>, frame: &Frame, is_usable: bool) {
+    let (track_x, track_width) = VOLUME_TRACK;
+    let (value_x, value_width) = VOLUME_VALUE;
+    for (name, row_y, volume, is_parent_on) in [
+        (
+            "SOUND VOLUME",
+            SOUND_VOLUME_HIT.1,
+            frame.sound_volume,
+            frame.flags.has(Flag::Sound),
+        ),
+        (
+            "MUSIC VOLUME",
+            MUSIC_VOLUME_HIT.1,
+            frame.music_volume,
+            frame.flags.has(Flag::Music),
+        ),
+    ] {
+        nodes.push(settings_label(row_y, name));
+        nodes.push(node("slider", (track_x, row_y, track_width, 24), is_usable));
+        let value = format!("{}%", volume.min(100));
+        let ink = if is_parent_on { TEXT } else { DIM };
+        nodes.push(texted(
+            "text",
+            (value_x, row_y, value_width, 24),
+            (&value, FONT_BOSS, ink),
+            false,
+        ));
+    }
+    nodes.push(settings_label(MUSIC_CACHE_CLEAR_HIT.1, "MUSIC CACHE"));
+    let cache_text = super::super::format::format_cache_size(frame.music_cache_bytes);
+    nodes.push(texted(
+        "text",
+        MUSIC_CACHE_SIZE,
+        (
+            &cache_text,
+            FONT_BODY,
+            if frame.music_cache_bytes > 0 {
+                TEXT
+            } else {
+                DIM
+            },
+        ),
+        false,
+    ));
+    nodes.push(texted(
+        "button",
+        MUSIC_CACHE_CLEAR_HIT,
+        (
+            "Clear",
+            FONT_LABEL,
+            if frame.music_cache_bytes > 0 {
+                TEXT
+            } else {
+                INK_OFF
+            },
+        ),
+        is_usable && frame.music_cache_bytes > 0,
+    ));
+    nodes.push(settings_label(VR_HAND_HIT.1, "VR OVERLAY"));
+    let hand_text = match frame.vr_config.hand {
+        crate::vr::Hand::Left => "Left",
+        crate::vr::Hand::Right => "Right",
+    };
+    let place_text = match frame.vr_config.place {
+        crate::vr::Place::Back => "Back",
+        crate::vr::Place::Inside => "Inside",
+        crate::vr::Place::Old => "Old",
+    };
+    nodes.push(texted(
+        "button",
+        VR_HAND_HIT,
+        (hand_text, FONT_LABEL, TEXT),
+        is_usable,
+    ));
+    nodes.push(texted(
+        "button",
+        VR_PLACE_HIT,
+        (place_text, FONT_LABEL, TEXT),
+        is_usable,
+    ));
+    nodes.push(settings_label(BOARD_DELETE_HIT.1, "BOARD KILLS"));
+    nodes.push(texted(
+        "button",
+        BOARD_DELETE_HIT,
+        ("Delete", FONT_LABEL, DANGER),
+        is_usable,
+    ));
+}
+
 fn settings_nodes(frame: &Frame) -> Vec<Node> {
     let is_usable = !frame.flags.has(Flag::PromptOpen);
-    let label = |row_y: i32, text: &str| {
-        texted(
-            "label",
-            (MARGIN + 12, row_y, SCALE_DOWN_HIT.0 - MARGIN - 20, 24),
-            (text, FONT_LABEL, DIM),
-            false,
-        )
-    };
     let mut nodes = vec![node("surface", SETTINGS_CARD, false)];
     let (value_x, value_width) = SETTING_VALUE;
     for (name, value, down, up) in [
@@ -84,7 +174,7 @@ fn settings_nodes(frame: &Frame) -> Vec<Node> {
             WINDOW_UP_HIT,
         ),
     ] {
-        nodes.push(label(down.1, name));
+        nodes.push(settings_label(down.1, name));
         nodes.push(node("button", down, is_usable));
         nodes.push(texted(
             "text",
@@ -105,7 +195,7 @@ fn settings_nodes(frame: &Frame) -> Vec<Node> {
         ("SHARE FIGHT DATA", USAGE_HIT, frame.flags.has(Flag::Usage)),
         ("LEADERBOARD", BOARD_HIT, frame.flags.has(Flag::Board)),
     ] {
-        nodes.push(label(bounds.1, name));
+        nodes.push(settings_label(bounds.1, name));
         let (word, ink) = if is_enabled {
             ("On", BACKGROUND)
         } else {
@@ -113,29 +203,7 @@ fn settings_nodes(frame: &Frame) -> Vec<Node> {
         };
         nodes.push(texted("toggle", bounds, (word, FONT_LABEL, ink), is_usable));
     }
-    let (track_x, track_width) = VOLUME_TRACK;
-    let (value_x, value_width) = VOLUME_VALUE;
-    for (name, row_y, volume) in [
-        ("SOUND VOLUME", SOUND_VOLUME_HIT.1, frame.sound_volume),
-        ("MUSIC VOLUME", MUSIC_VOLUME_HIT.1, frame.music_volume),
-    ] {
-        nodes.push(label(row_y, name));
-        nodes.push(node("slider", (track_x, row_y, track_width, 24), is_usable));
-        let value = format!("{}%", volume.min(100));
-        nodes.push(texted(
-            "text",
-            (value_x, row_y, value_width, 24),
-            (&value, FONT_BOSS, TEXT),
-            false,
-        ));
-    }
-    nodes.push(label(BOARD_DELETE_HIT.1, "BOARD KILLS"));
-    nodes.push(texted(
-        "button",
-        BOARD_DELETE_HIT,
-        ("Delete", FONT_LABEL, DANGER),
-        is_usable,
-    ));
+    push_settings_extra_nodes(&mut nodes, frame, is_usable);
     nodes
 }
 

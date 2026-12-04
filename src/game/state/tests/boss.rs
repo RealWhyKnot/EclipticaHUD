@@ -468,3 +468,51 @@ fn max_dealt_tracks_biggest_hit_dealt_across_phases_and_freezes_roster() {
     );
     assert_eq!(game_state.fight_max_dealt, 0);
 }
+
+#[test]
+fn live_fight_strike_and_non_strike_damage_track_across_phases_and_reset() {
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:10:00", HALL);
+    feed_at(
+        &mut game_state,
+        "09:11:00",
+        "ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4",
+    );
+    feed_at(&mut game_state, "09:11:01", "Dealing 400 STRIKE damage");
+    feed_at(&mut game_state, "09:11:02", "Dealing 150 NON-STRIKE damage");
+    assert_eq!(game_state.fight_strike, 400);
+    assert_eq!(game_state.fight_non_strike, 150);
+    assert_eq!(
+        game_state.fight_strike + game_state.fight_non_strike,
+        game_state.fight_damage
+    );
+
+    feed_at(
+        &mut game_state,
+        "09:11:10",
+        "ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4",
+    );
+    feed_at(&mut game_state, "09:11:11", "Dealing 250 STRIKE damage");
+    feed_at(&mut game_state, "09:11:12", "Dealing 50 NON-STRIKE damage");
+    assert_eq!(game_state.fight_strike, 650);
+    assert_eq!(game_state.fight_non_strike, 200);
+    assert_eq!(game_state.fight_damage, 850);
+
+    feed_at(
+        &mut game_state,
+        "09:11:30",
+        "Boss CorusPhase2 dead, personal damage dealt: ",
+    );
+    feed_at(&mut game_state, "09:11:30", "STRIKE DMG: 600");
+    feed_at(&mut game_state, "09:11:30", "NON-STRIKE DMG: 180");
+    assert_eq!(game_state.fight_strike, 650);
+    assert_eq!(game_state.fight_non_strike, 200);
+
+    feed_at(
+        &mut game_state,
+        "09:12:00",
+        "ECLIPTICA - now fighting boss: Nan(Clone) on phase: 0.5",
+    );
+    assert_eq!(game_state.fight_strike, 0);
+    assert_eq!(game_state.fight_non_strike, 0);
+}

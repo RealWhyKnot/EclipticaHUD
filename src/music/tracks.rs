@@ -178,7 +178,7 @@ const TRACKS: &[(&str, &[Track])] = &[
     (
         "Gilgamesh",
         &[
-            Track::from_start("L5q4uYj-gyg", 385),
+            Track::looped("L5q4uYj-gyg", 385, 385, 232_880),
             Track::looped("9E0xFvFCUTM", 0, 0, 418_390),
             Track::looped("opvuEVpl_PM", 125, 125, 283_600),
         ],
@@ -187,7 +187,7 @@ const TRACKS: &[(&str, &[Track])] = &[
         "Golden Grouch",
         &[Track::looped("eICijnr1k_I", 48_230, 39_930, 390_890)],
     ),
-    ("Ha'Kli", &[Track::from("8rEw9sCwo8E")]),
+    ("Ha'Kli", &[Track::looped("8rEw9sCwo8E", 0, 0, 496_900)]),
     (
         "Irides",
         &[
@@ -353,6 +353,21 @@ pub(crate) fn named(selector: &str) -> Option<Track> {
     }
 }
 
+fn internal_boss_id(display_name: &str) -> &str {
+    match display_name {
+        "Abaddon" => "ManalyteAncient",
+        "Cone Head" => "ConeHead",
+        "Irides" => "Obisidus",
+        "Jim C. Bringer" => "JimBringer",
+        "Khepri" => "AntKing",
+        "M-41-D" => "M41D",
+        "Melgor Johnson" => "Melon",
+        "O-One" => "Oone",
+        "Onyx Pilot" => "OnyxPilot",
+        _ => display_name,
+    }
+}
+
 pub(crate) fn next_phase(track: Track) -> Option<Track> {
     if track == JIM_ENDING {
         return Some(END_OF_TIME);
@@ -360,9 +375,19 @@ pub(crate) fn next_phase(track: Track) -> Option<Track> {
     if track_for("JimBringer", 3) == Some(track) {
         return Some(JIM_ENDING);
     }
-    TRACKS.iter().find_map(|(_, phases)| {
+    if track_for("Gilgamesh", 3) == Some(track) {
+        return Some(END_OF_TIME);
+    }
+    TRACKS.iter().find_map(|(boss, phases)| {
         let at = phases.iter().position(|have| *have == track)?;
-        phases.get(at + 1).copied()
+        let next = phases.get(at + 1).copied()?;
+        let id = internal_boss_id(boss);
+        let has_next = if at == 0 {
+            crate::game::names::has_next_phase(id)
+        } else {
+            crate::game::names::has_next_phase(&format!("{id}Phase{}", at + 1))
+        };
+        has_next.then_some(next)
     })
 }
 
@@ -490,7 +515,11 @@ mod tests {
         ),
         ("Despair", 1, Track::looped("oLhpO7cxEyI", 2_670, 2_670, 0)),
         ("Despair", 2, Track::looped("tSSSxEuwvE4", 920, 920, 0)),
-        ("Gilgamesh", 1, Track::from_start("L5q4uYj-gyg", 385)),
+        (
+            "Gilgamesh",
+            1,
+            Track::looped("L5q4uYj-gyg", 385, 385, 232_880),
+        ),
         ("Gilgamesh", 2, Track::looped("9E0xFvFCUTM", 0, 0, 418_390)),
         (
             "Gilgamesh",
@@ -502,7 +531,7 @@ mod tests {
             1,
             Track::looped("eICijnr1k_I", 48_230, 39_930, 390_890),
         ),
-        ("Hakli", 1, Track::from("8rEw9sCwo8E")),
+        ("Hakli", 1, Track::looped("8rEw9sCwo8E", 0, 0, 496_900)),
         ("Obisidus", 1, Track::looped("6EMGkxH2PcY", 1_220, 1_220, 0)),
         ("Obisidus", 2, Track::looped("qtqRVmMvgps", 400, 400, 0)),
         (
@@ -667,17 +696,42 @@ mod tests {
     }
 
     #[test]
-    fn gilgamesh_and_onyx_pilot_warm_next_phases() {
+    fn gilgamesh_and_multi_phase_warming_respect_has_next_phase() {
         let gilgamesh_one = boss_track("Gilgamesh").expect("Gilgamesh P1");
         let gilgamesh_two = boss_track("GilgameshPhase2").expect("Gilgamesh P2");
         let gilgamesh_three = boss_track("GilgameshPhase3").expect("Gilgamesh P3");
         assert_eq!(next_phase(gilgamesh_one), Some(gilgamesh_two));
         assert_eq!(next_phase(gilgamesh_two), Some(gilgamesh_three));
-        assert_eq!(next_phase(gilgamesh_three), None);
+        assert_eq!(next_phase(gilgamesh_three), Some(END_OF_TIME));
+
+        for boss in ["M41D", "Oone", "Pandora"] {
+            let phase_one = boss_track(boss).expect("boss P1");
+            assert_eq!(
+                next_phase(phase_one),
+                None,
+                "{boss} should not warm unused Phase 2"
+            );
+        }
+
+        for boss in [
+            "Yuki",
+            "ManalyteAncient",
+            "AntKing",
+            "ConeHead",
+            "Bravera",
+            "Mephiel",
+        ] {
+            let phase_one = boss_track(boss).expect("boss P1");
+            let phase_two = track_for(boss, 2).expect("boss P2");
+            assert_eq!(next_phase(phase_one), Some(phase_two), "{boss}");
+        }
 
         let onyx_one = boss_track("OnyxPilot").expect("Onyx Pilot P1");
         let onyx_two = boss_track("OnyxPilotPhase2").expect("Onyx Pilot P2");
-        assert_eq!(next_phase(onyx_one), Some(onyx_two));
+        assert_eq!(
+            next_phase(onyx_one),
+            crate::game::names::has_next_phase("OnyxPilot").then_some(onyx_two)
+        );
         assert_eq!(next_phase(onyx_two), None);
     }
 

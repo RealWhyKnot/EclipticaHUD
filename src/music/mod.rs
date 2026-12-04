@@ -1,3 +1,4 @@
+mod check;
 mod com;
 mod decode;
 mod director;
@@ -8,82 +9,22 @@ mod output;
 mod pcm;
 mod pipe;
 mod resolve;
+mod status;
 mod titles;
 mod tracks;
 
+pub(crate) use check::check;
 use director::Director;
 pub(crate) use director::Scene;
 use library::Job;
 use output::Command;
 pub(crate) use pcm::DEFAULT_VOLUME;
-use std::path::Path;
+use status::Status;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
 pub(crate) use titles::track_info;
 pub(crate) use tracks::Track;
-
-const CHECK_START_LIMIT: Duration = Duration::from_secs(30);
-const CHECK_POLL: Duration = Duration::from_millis(1);
-
-pub(crate) struct Status {
-    is_track_failing: AtomicBool,
-    is_device_failing: AtomicBool,
-    has_played: AtomicBool,
-    follow_up_track_index: AtomicUsize,
-}
-
-impl Default for Status {
-    fn default() -> Self {
-        Status {
-            is_track_failing: AtomicBool::new(false),
-            is_device_failing: AtomicBool::new(false),
-            has_played: AtomicBool::new(false),
-            follow_up_track_index: AtomicUsize::new(usize::MAX),
-        }
-    }
-}
-
-impl Status {
-    pub(crate) fn set_track_failing(&self, is_failing: bool) {
-        self.is_track_failing.store(is_failing, Ordering::Relaxed);
-    }
-
-    pub(crate) fn set_device_failing(&self, is_failing: bool) {
-        self.is_device_failing.store(is_failing, Ordering::Relaxed);
-    }
-
-    pub(crate) fn is_failing(&self) -> bool {
-        self.is_track_failing.load(Ordering::Relaxed)
-            || self.is_device_failing.load(Ordering::Relaxed)
-    }
-
-    pub(crate) fn set_played(&self) {
-        self.has_played.store(true, Ordering::Relaxed);
-    }
-
-    pub(crate) fn has_played(&self) -> bool {
-        self.has_played.load(Ordering::Relaxed)
-    }
-
-    pub(crate) fn set_follow_up_track(&self, track: Option<Track>) {
-        let index = track
-            .and_then(|value| tracks::index_of(value.id))
-            .unwrap_or(usize::MAX);
-        self.follow_up_track_index.store(index, Ordering::Relaxed);
-    }
-
-    pub(crate) fn follow_up_track_id(&self) -> Option<&'static str> {
-        let index = self.follow_up_track_index.load(Ordering::Relaxed);
-        if index == usize::MAX {
-            None
-        } else {
-            tracks::id_by_index(index)
-        }
-    }
-}
 
 struct Engine {
     audio: Sender<Command>,
@@ -95,10 +36,18 @@ impl Engine {
         if cfg!(test) {
             return None;
         }
-        match Engine::spawn(status) {
+        Self::start_with(status, Engine::spawn)
+    }
+
+    fn start_with(
+        status: &Arc<Status>,
+        spawn: impl FnOnce(&Arc<Status>) -> std::io::Result<(Engine, [JoinHandle<()>; 2])>,
+    ) -> Option<Engine> {
+        match spawn(status) {
             Ok((engine, _threads)) => Some(engine),
             Err(error) => {
                 tracing::warn!("old music threads didn't start: {error}");
+                status.set_device_failing(true);
                 None
             }
         }
@@ -108,13 +57,16 @@ impl Engine {
         let (audio, audio_receiver) = channel();
         let (library, library_receiver) = channel();
         let (from_output, to_library, to_audio) = (library.clone(), library.clone(), audio.clone());
-        let status = Arc::clone(status);
+        let output_status = Arc::clone(status);
+        let library_status = Arc::clone(status);
         let output = std::thread::Builder::new()
             .name("ehud-music-out".into())
-            .spawn(move || output::run(&audio_receiver, &from_output, &status))?;
+            .spawn(move || output::run(&audio_receiver, &from_output, &output_status))?;
         let library_thread = std::thread::Builder::new()
             .name("ehud-music-lib".into())
-            .spawn(move || library::run(&library_receiver, &to_library, &to_audio))?;
+            .spawn(move || {
+                library::run(&library_receiver, &to_library, &to_audio, &library_status);
+            })?;
         Ok((Engine { audio, library }, [output, library_thread]))
     }
 }
@@ -131,11 +83,32 @@ pub(crate) struct Player {
     engine: Option<Engine>,
     has_started: bool,
     is_enabled: bool,
+    is_muted: bool,
     sent_volume: Option<u8>,
     status: Arc<Status>,
 }
 
 impl Player {
+    pub(crate) fn new() -> Player {
+        let player = Player::default();
+        player.refresh_cache_size();
+        player
+    }
+
+    pub(crate) fn refresh_cache_size(&self) {
+        if self.engine.is_some() || cfg!(test) {
+            return;
+        }
+        let status = Arc::clone(&self.status);
+        let _ = std::thread::Builder::new()
+            .name("ehud-music-scan".into())
+            .spawn(move || {
+                if let Some(directory) = fetch::cache_directory() {
+                    status.set_cache_bytes(fetch::cache_size_bytes(&directory));
+                }
+            });
+    }
+
     fn engine(&mut self) -> Option<&Engine> {
         if !self.has_started {
             self.has_started = true;
@@ -166,10 +139,18 @@ impl Player {
     }
 
     pub(crate) fn drive(&mut self, scene: &Scene, volume: u8) {
-        let cue = self.director.update(scene);
+        let mut cue = self.director.update(scene);
         if cue.is_some() {
             self.status.set_follow_up_track(None);
             self.status.set_track_failing(false);
+            self.status.set_failed_track(None);
+        } else if !self.is_muted
+            && let Some(failed_id) = self.status.take_failed_track_id()
+            && let Some(reroll_cue) = self.director.skip_failed(failed_id)
+        {
+            self.status.set_follow_up_track(None);
+            self.status.set_track_failing(false);
+            cue = Some(reroll_cue);
         }
         if !scene.is_wanted && !self.has_started {
             return;
@@ -178,6 +159,9 @@ impl Player {
             return;
         };
         self.set_volume(volume);
+        if self.is_muted {
+            return;
+        }
         if let Some(cue) = cue {
             let _ = audio.send(Command::Want(cue));
         }
@@ -190,6 +174,45 @@ impl Player {
             self.sent_volume = Some(volume);
             let _ = engine.audio.send(Command::Gain(pcm::gain(volume)));
         }
+    }
+
+    pub(crate) fn is_muted(&self) -> bool {
+        self.is_muted
+    }
+
+    pub(crate) fn set_muted(&mut self, muted: bool) {
+        if self.is_muted == muted {
+            return;
+        }
+        self.is_muted = muted;
+        if muted {
+            if let Some(engine) = &self.engine {
+                let _ = engine.audio.send(Command::Want(director::Cue {
+                    track: None,
+                    fade_ms: director::LEAVE_FADE_MS,
+                    follow_up: None,
+                    warm: None,
+                }));
+            }
+        } else if let Some(track) = self.director.active_track() {
+            self.status.set_follow_up_track(None);
+            self.status.set_track_failing(false);
+            self.status.set_failed_track(None);
+            if let Some(audio) = self.engine().map(|engine| engine.audio.clone()) {
+                let _ = audio.send(Command::Want(director::Cue {
+                    track: Some(track),
+                    fade_ms: director::FADE_IN_MS,
+                    follow_up: self.director.follow_up(),
+                    warm: None,
+                }));
+            }
+        }
+    }
+
+    pub(crate) fn toggle_muted(&mut self) -> bool {
+        let next = !self.is_muted;
+        self.set_muted(next);
+        next
     }
 
     pub(crate) fn active_track(&self) -> Option<Track> {
@@ -212,7 +235,10 @@ impl Player {
         };
         self.status.set_follow_up_track(None);
         self.status.set_track_failing(false);
-        if let Some(audio) = self.engine().map(|engine| engine.audio.clone()) {
+        self.status.set_failed_track(None);
+        if !self.is_muted
+            && let Some(audio) = self.engine().map(|engine| engine.audio.clone())
+        {
             let _ = audio.send(Command::Want(cue));
         }
         true
@@ -224,149 +250,43 @@ impl Player {
     }
 
     pub(crate) fn is_failing(&self) -> bool {
-        self.status.is_failing()
+        self.is_device_failing() || self.is_track_unavailable()
     }
-}
 
-fn check_track(directory: &Path, track: tracks::Track) {
-    let was_cached = fetch::is_media(&fetch::cached(directory, track.id));
-    let asked = Instant::now();
-    let path = match fetch::fetch(directory, track.id, &fetch::Cancel::default()) {
-        Ok(path) => path,
-        Err(error) => {
-            crate::console::complain(format_args!("{}: fetch failed: {error}", track.id));
-            return;
-        }
-    };
-    let bytes = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
-    let clip = pcm::Clip::default();
-    let mut first_audio = None;
-    let filled = library::fill(
-        &path,
-        track,
-        &clip,
-        || true,
-        || first_audio = Some(asked.elapsed()),
-    );
-    let (secs, loop_start, loop_start_secs) = {
-        let body = clip.read();
-        (body.secs(), body.loop_start(), body.loop_start_secs())
-    };
-    match filled {
-        Ok(()) => crate::console::say(format_args!(
-            "{} (start={}ms): {bytes} bytes, {secs:.2} s, loop_start {loop_start_secs:.2} s (frame {loop_start}), {}, first audio after {} ms, all decoded after {:.2} s",
-            track.id,
-            track.start_ms,
-            if was_cached {
-                "from cache"
-            } else {
-                "downloaded"
-            },
-            first_audio.map_or(0, |elapsed| elapsed.as_millis()),
-            asked.elapsed().as_secs_f32()
-        )),
-        Err(error) => crate::console::complain(format_args!("{}: {error}", track.id)),
+    pub(crate) fn is_device_failing(&self) -> bool {
+        !self.is_muted && self.status.is_device_failing()
     }
-}
 
-fn check_start(track: tracks::Track) {
-    let status = Arc::new(Status::default());
-    let (engine, _threads) = match Engine::spawn(&status) {
-        Ok(spawned) => spawned,
-        Err(error) => {
-            crate::console::complain(format_args!("music threads didn't start: {error}"));
-            return;
-        }
-    };
-    let _ = engine.audio.send(Command::Gain(0.0));
-    let asked = Instant::now();
-    let _ = engine.audio.send(Command::Want(director::Cue::new(
-        track,
-        director::FADE_IN_MS,
-    )));
-    while !status.has_played() && !status.is_failing() && asked.elapsed() < CHECK_START_LIMIT {
-        std::thread::sleep(CHECK_POLL);
+    pub(crate) fn is_track_unavailable(&self) -> bool {
+        self.status.is_track_failing()
     }
-    if status.has_played() {
-        crate::console::say(format_args!(
-            "{} (start={}ms): first audio frame reached the output {} ms after the request (muted)",
-            track.id,
-            track.start_ms,
-            asked.elapsed().as_millis()
-        ));
-    } else {
-        crate::console::complain(format_args!(
-            "{}: music didn't start within {} s",
-            track.id,
-            CHECK_START_LIMIT.as_secs()
-        ));
-    }
-}
 
-fn resolve_check_tracks(args: impl Iterator<Item = String>) -> Vec<tracks::Track> {
-    let wanted: Vec<String> = args.collect();
-    if wanted.is_empty() {
-        return [tracks::track_for("Corus", 1), tracks::track_for("Corus", 2)]
-            .into_iter()
-            .flatten()
-            .collect();
+    pub(crate) fn is_loading(&self) -> bool {
+        !self.is_muted
+            && self.active_track().is_some()
+            && self.status.is_loading()
+            && !self.is_failing()
     }
-    let mut out = Vec::new();
-    let mut index = 0;
-    while index < wanted.len() {
-        let argument = &wanted[index];
-        if let Some(track) = tracks::named(argument) {
-            out.push(track);
-            index += 1;
-        } else if let Some(track) = tracks::track_by_id(argument) {
-            out.push(track);
-            index += 1;
-        } else if let Some((boss, phase_text)) = argument.split_once(':')
-            && let Ok(phase) = phase_text.parse::<u32>()
-            && let Some(track) = tracks::track_for(boss, phase)
-        {
-            out.push(track);
-            index += 1;
-        } else if index + 1 < wanted.len()
-            && let Ok(phase) = wanted[index + 1].parse::<u32>()
-            && let Some(track) = tracks::track_for(argument, phase)
-        {
-            out.push(track);
-            index += 2;
-        } else {
-            if let Some(track) = tracks::track_for(
-                crate::game::run::base_name(argument),
-                crate::game::run::phase_number(argument),
-            ) {
-                out.push(track);
-            }
-            index += 1;
-        }
-    }
-    out
-}
 
-pub(crate) fn check(args: impl Iterator<Item = String>) {
-    let list = resolve_check_tracks(args);
-    let _apartment = com::Apartment::enter();
-    let Some(directory) = fetch::cache_directory() else {
-        crate::console::complain(format_args!("no APPDATA folder"));
-        return;
-    };
-    match decode::MediaFoundation::start() {
-        Ok(_media) => {
-            for track in &list {
-                check_track(&directory, *track);
-            }
+    pub(crate) fn cache_bytes(&self) -> u64 {
+        self.status.cache_bytes()
+    }
+
+    pub(crate) fn clear_cache(&mut self) {
+        self.status.set_cache_bytes(0);
+        if let Some(engine) = &self.engine {
+            let _ = engine.library.send(Job::ClearCache);
+        } else if !cfg!(test) {
+            let status = Arc::clone(&self.status);
+            let _ = std::thread::Builder::new()
+                .name("ehud-music-clear".into())
+                .spawn(move || {
+                    if let Some(directory) = fetch::cache_directory() {
+                        let remaining = fetch::clear_cache_dir(&directory);
+                        status.set_cache_bytes(remaining);
+                    }
+                });
         }
-        Err(error) => crate::console::complain(format_args!("decoder: {error}")),
-    }
-    match output::probe_device() {
-        Ok(frames) => crate::console::say(format_args!("audio output ok, {frames} frame buffer")),
-        Err(error) => crate::console::complain(format_args!("audio output: {error}")),
-    }
-    if let Some(track) = list.first() {
-        check_start(*track);
     }
 }
 
@@ -379,48 +299,17 @@ mod tests {
         let status = Arc::new(Status::default());
         let (engine, threads) = Engine::spawn(&status).expect("threads can start in tests");
         drop(engine);
-        let deadline = Instant::now() + Duration::from_mins(1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
         while threads.iter().any(|thread| !thread.is_finished()) {
-            assert!(Instant::now() < deadline, "music threads kept running");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "music threads kept running"
+            );
             std::thread::yield_now();
         }
         for thread in threads {
             thread.join().expect("music threads exit without panicking");
         }
-    }
-
-    #[test]
-    fn resolve_check_tracks_supports_ids_boss_phases_and_named_zones() {
-        let resolved = resolve_check_tracks(
-            [
-                "j4xCb_OU_lM",
-                "Corus:2",
-                "JimBringerPhase3",
-                "Corus",
-                "1",
-                "Lobby",
-                "intermission",
-                "BRINGER",
-                "jim-ending",
-                "End-Of-Time",
-            ]
-            .into_iter()
-            .map(String::from),
-        );
-        assert_eq!(
-            resolved,
-            vec![
-                tracks::track_for("JimBringer", 1).expect("Jim P1"),
-                tracks::track_for("Corus", 2).expect("Corus P2"),
-                tracks::track_for("JimBringer", 3).expect("Jim P3"),
-                tracks::track_for("Corus", 1).expect("Corus P1"),
-                tracks::LOBBY,
-                tracks::INTERMISSION[0],
-                tracks::BRINGER_DESERT,
-                tracks::JIM_ENDING,
-                tracks::END_OF_TIME,
-            ]
-        );
     }
 
     #[test]
@@ -583,5 +472,75 @@ mod tests {
 
         player.status.set_follow_up_track(Some(tracks::END_OF_TIME));
         assert_eq!(player.active_track(), None);
+    }
+
+    #[test]
+    fn engine_start_failure_sets_device_failing_and_player_ux_apis_work() {
+        let status = Arc::new(Status::default());
+        let failed = Engine::start_with(&status, |_| Err(std::io::Error::other("no threads")));
+        assert!(failed.is_none());
+        assert!(status.is_device_failing());
+        assert!(status.is_failing());
+
+        let (audio, audio_rx) = channel();
+        let (library, library_rx) = channel();
+        let mut player = Player {
+            engine: Some(Engine { audio, library }),
+            has_started: true,
+            is_enabled: true,
+            ..Player::default()
+        };
+        let mut state = crate::game::state::GameState::default();
+        state.feed("2026.11.30 18:00:01 Debug      -  [Behaviour] Entering Room: Ecliptica");
+        state.feed(
+            "2026.11.30 18:00:02 Debug      -  [Behaviour] Joining wrld_1:1~hidden(usr_1)~region(use)",
+        );
+        state.feed("2026.11.30 18:00:03 Debug      -  ECLIPTICA - now in intermission");
+        player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        let first = player.active_track().expect("intermission track");
+        let _ = audio_rx.try_iter().count();
+
+        player.status.set_loading(true);
+        assert!(player.is_loading());
+        player.status.set_device_failing(true);
+        assert!(player.is_device_failing());
+        assert!(!player.is_track_unavailable());
+        assert!(player.is_failing());
+        assert!(!player.is_loading());
+        player.status.set_device_failing(false);
+
+        assert!(!player.is_muted());
+        assert!(player.toggle_muted());
+        assert!(player.is_muted());
+        assert!(!player.is_loading());
+        assert!(matches!(
+            audio_rx.try_recv(),
+            Ok(Command::Want(cue)) if cue.track.is_none()
+        ));
+        assert!(library_rx.try_recv().is_err());
+
+        assert!(!player.toggle_muted());
+        assert!(matches!(
+            audio_rx.try_recv(),
+            Ok(Command::Want(cue)) if cue.track == Some(first)
+        ));
+
+        player.status.set_track_failing(true);
+        player.status.set_failed_track(Some(first));
+        assert!(player.is_track_unavailable());
+        player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        let rerolled = player.active_track().expect("auto-rerolled track");
+        assert_ne!(rerolled, first);
+        assert!(!player.is_track_unavailable());
+        assert!(matches!(
+            audio_rx.try_recv(),
+            Ok(Command::Want(cue)) if cue.track == Some(rerolled)
+        ));
+
+        player.status.set_cache_bytes(12_345);
+        assert_eq!(player.cache_bytes(), 12_345);
+        player.clear_cache();
+        assert_eq!(player.cache_bytes(), 0);
+        assert!(matches!(library_rx.try_recv(), Ok(Job::ClearCache)));
     }
 }

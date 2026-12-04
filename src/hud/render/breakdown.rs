@@ -1,14 +1,72 @@
 use super::Renderer;
 use super::format::{compact, group_digits};
 use super::layout::{ATTACK_BAR, ATTACK_DAMAGE, CONTENT_WIDTH, MARGIN};
-use super::theme::{BACKGROUND, CARD, DANGER, DIM, FONT_BODY, FONT_LABEL, FONT_TINY, TEXT, mix};
+use super::theme::{
+    ACCENT, AMBER, BACKGROUND, CARD, DANGER, DIM, FONT_BODY, FONT_LABEL, FONT_TINY, TEXT, mix,
+};
 use crate::game::run::Tally;
 use crate::game::source::is_generic_attacker;
 use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT, DT_VCENTER};
 
 const ROW_HEIGHT: i32 = 22;
 
+pub(super) fn format_strike_line(
+    prefix: &str,
+    strike: u64,
+    non_strike: u64,
+    is_compact: bool,
+) -> String {
+    let format_number = |value: u64| {
+        if is_compact {
+            compact(value)
+        } else {
+            group_digits(value)
+        }
+    };
+    let total = strike.saturating_add(non_strike);
+    if total > 0 {
+        let percent = (u128::from(strike) * 100 + u128::from(total) / 2) / u128::from(total);
+        format!(
+            "{prefix}  {} strike ({percent}%) + {} other",
+            format_number(strike),
+            format_number(non_strike)
+        )
+    } else {
+        format!(
+            "{prefix}  {} strike + {} other",
+            format_number(strike),
+            format_number(non_strike)
+        )
+    }
+}
+
 impl Renderer {
+    pub(super) fn draw_strike_breakdown(
+        &self,
+        top: i32,
+        prefix: &str,
+        strike: u64,
+        non_strike: u64,
+    ) {
+        let width = CONTENT_WIDTH - 24;
+        let full = format_strike_line(prefix, strike, non_strike, false);
+        let line = if self.text_width(FONT_BODY, &full) <= self.device_pixels(width) {
+            full
+        } else {
+            format_strike_line(prefix, strike, non_strike, true)
+        };
+        self.text((MARGIN + 12, top, width), FONT_BODY, TEXT, DT_LEFT, &line);
+        let total = strike.saturating_add(non_strike);
+        if total > 0 {
+            let fraction = crate::numeric::to_f32(strike) / crate::numeric::to_f32(total);
+            self.bar_on(
+                (MARGIN + 12, top + 20, width, 3),
+                fraction,
+                AMBER,
+                mix(CARD, ACCENT, 0.55),
+            );
+        }
+    }
     pub(super) fn breakdown(&self, top: i32, tallies: &[Tally], note: Option<&str>, empty: &str) {
         self.text(
             (MARGIN + 12, top, CONTENT_WIDTH - 24),

@@ -354,3 +354,24 @@ fn stage_clears_get_their_own_pages_with_graphs() {
     assert_eq!(boss.result(), "killed");
     assert!(run.page(2).is_none());
 }
+
+#[test]
+fn pre_boss_hits_record_stage_max_dealt() {
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:10:00", HALL);
+    feed_at(&mut game_state, "09:10:02", "Dealing 420 STRIKE damage");
+    feed_at(
+        &mut game_state,
+        "09:10:04",
+        "Dealing 1350 NON-STRIKE damage",
+    );
+    feed_at(&mut game_state, "09:10:06", "Dealing 900 STRIKE damage");
+    assert_eq!(game_state.stage_stats.max_dealt, 1350);
+    feed_at(
+        &mut game_state,
+        "09:10:15",
+        "ECLIPTICA - now fighting boss: Nan(Clone) on phase: 0",
+    );
+    assert_eq!(game_state.stage_stats.max_dealt, 0);
+    assert_eq!(game_state.live_run().unwrap().stages[0].max_dealt, 1350);
+}

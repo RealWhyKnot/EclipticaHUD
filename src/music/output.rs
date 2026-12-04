@@ -287,23 +287,29 @@ impl Output {
         }
     }
 
+    fn set_pending(&mut self, pending: Option<(Track, u32)>, status: &Status) {
+        self.pending = pending;
+        status.set_loading(self.pending.is_some());
+    }
+
     fn start_track(
         &mut self,
         id: Track,
         fade_ms: u32,
         follow_up: Option<Track>,
         library: &Sender<Job>,
+        status: &Status,
     ) {
         self.pending_follow_up = follow_up.map(|next_track| (id, next_track));
-        if let Some(next_track) = follow_up {
-            let _ = library.send(Job::Warm(next_track));
-        }
         if self.mixer.resume(id, fade_ms) {
-            self.pending = None;
+            self.set_pending(None, status);
         } else {
             self.mixer.fade_all(fade_ms);
-            self.pending = Some((id, fade_ms));
+            self.set_pending(Some((id, fade_ms)), status);
             let _ = library.send(Job::Need(id));
+        }
+        if let Some(next_track) = follow_up {
+            let _ = library.send(Job::Warm(next_track));
         }
     }
 
@@ -313,7 +319,13 @@ impl Output {
         {
             self.pending_follow_up = None;
             status.set_follow_up_track(Some(next_track));
-            self.start_track(next_track, super::director::FADE_IN_MS, None, library);
+            self.start_track(
+                next_track,
+                super::director::FADE_IN_MS,
+                None,
+                library,
+                status,
+            );
         }
     }
 
@@ -322,11 +334,13 @@ impl Output {
             Command::Gain(gain) => self.mixer.set_gain(gain),
             Command::Want(cue) => {
                 status.set_track_failing(false);
+                status.set_failed_track(None);
                 match cue.track {
                     None => {
-                        self.pending = None;
+                        self.set_pending(None, status);
                         self.pending_follow_up = None;
                         status.set_follow_up_track(None);
+                        status.set_device_failing(false);
                         self.mixer.fade_all(cue.fade_ms);
                         if let Some(warm_track) = cue.warm {
                             let _ = library.send(Job::Warm(warm_track));
@@ -334,32 +348,39 @@ impl Output {
                     }
                     Some(id) => {
                         status.set_follow_up_track(None);
+                        self.start_track(id, cue.fade_ms, cue.follow_up, library, status);
                         if let Some(warm_track) = cue.warm {
                             let _ = library.send(Job::Warm(warm_track));
                         }
-                        self.start_track(id, cue.fade_ms, cue.follow_up, library);
                     }
                 }
             }
             Command::Loaded(id, clip) => {
                 if let Some((want, fade_ms)) = self.pending.filter(|pending| pending.0 == id) {
-                    self.pending = None;
+                    self.set_pending(None, status);
                     self.mixer
                         .play(want, clip, fade_ms.max(super::director::FADE_IN_MS));
                     status.set_track_failing(false);
+                    status.set_failed_track(None);
                 }
             }
             Command::Failed(track) => {
+                let is_chaining = self
+                    .pending_follow_up
+                    .is_some_and(|(expected, _)| expected == track);
                 if self.pending.is_some_and(|pending| pending.0 == track) {
-                    self.pending = None;
+                    self.set_pending(None, status);
                     status.set_track_failing(true);
+                    if !is_chaining {
+                        status.set_failed_track(Some(track));
+                    }
                 } else if self.mixer.is_active(track) {
                     status.set_track_failing(true);
+                    if !is_chaining {
+                        status.set_failed_track(Some(track));
+                    }
                 }
-                if self
-                    .pending_follow_up
-                    .is_some_and(|(expected, _)| expected == track)
-                {
+                if is_chaining {
                     self.on_track_finished(track, library, status);
                 }
             }
@@ -391,6 +412,7 @@ impl Output {
     fn keep_device(&mut self, status: &Status, library: &Sender<Job>) {
         let now = Instant::now();
         if self.mixer.is_silent() {
+            status.set_device_failing(false);
             let idle = *self.idle_since.get_or_insert(now);
             if now.duration_since(idle) >= IDLE_CLOSE {
                 self.device = None;
@@ -570,8 +592,8 @@ mod tests {
             &library,
             &status,
         );
-        assert!(matches!(jobs.try_recv(), Ok(Job::Warm(warm)) if warm == tail));
         assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == intro));
+        assert!(matches!(jobs.try_recv(), Ok(Job::Warm(warm)) if warm == tail));
 
         let one_shot_clip = Arc::new(Clip::default());
         one_shot_clip.set_trim_start(false);
@@ -702,5 +724,39 @@ mod tests {
         assert!(output.pending.is_none());
         assert_eq!(output.mixer.playing(), Some(resumed));
         assert!(jobs.try_recv().is_err());
+    }
+
+    #[test]
+    fn device_failing_clears_when_silent_or_want_none_and_loading_tracks_pending() {
+        let (library, _jobs) = channel();
+        let status = Status::default();
+        let mut output = offline();
+        let track = Track::from("so2jp2gtVnk");
+
+        status.set_device_failing(true);
+        assert!(status.is_device_failing());
+        output.pump(&status, &library);
+        assert!(!status.is_device_failing());
+
+        output.handle(want(Some(track), 1000, None), &library, &status);
+        assert!(status.is_loading());
+        status.set_device_failing(true);
+        output.handle(want(None, 1000, None), &library, &status);
+        assert!(!status.is_loading());
+        assert!(!status.is_device_failing());
+
+        output.handle(want(Some(track), 1000, None), &library, &status);
+        assert!(status.is_loading());
+        output.handle(Command::Loaded(track, clip()), &library, &status);
+        assert!(!status.is_loading());
+
+        let other = Track::from("M3S5hhvpDDg");
+        output.handle(want(Some(other), 1000, None), &library, &status);
+        assert!(status.is_loading());
+        output.handle(Command::Failed(other), &library, &status);
+        assert!(!status.is_loading());
+        assert!(status.is_track_failing());
+        assert_eq!(status.take_failed_track_id(), Some("M3S5hhvpDDg"));
+        assert_eq!(status.take_failed_track_id(), None);
     }
 }

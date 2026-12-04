@@ -99,6 +99,7 @@ fn party_history_states() -> Vec<(&'static str, PartyPane)> {
         secs: 194,
         is_live: false,
         is_down: true,
+        ..PartyFight::default()
     });
     vec![
         ("after_kill", down.clone()),

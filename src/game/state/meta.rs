@@ -1,4 +1,4 @@
-use super::{BossCutscene, GameState, Mode, SessionOrigin};
+use super::{BossCutscene, GameState, Mode, SessionOrigin, WorldMetaTiming};
 use crate::game::names::{class_id, has_next_phase};
 use crate::game::run::{Run, RunEnd, TargetEntry};
 use crate::relay::proto::{
@@ -43,6 +43,11 @@ impl GameState {
         self.world_version = version;
         self.world_updated = updated_at;
         self.world_label = label;
+        self.world_meta_timing = if self.is_in_ecliptica() {
+            WorldMetaTiming::Settled
+        } else {
+            WorldMetaTiming::Incoming
+        };
         if let Some(run) = self
             .runs
             .last_mut()
@@ -175,14 +180,17 @@ impl GameState {
         self.mode = Mode::Idle;
         self.location = None;
         self.world = None;
-        self.world_version = 0;
-        self.world_updated.clear();
-        self.world_label.clear();
+        if std::mem::take(&mut self.world_meta_timing) != WorldMetaTiming::Incoming {
+            self.world_version = 0;
+            self.world_updated.clear();
+            self.world_label.clear();
+        }
         self.music_cues.is_immobile = false;
     }
 
     pub(crate) fn log_rotated(&mut self) {
         self.pending_world_meta = None;
+        self.world_meta_timing = WorldMetaTiming::Settled;
         self.leave_world(self.last_timestamp);
         self.has_changed = true;
     }
@@ -255,9 +263,9 @@ impl GameState {
 
     pub(super) fn music_fade(&mut self, timestamp: u64, channel: u8) {
         match channel {
-            6 => self.music_cues.fading_out_since = Some(timestamp),
+            6 if self.is_pre_boss() => self.music_cues.fading_out_since = Some(timestamp),
             1 if self.boss.is_some() => {
-                self.music_cues.boss_cutscene = BossCutscene::Death;
+                self.music_cues.boss_cutscene = BossCutscene::Death { since: timestamp };
             }
             3 | 7 if self.boss.is_some() => match self.music_cues.boss_cutscene {
                 BossCutscene::None => {
@@ -275,7 +283,7 @@ impl GameState {
                         has_locked: true,
                     };
                 }
-                BossCutscene::Intro { .. } | BossCutscene::Death => {}
+                BossCutscene::Intro { .. } | BossCutscene::Death { .. } => {}
             },
             _ => {}
         }
@@ -287,7 +295,7 @@ impl GameState {
         self.music_cues.boss_cutscene = if has_intro_cue {
             BossCutscene::Intro {
                 since: timestamp,
-                has_locked: false,
+                has_locked: self.music_cues.is_immobile,
             }
         } else {
             BossCutscene::None
@@ -296,9 +304,7 @@ impl GameState {
 
     pub(super) fn clear_boss_intro(&mut self) {
         self.music_cues.fading_out_since = None;
-        if matches!(self.music_cues.boss_cutscene, BossCutscene::Intro { .. }) {
-            self.music_cues.boss_cutscene = BossCutscene::None;
-        }
+        self.music_cues.boss_cutscene = BossCutscene::None;
     }
 
     pub(super) fn reset_music_cues(&mut self) {

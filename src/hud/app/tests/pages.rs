@@ -495,8 +495,8 @@ fn boss_music_follows_the_fight_and_respects_the_switch() {
     assert_eq!(app.music_track(), Some("_ysPpT7-f4o"));
     assert!(app.set_music_volume(140));
     assert_eq!(app.music_volume, 100);
-    assert!(!app.step_music_volume(true));
-    assert!(app.step_music_volume(false));
+    assert!(!app.music_volume_wheel(WHEEL_DELTA));
+    assert!(app.music_volume_wheel(-WHEEL_DELTA));
     assert_eq!(app.music_volume, 95);
     app.flags.set(Flag::VrcRunning, false);
     app.drive_music();
@@ -524,15 +524,15 @@ fn sound_volume_clamps_steps_and_tracks_slider() {
     assert!(!app.activate(Hit::SoundVolume));
     assert!(app.sound_volume_at(track_left + track_width / 2));
     assert_eq!(app.sound_volume, 50);
-    assert!(app.step_sound_volume(true));
+    assert!(app.sound_volume_wheel(WHEEL_DELTA));
     assert_eq!(app.sound_volume, 55);
-    assert!(app.step_sound_volume(false));
+    assert!(app.sound_volume_wheel(-WHEEL_DELTA));
     assert_eq!(app.sound_volume, 50);
     assert!(app.set_sound_volume(140));
     assert_eq!(app.sound_volume, 100);
-    assert!(!app.step_sound_volume(true));
+    assert!(!app.sound_volume_wheel(WHEEL_DELTA));
     assert!(app.set_sound_volume(0));
-    assert!(!app.step_sound_volume(false));
+    assert!(!app.sound_volume_wheel(-WHEEL_DELTA));
 }
 
 #[test]

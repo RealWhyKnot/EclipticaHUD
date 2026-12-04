@@ -527,7 +527,7 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
         "h-rj8HVW3PQ",
         TrackInfo {
             title: "A Stranger I Remain",
-            artist: "Metal Gear Rising OST",
+            artist: "Jamie Christopherson",
         },
     ),
     (

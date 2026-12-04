@@ -2,23 +2,24 @@
 mod party_meta;
 
 use super::App;
-use super::animation::{FADE_MS, timed};
-use crate::game::state::{GameState, Summary};
+use super::animation::{COPIED_MS, FADE_MS, timed};
+use crate::game::state::GameState;
 use crate::history::{History, PartyRecord};
 use crate::hud::flags::Flag;
 use crate::hud::render::{
-    Environment, PartyFight, PartyHit, PartyPane, PartyView, RunSync, ease_out_cubic, is_tip_ready,
+    DamageMode, Environment, PartyHit, PartyHitOptions, PartyPane, PartyView, RunSync,
+    ease_out_cubic, is_tip_ready,
 };
 use crate::relay::party::{Party, PartyRow};
-use crate::relay::proto::{Member, Room, member_hash, room_hash};
-use crate::relay::{self, Link, PeerRun, Poll, Relay, Want};
-use party_meta::{FightMeta, party_fight, relay_totals};
-use std::time::Instant;
+use crate::relay::proto::{Member, Room, Totals, member_hash, room_hash};
+use crate::relay::{self, Link, PeerRun, Poll, Relay, Snapshot, Want};
+use party_meta::{
+    FightMeta, PeerSync, PostWipe, is_between_phases, is_meaningful_save, party_fight,
+    record_to_pane, relay_totals,
+};
+use std::time::{Duration, Instant};
 
-const PEER_RUN_SECS: u64 = 600;
-const PEER_RUNS: usize = 8;
-const SYNC_WAIT_MS: u128 = 30_000;
-const SYNCED_MS: u128 = 8_000;
+const POST_WIPE_MERGE_MS: u64 = 2_000;
 
 pub(super) struct PartyState {
     table: Party,
@@ -35,12 +36,11 @@ pub(super) struct PartyState {
     meta: FightMeta,
     roster_sequence: Option<u64>,
     saved: Option<PartyRecord>,
+    post_wipe: Option<PostWipe>,
     page: usize,
     pages: Option<usize>,
-    peer_room: Option<Room>,
-    peer_runs: Vec<(u64, Summary)>,
-    sync_since: Option<Instant>,
-    synced_at: Option<Instant>,
+    mode: DamageMode,
+    peer_sync: PeerSync,
     pub(super) relay: &'static dyn Relay,
 }
 
@@ -61,12 +61,11 @@ impl PartyState {
             meta: FightMeta::default(),
             roster_sequence: None,
             saved: None,
+            post_wipe: None,
             page: 0,
             pages: None,
-            peer_room: None,
-            peer_runs: Vec::new(),
-            sync_since: None,
-            synced_at: None,
+            mode: DamageMode::Total,
+            peer_sync: PeerSync::default(),
             relay: &relay::HUB,
         }
     }
@@ -91,18 +90,45 @@ impl PartyState {
     }
 
     fn save(&mut self, database: Option<&mut History>) {
+        if let Some(record) = self.record() {
+            self.save_record(database, record);
+        }
+    }
+
+    fn save_record(&mut self, database: Option<&mut History>, record: PartyRecord) {
         let Some(database) = database else {
             return;
         };
-        let Some(record) = self
-            .record()
-            .filter(|record| self.saved.as_ref() != Some(record))
-        else {
+        if !is_meaningful_save(self.saved.as_ref(), &record) {
             return;
-        };
+        }
         database.save_party(&record);
         self.saved = Some(record);
         self.pages = None;
+    }
+
+    fn table_rows(&self, now: u64, me: Option<&str>) -> Vec<PartyRow> {
+        let mut rows = self.table.view(now);
+        let me = me.unwrap_or("You");
+        for row in rows
+            .iter_mut()
+            .filter(|candidate| candidate.is_local_player)
+        {
+            row.name = me.to_string();
+        }
+        rows
+    }
+
+    fn apply_snapshots(&mut self, snapshots: impl IntoIterator<Item = Snapshot>) {
+        for snapshot in snapshots {
+            if Some(snapshot.room) == self.room_hash {
+                self.table.apply_snapshot(
+                    self.elapsed_millis(snapshot.at),
+                    &snapshot.entries,
+                    self.own,
+                );
+            }
+        }
     }
 
     fn saved_pane(&mut self, database: Option<&History>, live: PartyPane) -> PartyPane {
@@ -122,38 +148,7 @@ impl PartyState {
             self.page = 0;
             return PartyPane { pages, ..live };
         };
-        PartyPane {
-            present_count: record.present_count,
-            fight: Some(PartyFight {
-                name: record.boss,
-                secs: record.secs,
-                is_live: false,
-                is_down: record.is_down,
-            }),
-            rows: record
-                .rows
-                .into_iter()
-                .map(|row| PartyRow {
-                    name: row.name,
-                    is_local_player: row.is_local_player,
-                    is_live: true,
-                    damage: row.dealt,
-                    taken: row.taken,
-                    life: 0,
-                    share: None,
-                    dps: 0,
-                    boss_strike: row.boss_strike,
-                    boss_non_strike: row.boss_non_strike,
-                    max_dealt: row.max_dealt,
-                    flags: row.flags,
-                    class_id: row.class_id,
-                })
-                .collect(),
-            saved: Some(record.at),
-            page: self.page,
-            pages,
-            ..live
-        }
+        record_to_pane(record, &live, self.page, pages)
     }
 
     fn follow_game(&mut self, game_state: &GameState, room: Option<&str>) {
@@ -186,17 +181,23 @@ impl PartyState {
     }
 }
 
+struct PartyCommit {
+    at: Instant,
+    clock: u64,
+    link: Link,
+    is_ready: bool,
+    is_reset: bool,
+}
+
 impl App {
     pub(crate) fn set_party(&mut self, is_on: bool) {
         self.flags.set(Flag::Party, is_on);
         let _ = self.game_state.take_pending_end_totals();
         if !is_on {
             self.party.table.clear();
+            self.party.post_wipe = None;
             self.party.relay.share_run(None, 0);
-            self.party.peer_room = None;
-            self.party.peer_runs.clear();
-            self.party.sync_since = None;
-            self.party.synced_at = None;
+            self.party.peer_sync.reset();
             self.game_state.drop_borrowed();
         }
     }
@@ -225,77 +226,41 @@ impl App {
         relay.share_run(want.as_ref().and_then(|_| self.game_state.summary()), clock);
         let mut poll = relay.poll();
         self.catch_up(want.as_ref(), &std::mem::take(&mut poll.runs), clock);
-        self.party_step(Instant::now(), want.as_ref(), Some(poll))
+        self.party_step_with_end(Instant::now(), want.as_ref(), Some(poll), end_totals)
     }
 
     pub(super) fn catch_up(&mut self, want: Option<&Want>, runs: &[PeerRun], now: u64) {
-        let party = &mut self.party;
-        let room = want.map(Want::room);
-        if party.peer_room != room {
-            party.peer_room = room;
-            party.peer_runs.clear();
-            party.sync_since = None;
-            party.synced_at = None;
-        }
-        let Some(room) = room else {
-            return;
-        };
-        if !self.game_state.should_load_history() {
-            party.sync_since = None;
-        } else if party.sync_since.is_none() {
-            party.sync_since = Some(Instant::now());
-        }
-        for run in runs.iter().filter(|run| run.room == room) {
-            if let Some(summary) = run.summary(now) {
-                if party.peer_runs.len() >= PEER_RUNS {
-                    party.peer_runs.remove(0);
-                }
-                party.peer_runs.push((now, summary));
-            }
-        }
-        let game_state = &mut self.game_state;
-        let mut has_caught_up = false;
-        party.peer_runs.retain(|(at, summary)| {
-            now < at + PEER_RUN_SECS
-                && match game_state.catch_up(summary) {
-                    None => true,
-                    Some(applied) => {
-                        has_caught_up |= applied;
-                        false
-                    }
-                }
-        });
-        if has_caught_up {
-            party.synced_at = Some(Instant::now());
-        }
+        self.party
+            .peer_sync
+            .catch_up(&mut self.game_state, want, runs, now);
     }
 
     pub(super) fn run_sync(&self, at: Instant) -> RunSync {
-        let party = &self.party;
-        let since = |instant: Option<Instant>| {
-            instant.map(|instant| at.saturating_duration_since(instant).as_millis())
-        };
-        if since(party.synced_at).is_some_and(|milliseconds| milliseconds < SYNCED_MS) {
-            return RunSync::Done;
-        }
-        let is_waiting = party.peer_room.is_some()
-            && party.synced_at.is_none()
-            && party.pane.link == Link::Connected
-            && party.table.others() > 0
-            && self.game_state.should_load_history()
-            && since(party.sync_since).is_some_and(|milliseconds| milliseconds < SYNC_WAIT_MS);
-        if is_waiting {
-            RunSync::Waiting
-        } else {
-            RunSync::Idle
-        }
+        self.party.peer_sync.status(
+            at,
+            self.party.pane.link,
+            self.party.table.others(),
+            self.game_state.should_load_history(),
+        )
     }
 
+    #[cfg(test)]
     pub(super) fn party_step(
         &mut self,
         at: Instant,
         want: Option<&Want>,
         poll: Option<Poll>,
+    ) -> bool {
+        let end_totals = self.game_state.take_pending_end_totals();
+        self.party_step_with_end(at, want, poll, end_totals)
+    }
+
+    pub(super) fn party_step_with_end(
+        &mut self,
+        at: Instant,
+        want: Option<&Want>,
+        poll: Option<Poll>,
+        end_totals: Option<Totals>,
     ) -> bool {
         let clock = self.now();
         let game_state = &self.game_state;
@@ -308,11 +273,38 @@ impl App {
         let has_moved = room != party.room.as_deref();
         let is_new_fight = game_state.fight_start != party.fight && game_state.fight_start != 0;
         let has_ended = game_state.fight_start == 0 && party.fight != 0;
-        if has_ended {
+        let (link, session, mut snapshots) = match poll {
+            Some(poll) => (poll.link, poll.session, poll.snapshots),
+            None => (Link::Off, party.session, Vec::new()),
+        };
+        let is_same_room = want.is_some_and(|wanted| room == Some(wanted.location.as_str()));
+        if has_ended && !has_moved {
+            if link == Link::Connected && is_same_room {
+                party.apply_snapshots(snapshots.drain(..));
+            }
+            if let Some(own) = party.own.filter(|_| self.flags.has(Flag::Party))
+                && end_totals.is_some()
+            {
+                party.table.set_own(now, own, end_totals);
+            }
+            if self.flags.has(Flag::Party) {
+                party.live.rows = party.table_rows(now, game_state.me.as_deref());
+            }
             party.close_fight(game_state);
-        }
-        if has_moved || is_new_fight || has_ended {
             party.save(self.archive.database.as_mut());
+            party.post_wipe = PostWipe::from_closed(
+                party.fight,
+                at + Duration::from_millis(POST_WIPE_MERGE_MS),
+                party.progress,
+                party.live.fight.as_ref(),
+                &party.meta,
+            );
+        } else if has_moved || is_new_fight || has_ended {
+            if has_ended {
+                party.close_fight(game_state);
+            }
+            party.save(self.archive.database.as_mut());
+            party.post_wipe = None;
         }
         if has_moved {
             party.table.reset_room();
@@ -327,59 +319,64 @@ impl App {
                 .map(|(location, user)| member_hash(location, user));
         }
         party.follow_game(game_state, room);
-        let (link, session, snapshots) = match poll {
-            Some(poll) => (poll.link, poll.session, poll.snapshots),
-            None => (Link::Off, party.session, Vec::new()),
-        };
         if party.pane.link == Link::Connected
             && (link != Link::Connected || session != party.session)
         {
             party.table.disconnected(now);
         }
         party.session = session;
-        let is_same_room = want.is_some_and(|wanted| room == Some(wanted.location.as_str()));
         if link == Link::Connected && is_same_room {
-            for snapshot in snapshots {
-                if Some(snapshot.room) == party.room_hash {
-                    party.table.apply_snapshot(
-                        party.elapsed_millis(snapshot.at),
-                        &snapshot.entries,
-                        party.own,
-                    );
-                }
-            }
+            party.apply_snapshots(snapshots);
         }
         if let Some(own) = party.own.filter(|_| self.flags.has(Flag::Party)) {
             party
                 .table
                 .set_own(now, own, relay_totals(game_state, clock));
         }
-        let mut rows = if self.flags.has(Flag::Party) {
-            party.table.view(now)
+        self.commit_party_pane(&PartyCommit {
+            at,
+            clock,
+            link,
+            is_ready: want.is_some(),
+            is_reset: has_moved || is_new_fight,
+        })
+    }
+
+    fn commit_party_pane(&mut self, commit: &PartyCommit) -> bool {
+        let game_state = &self.game_state;
+        let party = &mut self.party;
+        let now = party.elapsed_millis(commit.at);
+        let rows = if self.flags.has(Flag::Party) {
+            party.table_rows(now, game_state.me.as_deref())
         } else {
             Vec::new()
         };
-        let me = game_state.me.as_deref().unwrap_or("You");
-        for row in rows
-            .iter_mut()
-            .filter(|candidate| candidate.is_local_player)
-        {
-            row.name = me.to_string();
-        }
         let live = PartyPane {
             is_enabled: self.flags.has(Flag::Party),
-            is_ready: want.is_some(),
-            link,
+            is_ready: commit.is_ready,
+            link: commit.link,
             present_count: if game_state.fight_start != 0 {
                 party.meta.here
             } else {
                 game_state.roster.len()
             },
-            fight: party_fight(game_state, clock),
+            fight: party_fight(game_state, commit.clock),
             rows,
+            mode: party.mode,
             ..PartyPane::default()
         };
-        let is_over = live.fight.as_ref().is_some_and(|fight| !fight.is_live);
+        if party.post_wipe.as_ref().is_some_and(|window| {
+            commit.at > window.until || commit.is_reset || !self.flags.has(Flag::Party)
+        }) {
+            party.post_wipe = None;
+        }
+        if let Some(window) = party.post_wipe.as_ref()
+            && let Some(record) = window.record(&live.rows)
+        {
+            party.save_record(self.archive.database.as_mut(), record);
+        }
+        let is_over = live.fight.as_ref().is_some_and(|fight| !fight.is_live)
+            && !is_between_phases(game_state);
         party.live = live.clone();
         if is_over {
             party.save(self.archive.database.as_mut());
@@ -414,11 +411,17 @@ impl App {
     }
 
     pub(crate) fn party_hit(&self, left: i32, top: i32) -> Option<PartyHit> {
+        let pane = &self.party.pane;
         self.party_window.renderer.party_hit_test(
             left,
             top,
             crate::hud::render::Pointer::Mouse,
-            self.party.pane.pages > 0,
+            PartyHitOptions {
+                has_pager: pane.pages > 0,
+                has_mode: pane.has_boss_totals(),
+                has_copy: !pane.rows.is_empty(),
+                row_count: pane.board().len(),
+            },
         )
     }
 
@@ -461,8 +464,36 @@ impl App {
                 party.pane = pane;
                 has_changed
             }
-            PartyHit::Status | PartyHit::Rank | PartyHit::Board => false,
+            PartyHit::Mode => {
+                let next = match self.party.mode {
+                    DamageMode::Total => DamageMode::Boss,
+                    DamageMode::Boss => DamageMode::Total,
+                };
+                self.party.mode = next;
+                self.party.live.mode = next;
+                self.party.pane.mode = next;
+                true
+            }
+            PartyHit::Copy => {
+                let Some(text) = crate::hud::summary::format_party_summary(&self.party.pane) else {
+                    return false;
+                };
+                if crate::hud::clipboard::copy_text(&text) {
+                    self.party_window.copied_at = Some(Instant::now());
+                    self.party_window.was_copied = true;
+                    true
+                } else {
+                    false
+                }
+            }
+            PartyHit::Status | PartyHit::Rank | PartyHit::Board | PartyHit::Row(_) => false,
         }
+    }
+
+    pub(crate) fn is_party_copied(&self) -> bool {
+        self.party_window
+            .copied_at
+            .is_some_and(|at| at.elapsed().as_millis() < COPIED_MS)
     }
 
     pub(super) fn is_party_vr_shown(&self) -> bool {
@@ -472,12 +503,14 @@ impl App {
     }
 
     pub(crate) fn render_party(&mut self) {
+        let is_copied = self.is_party_copied();
         let view = PartyView {
             pane: &self.party.pane,
             hover: self.party_window.hover,
             pressed: self.party_window.pressed,
             tip: self.party_tip(),
             is_vr: false,
+            is_copied,
         };
         self.party_window.renderer.draw_party(&view);
     }
@@ -489,6 +522,7 @@ impl App {
             pressed: None,
             tip: None,
             is_vr: true,
+            is_copied: false,
         };
         let window = &mut self.party_window;
         window.renderer.draw_party(&view);
@@ -497,14 +531,19 @@ impl App {
 
     pub(super) fn tick_party(&mut self, has_changed: bool) -> (bool, bool) {
         let is_vr_shown = self.is_party_vr_shown();
+        let is_copied = self.is_party_copied();
+        if !is_copied {
+            self.party_window.copied_at = None;
+        }
         let window = &self.party_window;
         let is_tip_pending = window.hover.is_some() && self.party_tip().is_none();
         let fade = timed(window.opened_at, FADE_MS);
         let alpha = crate::numeric::to_u8(ease_out_cubic(fade) * f32::from(self.alpha_byte()));
         let tip = self.party_tip();
         let has_tip_changed = tip != window.last_tip;
+        let has_copied_changed = is_copied != window.was_copied;
         let is_animating = window.is_visible && (fade < 1.0 || is_tip_pending);
-        let should_redraw = has_changed || is_animating || has_tip_changed;
+        let should_redraw = has_changed || is_animating || has_tip_changed || has_copied_changed;
         let should_draw_vr = is_vr_shown && (has_changed || self.party_window.vr_rgba.is_empty());
         if should_draw_vr {
             self.render_party_vr();
@@ -512,6 +551,7 @@ impl App {
         let window = &mut self.party_window;
         window.alpha = alpha;
         window.last_tip = tip;
+        window.was_copied = is_copied;
         let is_visible = window.is_visible;
         if is_visible && (should_redraw || should_draw_vr) {
             self.render_party();

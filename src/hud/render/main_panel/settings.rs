@@ -1,17 +1,20 @@
 use super::super::Renderer;
+use super::super::format::format_cache_size;
 use super::super::frame::Frame;
 use super::super::hit::{DELETE_ARMED, DELETE_BUSY, Hit};
 use super::super::layout::{
     ALPHA_DOWN_HIT, ALPHA_UP_HIT, BOARD_DELETE_HIT, BOARD_HIT, DISCORD_HIT, MARGIN, MAX_ALPHA,
-    MAX_WINDOW, MIN_ALPHA, MIN_SCALE, MIN_WINDOW, MUSIC_HIT, MUSIC_VOLUME_HIT, SCALE_DOWN_HIT,
-    SCALE_UP_HIT, SETTING_VALUE, SETTINGS_CARD, SOUND_HIT, SOUND_VOLUME_HIT, USAGE_HIT,
-    VOLUME_TRACK, VOLUME_VALUE, WINDOW_DOWN_HIT, WINDOW_UP_HIT,
+    MAX_WINDOW, MIN_ALPHA, MIN_SCALE, MIN_WINDOW, MUSIC_CACHE_CLEAR_HIT, MUSIC_CACHE_SIZE,
+    MUSIC_HIT, MUSIC_VOLUME_HIT, SCALE_DOWN_HIT, SCALE_UP_HIT, SETTING_VALUE, SETTINGS_CARD,
+    SOUND_HIT, SOUND_VOLUME_HIT, USAGE_HIT, VOLUME_TRACK, VOLUME_VALUE, VR_HAND_HIT, VR_PLACE_HIT,
+    WINDOW_DOWN_HIT, WINDOW_UP_HIT,
 };
 use super::super::theme::{
-    ACCENT, AMBER, BACKGROUND, CARD, CARD_HIGHLIGHT, DANGER, DIM, EDGE, FONT_BOSS, FONT_LABEL,
-    GLYPH_MINUS, GLYPH_PLUS, INK_OFF, TEXT, mix,
+    ACCENT, AMBER, BACKGROUND, CARD, CARD_HIGHLIGHT, DANGER, DIM, EDGE, FONT_BODY, FONT_BOSS,
+    FONT_LABEL, GLYPH_MINUS, GLYPH_PLUS, INK_OFF, TEXT, mix,
 };
 use crate::hud::flags::Flag;
+use crate::vr::{Hand, Place};
 use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT, DT_VCENTER};
 
 impl Renderer {
@@ -27,6 +30,7 @@ impl Renderer {
             "SOUND VOLUME",
             Hit::SoundVolume,
             frame.sound_volume,
+            frame.flags.has(Flag::Sound),
         );
         self.volume_slider(
             frame,
@@ -34,7 +38,10 @@ impl Renderer {
             "MUSIC VOLUME",
             Hit::MusicVolume,
             frame.music_volume,
+            frame.flags.has(Flag::Music),
         );
+        self.draw_music_cache(frame);
+        self.draw_vr_overlay(frame);
         self.setting_label(BOARD_DELETE_HIT.1, "BOARD KILLS");
         self.delete_button(frame);
     }
@@ -146,7 +153,9 @@ impl Renderer {
         if frame.flags.has(Flag::UsageFailing) {
             self.dot(USAGE_HIT.0 - 16, USAGE_HIT.1 + 8, 8, AMBER);
         }
-        if frame.flags.has(Flag::MusicFailing) {
+        if frame.flags.has(Flag::MusicDeviceFailing) {
+            self.dot(MUSIC_HIT.0 - 16, MUSIC_HIT.1 + 8, 8, DANGER);
+        } else if frame.flags.has(Flag::MusicFailing) {
             self.dot(MUSIC_HIT.0 - 16, MUSIC_HIT.1 + 8, 8, AMBER);
         }
         if frame.flags.has(Flag::Board) && frame.board_status != crate::board::OK {
@@ -192,16 +201,73 @@ impl Renderer {
         );
     }
 
-    fn volume_slider(&self, frame: &Frame, row_y: i32, label: &str, hit: Hit, volume: u8) {
+    fn draw_music_cache(&self, frame: &Frame) {
+        self.setting_label(MUSIC_CACHE_CLEAR_HIT.1, "MUSIC CACHE");
+        let size = format_cache_size(frame.music_cache_bytes);
+        let ink = if frame.music_cache_bytes > 0 {
+            TEXT
+        } else {
+            DIM
+        };
+        self.text_in_bounds(
+            MUSIC_CACHE_SIZE,
+            FONT_BODY,
+            ink,
+            DT_RIGHT | DT_VCENTER,
+            &size,
+        );
+        let is_usable = !frame.flags.has(Flag::PromptOpen) && frame.music_cache_bytes > 0;
+        self.text_button(
+            MUSIC_CACHE_CLEAR_HIT,
+            frame.control(Hit::MusicCacheClear).usable(is_usable),
+            "Clear",
+        );
+    }
+
+    fn draw_vr_overlay(&self, frame: &Frame) {
+        self.setting_label(VR_HAND_HIT.1, "VR OVERLAY");
+        let is_usable = !frame.flags.has(Flag::PromptOpen);
+        let hand_label = match frame.vr_config.hand {
+            Hand::Left => "Left",
+            Hand::Right => "Right",
+        };
+        let place_label = match frame.vr_config.place {
+            Place::Back => "Back",
+            Place::Inside => "Inside",
+            Place::Old => "Old",
+        };
+        self.text_button(
+            VR_HAND_HIT,
+            frame.control(Hit::VrHand).usable(is_usable),
+            hand_label,
+        );
+        self.text_button(
+            VR_PLACE_HIT,
+            frame.control(Hit::VrPlace).usable(is_usable),
+            place_label,
+        );
+    }
+
+    fn volume_slider(
+        &self,
+        frame: &Frame,
+        row_y: i32,
+        label: &str,
+        hit: Hit,
+        volume: u8,
+        is_parent_on: bool,
+    ) {
         self.setting_label(row_y, label);
         let (track_x, track_width) = VOLUME_TRACK;
         let is_usable = !frame.flags.has(Flag::PromptOpen);
         let is_active = is_usable && (frame.hover == Some(hit) || frame.pressed == Some(hit));
         let fraction = f32::from(volume.min(100)) / 100.0;
-        let (fill, knob) = match (is_usable, is_active) {
-            (false, _) => (INK_OFF, INK_OFF),
-            (true, false) => (ACCENT, TEXT),
-            (true, true) => (mix(ACCENT, TEXT, 0.2), TEXT),
+        let (fill, knob, ink) = match (is_usable, is_parent_on, is_active) {
+            (false, _, _) => (INK_OFF, INK_OFF, INK_OFF),
+            (true, false, false) => (INK_OFF, DIM, DIM),
+            (true, false, true) => (mix(INK_OFF, ACCENT, 0.35), mix(DIM, TEXT, 0.25), DIM),
+            (true, true, false) => (ACCENT, TEXT, TEXT),
+            (true, true, true) => (mix(ACCENT, TEXT, 0.2), TEXT, TEXT),
         };
         self.bar_on((track_x, row_y + 9, track_width, 6), fraction, fill, CARD);
         let knob_diameter = if is_active { 16 } else { 14 };
@@ -214,7 +280,6 @@ impl Renderer {
             knob,
         );
         let (value_x, value_width) = VOLUME_VALUE;
-        let ink = if is_usable { TEXT } else { INK_OFF };
         self.text_in_bounds(
             (value_x, row_y, value_width, 24),
             FONT_BOSS,

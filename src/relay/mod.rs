@@ -1,12 +1,16 @@
 pub(crate) mod client;
+mod key;
 pub(crate) mod party;
 pub(crate) mod proto;
 pub(crate) mod sha256;
 
+pub(crate) use key::write_atomic;
+#[cfg(test)]
+pub(crate) use key::{key_from_hex, load_or_make_key};
+
 use crate::game::state::Summary;
 use proto::{Claim, Member, Message, Room, Totals};
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -36,72 +40,7 @@ impl Want {
     }
 
     pub(crate) fn claim(&self) -> Claim {
-        proto::claim_hash(key(), &self.location)
-    }
-}
-
-fn key() -> &'static [u8; 32] {
-    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
-    KEY.get_or_init(|| {
-        if cfg!(test) {
-            [0x42; 32]
-        } else {
-            let path = std::env::var_os("APPDATA")
-                .map(|base| PathBuf::from(base).join("EclipticaHUD").join("relay.key"));
-            load_or_make_key(path.as_deref(), fresh_key)
-        }
-    })
-}
-
-pub(crate) fn load_or_make_key(path: Option<&Path>, fresh: impl FnOnce() -> [u8; 32]) -> [u8; 32] {
-    if let Some(key) = path
-        .and_then(|key_path| std::fs::read_to_string(key_path).ok())
-        .and_then(|text| key_from_hex(&text))
-    {
-        return key;
-    }
-    let key = fresh();
-    if let Some(key_path) = path {
-        if let Some(directory) = key_path.parent() {
-            let _ = std::fs::create_dir_all(directory);
-        }
-        let _ = std::fs::write(key_path, sha256::hex(&key));
-    }
-    key
-}
-
-pub(crate) fn key_from_hex(text: &str) -> Option<[u8; 32]> {
-    let bytes = text.trim().as_bytes();
-    if bytes.len() != 64 || !bytes.iter().all(u8::is_ascii_hexdigit) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (index, pair) in bytes.chunks(2).enumerate() {
-        let pair_text = std::str::from_utf8(pair).ok()?;
-        out[index] = u8::from_str_radix(pair_text, 16).ok()?;
-    }
-    Some(out)
-}
-
-fn fresh_key() -> [u8; 32] {
-    use windows_sys::Win32::Security::Cryptography::{
-        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
-    };
-    let mut key = [0u8; 32];
-    // SAFETY: the buffer pointer and length describe `k`, which outlives the call.
-    let is_ok = unsafe {
-        BCryptGenRandom(
-            std::ptr::null_mut(),
-            key.as_mut_ptr(),
-            crate::numeric::to_u32(key.len()),
-            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-        )
-    } >= 0;
-    if is_ok {
-        key
-    } else {
-        let seed: Vec<u8> = (0..8).flat_map(|_| random().to_le_bytes()).collect();
-        sha256::sha256(&[&seed])
+        proto::claim_hash(key::key(), &self.location)
     }
 }
 

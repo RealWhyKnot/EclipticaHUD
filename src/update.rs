@@ -1,8 +1,9 @@
+use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(crate) const VERSION: &str = match option_env!("EHUD_VERSION") {
     Some(version) => version,
@@ -12,6 +13,10 @@ pub(crate) const REPOSITORY: &str = "RealWhyKnot/EclipticaHUD";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CHECK_RETRY_SECS: [u64; 4] = [10, 60, 300, 900];
 const FETCH_RETRY_SECS: [u64; 3] = [5, 20, 60];
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(30);
+const HASH_TIMEOUT: Duration = Duration::from_secs(60);
+const FETCH_TIMEOUT: Duration = Duration::from_secs(615);
+const POLL_STEP: Duration = Duration::from_millis(25);
 
 pub(crate) struct UpdateInfo {
     pub tag: String,
@@ -158,12 +163,12 @@ fn check() -> Result<Option<UpdateInfo>, ()> {
 }
 
 fn fetch(info: &UpdateInfo, temporary_path: &Path) -> Result<(), ()> {
-    let fetched = system_command("curl.exe")
+    let mut command = system_command("curl.exe");
+    command
         .args(["-fsL", "--max-time", "600", "-o"])
         .arg(temporary_path)
-        .arg(&info.url)
-        .status()
-        .is_ok_and(|exit_status| exit_status.success());
+        .arg(&info.url);
+    let fetched = status_with_timeout(&mut command, FETCH_TIMEOUT);
     if fetched && sha256(temporary_path).as_deref() == Some(&info.digest.to_ascii_lowercase()) {
         return Ok(());
     }
@@ -206,25 +211,67 @@ pub(crate) fn system_command(exe: &str) -> Command {
     command
 }
 
-fn run_capture(exe: &str, args: &[&str]) -> Option<String> {
-    let out = system_command(exe).args(args).output().ok()?;
-    if !out.status.success() {
+fn wait_with_timeout(
+    child: &mut std::process::Child,
+    timeout: Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL_STEP),
+            Ok(None) | Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+fn status_with_timeout(command: &mut Command, timeout: Duration) -> bool {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    wait_with_timeout(&mut child, timeout).is_some_and(|status| status.success())
+}
+
+fn capture_with_timeout(command: &mut Command, timeout: Duration) -> Option<String> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let status = wait_with_timeout(&mut child, timeout);
+    let bytes = reader.join().ok()?;
+    let exit_status = status?;
+    if !exit_status.success() {
         return None;
     }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn run_capture(exe: &str, args: &[&str]) -> Option<String> {
+    let mut command = system_command(exe);
+    command.args(args);
+    capture_with_timeout(&mut command, CAPTURE_TIMEOUT)
 }
 
 fn sha256(path: &Path) -> Option<String> {
-    let out = system_command("certutil.exe")
-        .arg("-hashfile")
-        .arg(path)
-        .arg("SHA256")
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&out.stdout)
+    let mut command = system_command("certutil.exe");
+    command.arg("-hashfile").arg(path).arg("SHA256");
+    let stdout = capture_with_timeout(&mut command, HASH_TIMEOUT)?;
+    stdout
         .split_whitespace()
         .find(|token| {
             token.len() == 64 && token.chars().all(|character| character.is_ascii_hexdigit())
@@ -404,5 +451,40 @@ mod tests {
             "\"browser_download_url\":\"https://x/e.exe\"}]}"
         );
         assert_eq!(pick_executable_asset(body), None);
+    }
+
+    #[test]
+    fn capture_with_timeout_returns_stdout_and_kills_slow_child() {
+        let mut fast = system_command("cmd.exe");
+        fast.args(["/C", "echo", "ready"]);
+        let output = capture_with_timeout(&mut fast, Duration::from_secs(5)).expect("fast command");
+        assert_eq!(output.trim(), "ready");
+
+        let mut failing = system_command("cmd.exe");
+        failing.args(["/C", "exit", "1"]);
+        assert_eq!(
+            capture_with_timeout(&mut failing, Duration::from_secs(5)),
+            None
+        );
+
+        let started = Instant::now();
+        let mut slow = system_command("ping.exe");
+        slow.args(["-n", "10", "127.0.0.1"]);
+        assert_eq!(
+            capture_with_timeout(&mut slow, Duration::from_millis(150)),
+            None
+        );
+        assert!(started.elapsed() < Duration::from_secs(3));
+
+        let mut ok_status = system_command("cmd.exe");
+        ok_status.args(["/C", "exit", "0"]);
+        assert!(status_with_timeout(&mut ok_status, Duration::from_secs(5)));
+
+        let mut slow_status = system_command("ping.exe");
+        slow_status.args(["-n", "10", "127.0.0.1"]);
+        assert!(!status_with_timeout(
+            &mut slow_status,
+            Duration::from_millis(150)
+        ));
     }
 }

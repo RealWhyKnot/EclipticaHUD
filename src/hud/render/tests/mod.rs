@@ -67,6 +67,10 @@ pub(super) fn frame() -> Frame {
         split_top: 0,
         sync: RunSync::Idle,
         music_track: None,
+        music_cache_bytes: 0,
+        vr_config: crate::vr::VrConfig::default(),
+        fight_strike: 0,
+        fight_non_strike: 0,
     }
 }
 
@@ -111,6 +115,9 @@ fn is_settings_hit(hit: Hit) -> bool {
             | Hit::SoundVolume
             | Hit::Music
             | Hit::MusicVolume
+            | Hit::MusicCacheClear
+            | Hit::VrHand
+            | Hit::VrPlace
             | Hit::Discord
             | Hit::Usage
             | Hit::Board
@@ -159,6 +166,7 @@ fn tip_context() -> TooltipContext {
         board_status: 0,
         board_delete: 0,
         music_track: None,
+        music_cache_bytes: 0,
     }
 }
 
@@ -264,6 +272,7 @@ pub(super) fn pane(rows: Vec<PartyRow>) -> PartyPane {
             secs: 83,
             is_live: true,
             is_down: false,
+            ..PartyFight::default()
         }),
         rows,
         ..PartyPane::default()

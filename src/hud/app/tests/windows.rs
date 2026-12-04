@@ -408,3 +408,87 @@ fn navigation() {
     assert!(!app.is_hit_enabled(Hit::Info(Info::LastHit)));
     assert!(app.is_hit_enabled(Hit::Info(Info::Result)));
 }
+
+#[test]
+fn volume_wheel_accumulates_wheel_delta_sub_detents() {
+    let mut app = headless();
+    assert_eq!(app.sound_volume, 100);
+    assert!(!app.sound_volume_wheel(-40));
+    assert_eq!(app.sound_volume, 100);
+    assert!(!app.sound_volume_wheel(-40));
+    assert_eq!(app.sound_volume, 100);
+    assert!(app.sound_volume_wheel(-40));
+    assert_eq!(app.sound_volume, 95);
+    assert!(!app.sound_volume_wheel(60));
+    assert!(!app.sound_volume_wheel(-60));
+    assert_eq!(app.sound_volume, 95);
+    assert!(app.sound_volume_wheel(240));
+    assert_eq!(app.sound_volume, 100);
+    assert!(!app.sound_volume_wheel(120));
+
+    app.set_music_volume(50);
+    assert!(!app.music_volume_wheel(60));
+    assert_eq!(app.music_volume, 50);
+    assert!(app.music_volume_wheel(60));
+    assert_eq!(app.music_volume, 55);
+    assert!(app.music_volume_wheel(-240));
+    assert_eq!(app.music_volume, 45);
+}
+
+#[test]
+fn music_mute_and_settings_vr_and_cache_controls_work() {
+    let mut app = headless();
+    app.watch.path = Some(std::path::PathBuf::from("output_log.txt"));
+    app.set_music(true);
+    let height = app.logical_height();
+    assert!(app.is_hit_enabled(Hit::MusicMute));
+    assert!(!app.flags.has(Flag::MusicMuted));
+    assert!(app.activate(Hit::MusicMute));
+    assert!(app.flags.has(Flag::Music));
+    assert!(app.flags.has(Flag::MusicMuted));
+    assert_eq!(app.logical_height(), height);
+    assert!(app.activate(Hit::MusicMute));
+    assert!(!app.flags.has(Flag::MusicMuted));
+
+    app.activate(Hit::Settings);
+    assert!(!app.is_hit_enabled(Hit::MusicCacheClear));
+    assert!(!app.activate(Hit::MusicCacheClear));
+    assert_eq!(
+        app.hover_hit(
+            crate::hud::render::MUSIC_CACHE_CLEAR_HIT.0 + 4,
+            crate::hud::render::MUSIC_CACHE_CLEAR_HIT.1 + BODY_OFFSET_Y + 4
+        ),
+        Some(Hit::MusicCacheClear)
+    );
+
+    assert_eq!(
+        app.vr_config(),
+        crate::vr::VrConfig {
+            hand: crate::vr::Hand::Left,
+            place: crate::vr::Place::Back,
+        }
+    );
+    assert!(app.is_hit_enabled(Hit::VrHand));
+    assert!(app.is_hit_enabled(Hit::VrPlace));
+    assert!(app.activate(Hit::VrHand));
+    assert_eq!(app.vr_config().hand, crate::vr::Hand::Right);
+    assert!(app.activate(Hit::VrHand));
+    assert_eq!(app.vr_config().hand, crate::vr::Hand::Left);
+    assert!(app.activate(Hit::VrPlace));
+    assert_eq!(app.vr_config().place, crate::vr::Place::Inside);
+    assert!(app.activate(Hit::VrPlace));
+    assert_eq!(app.vr_config().place, crate::vr::Place::Old);
+    assert!(app.activate(Hit::VrPlace));
+    assert_eq!(app.vr_config().place, crate::vr::Place::Back);
+}
+
+#[test]
+fn party_mode_toggle_and_copy_feedback_work() {
+    let mut app = headless();
+    assert!(!app.is_party_copied());
+    assert!(!app.party_activate(crate::hud::render::PartyHit::Copy));
+    assert!(app.party_activate(crate::hud::render::PartyHit::Mode));
+    assert_eq!(app.party.pane().mode, crate::hud::render::DamageMode::Boss);
+    assert!(app.party_activate(crate::hud::render::PartyHit::Mode));
+    assert_eq!(app.party.pane().mode, crate::hud::render::DamageMode::Total);
+}

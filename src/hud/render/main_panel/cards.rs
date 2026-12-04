@@ -9,9 +9,7 @@ use super::super::layout::{
 use super::super::theme::{
     AMBER, CARD, DANGER, DIM, FONT_BODY, FONT_TINY, TEXT, ease_out_cubic, mix,
 };
-use super::{
-    DASH, Live, LiveTaken, MISSED_FROM, average_hit, format_deaths, live_kind, or_dash, or_none,
-};
+use super::{DASH, Live, LiveTaken, MISSED_FROM, average_hit, live_kind, or_dash, or_none};
 use crate::game::names::boss_name;
 use crate::game::run::{FightGroup, merge_tallies};
 use crate::game::source::describe_source;
@@ -49,18 +47,22 @@ impl Renderer {
             self.statistic(192, 2, "TIME", &format_duration(duration), AMBER);
             match group.kill {
                 Some((strike, other)) => {
-                    let line = format!(
-                        "{}  {} strike + {} other",
+                    self.draw_strike_breakdown(
+                        line_y,
                         if group.last.is_lost { "dealt" } else { "kill" },
-                        group_digits(strike),
-                        group_digits(other)
+                        strike,
+                        other,
                     );
-                    self.text(
-                        (MARGIN + 12, line_y, CONTENT_WIDTH - 24),
-                        FONT_BODY,
-                        TEXT,
-                        DT_LEFT,
-                        &line,
+                }
+                None if !group.is_stage()
+                    && group.last.is_lost
+                    && (frame.fight_strike > 0 || frame.fight_non_strike > 0) =>
+                {
+                    self.draw_strike_breakdown(
+                        line_y,
+                        "wipe",
+                        frame.fight_strike,
+                        frame.fight_non_strike,
                     );
                 }
                 None => {
@@ -77,7 +79,7 @@ impl Renderer {
                     );
                 }
             }
-        } else if let Some(run) = frame.view_run.map(|index| &game_state.runs[index]) {
+        } else if let Some(run) = frame.view_run.and_then(|index| game_state.runs.get(index)) {
             let active = run.active_secs(run.end_timestamp.unwrap_or(now));
             self.statistic(192, 0, "DMG", &group_digits(run.damage()), AMBER);
             self.statistic(
@@ -116,7 +118,13 @@ impl Renderer {
         let taken = LiveTaken::of(frame, game_state);
         self.statistic(stat_y, 0, &taken.first_label, &taken.first_value, DANGER);
         self.statistic(stat_y, 1, taken.second_label, &taken.second_value, DANGER);
-        self.statistic(stat_y, 2, taken.third_label, &taken.third_value, DANGER);
+        self.statistic(
+            stat_y,
+            2,
+            taken.third_label,
+            &taken.third_value,
+            taken.third_color,
+        );
         self.card_graph(frame, game_state, history, top + 54, true);
         match game_state.taken.back().filter(|_| !frame.is_empty()) {
             Some(last) => {
@@ -198,29 +206,28 @@ impl Renderer {
         self.statistic(192, 0, first_label, &first_value, AMBER);
         self.statistic(192, 1, second_label, &second_value, AMBER);
         self.statistic(192, 2, third_label, &third_value, AMBER);
-        match game_state.last_kill_total().filter(|_| !frame.is_empty()) {
-            Some((boss, strike, other)) => {
-                let line = format!(
-                    "last kill  {}   {} strike + {} other",
-                    boss_name(&boss),
-                    group_digits(strike),
-                    group_digits(other)
-                );
-                self.text(
-                    (MARGIN + 12, line_y, CONTENT_WIDTH - 24),
-                    FONT_BODY,
-                    TEXT,
-                    DT_LEFT,
-                    &line,
-                );
-            }
-            None => self.text(
+        let (live_strike, live_other) = if frame.fight_strike > 0 || frame.fight_non_strike > 0 {
+            (frame.fight_strike, frame.fight_non_strike)
+        } else {
+            (game_state.fight_strike, game_state.fight_non_strike)
+        };
+        if !frame.is_empty() && matches!(kind, Live::Fight) && (live_strike > 0 || live_other > 0) {
+            self.draw_strike_breakdown(line_y, "live", live_strike, live_other);
+        } else if let Some((boss, strike, other)) =
+            game_state.last_kill_total().filter(|_| !frame.is_empty())
+        {
+            let prefix = format!("last kill  {}", boss_name(&boss));
+            self.draw_strike_breakdown(line_y, &prefix, strike, other);
+        } else if !frame.is_empty() && (frame.fight_strike > 0 || frame.fight_non_strike > 0) {
+            self.draw_strike_breakdown(line_y, "wipe", frame.fight_strike, frame.fight_non_strike);
+        } else {
+            self.text(
                 (MARGIN + 12, line_y, CONTENT_WIDTH - 24),
                 FONT_BODY,
                 DIM,
                 DT_LEFT,
                 "no kills yet",
-            ),
+            );
         }
     }
 
@@ -264,8 +271,13 @@ impl Renderer {
             );
             self.statistic(stat_y, 2, "HITS", &group.hits.to_string(), DANGER);
             self.card_graph(frame, game_state, history, top + 54, true);
-            let deaths: u32 = group.fights.iter().map(|fight| fight.deaths).sum();
-            self.deaths_line(line_y, deaths);
+            let max_dealt = group
+                .fights
+                .iter()
+                .map(|fight| fight.max_dealt)
+                .max()
+                .unwrap_or(0);
+            self.history_highlight_line(line_y, max_dealt, group.kill);
             let big = group
                 .fights
                 .iter()
@@ -276,7 +288,7 @@ impl Renderer {
             self.small_statistic(small_y, 1, "AVG HIT", &average_hit(group.taken, group.hits));
             let attacks = merge_tallies(group.fights.iter().map(|fight| fight.attacks.as_slice()));
             self.breakdown(list_y, &attacks, None, "nothing hit you");
-        } else if let Some(run) = frame.view_run.map(|index| &game_state.runs[index]) {
+        } else if let Some(run) = frame.view_run.and_then(|index| game_state.runs.get(index)) {
             let active = run.active_secs(run.end_timestamp.unwrap_or(now)).max(1);
             self.statistic(stat_y, 0, "TAKEN", &group_digits(run.taken()), DANGER);
             self.statistic(
@@ -287,7 +299,14 @@ impl Renderer {
                 DANGER,
             );
             self.statistic(stat_y, 2, "HITS", &run.hit_count().to_string(), DANGER);
-            self.deaths_line(line_y, run.deaths);
+            let max_dealt = run
+                .fights
+                .iter()
+                .map(|fight| fight.max_dealt)
+                .chain(run.stages.iter().map(|stage| stage.max_dealt))
+                .max()
+                .unwrap_or(0);
+            self.history_highlight_line(line_y, max_dealt, None);
             self.small_statistic(small_y, 0, "BIGGEST HIT", &or_none(run.max_hit()));
             self.small_statistic(
                 small_y,
@@ -307,22 +326,30 @@ impl Renderer {
         }
     }
 
-    fn deaths_line(&self, top: i32, deaths: u32) {
-        match deaths {
-            0 => self.text(
-                (MARGIN + 12, top, CONTENT_WIDTH - 24),
-                FONT_BODY,
-                DIM,
-                DT_LEFT,
-                "no deaths",
-            ),
-            count => self.text(
-                (MARGIN + 12, top, CONTENT_WIDTH - 24),
-                FONT_BODY,
+    fn history_highlight_line(&self, top: i32, max_dealt: u32, kill: Option<(u64, u64)>) {
+        let strike_share = kill.and_then(|(strike, other)| {
+            let total = strike.saturating_add(other);
+            (total > 0)
+                .then(|| (u128::from(strike) * 100 + u128::from(total) / 2) / u128::from(total))
+        });
+        let (text, color) = match (max_dealt > 0, strike_share) {
+            (true, Some(percent)) => (
+                format!(
+                    "max {}   {percent}% strike",
+                    group_digits(u64::from(max_dealt))
+                ),
                 TEXT,
-                DT_LEFT,
-                &format_deaths(count),
             ),
-        }
+            (true, None) => (format!("max {}", group_digits(u64::from(max_dealt))), TEXT),
+            (false, Some(percent)) => (format!("{percent}% strike"), DIM),
+            (false, None) => return,
+        };
+        self.text(
+            (MARGIN + 12, top, CONTENT_WIDTH - 24),
+            FONT_BODY,
+            color,
+            DT_LEFT,
+            &text,
+        );
     }
 }

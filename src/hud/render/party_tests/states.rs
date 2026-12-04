@@ -222,46 +222,75 @@ fn off_explainer_fits_its_card() {
     }
 }
 
+fn assert_settings_labels_fit(renderer: &Renderer, dpi: u32) {
+    let label_width = renderer.device_pixels(SCALE_DOWN_HIT.0 - MARGIN - 20);
+    for label in [
+        "SIZE",
+        "OPACITY",
+        "STAT WINDOW",
+        "AGGRO SOUND",
+        "SOUND VOLUME",
+        "OLD MUSIC",
+        "MUSIC VOLUME",
+        "MUSIC CACHE",
+        "VR OVERLAY",
+        "DISCORD STATUS",
+        "SHARE FIGHT DATA",
+        "LEADERBOARD",
+        "BOARD KILLS",
+    ] {
+        assert!(
+            renderer.text_width(FONT_LABEL, label) <= label_width,
+            "{label} at {dpi}"
+        );
+    }
+    for value in ["200%", "100%", "30 s"] {
+        assert!(
+            renderer.text_width(FONT_BOSS, value) <= renderer.device_pixels(SETTING_VALUE.1),
+            "{value} at {dpi}"
+        );
+    }
+    assert!(
+        renderer.text_width(FONT_BOSS, "100%") <= renderer.device_pixels(VOLUME_VALUE.1),
+        "volume 100% at {dpi}"
+    );
+    for word in ["On", "Off"] {
+        assert!(
+            renderer.text_width(FONT_LABEL, word) + renderer.device_pixels(16)
+                <= renderer.device_pixels(SOUND_HIT.2)
+        );
+    }
+    assert!(
+        renderer.text_width(FONT_BODY, "999.9 MB") <= renderer.device_pixels(MUSIC_CACHE_SIZE.2),
+        "cache size at {dpi}"
+    );
+    assert!(
+        renderer.text_width(FONT_LABEL, "Clear") + renderer.device_pixels(12)
+            <= renderer.device_pixels(MUSIC_CACHE_CLEAR_HIT.2),
+        "clear button at {dpi}"
+    );
+    for word in ["Left", "Right"] {
+        assert!(
+            renderer.text_width(FONT_LABEL, word) + renderer.device_pixels(12)
+                <= renderer.device_pixels(VR_HAND_HIT.2),
+            "{word} at {dpi}"
+        );
+    }
+    for word in ["Back", "Inside", "Old"] {
+        assert!(
+            renderer.text_width(FONT_LABEL, word) + renderer.device_pixels(12)
+                <= renderer.device_pixels(VR_PLACE_HIT.2),
+            "{word} at {dpi}"
+        );
+    }
+}
+
 #[test]
 fn settings_rows_fit_their_labels() {
     let game_state = GameState::default();
     for dpi in DPIS {
         let mut renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-        let label_width = renderer.device_pixels(SCALE_DOWN_HIT.0 - MARGIN - 20);
-        for label in [
-            "SIZE",
-            "OPACITY",
-            "STAT WINDOW",
-            "AGGRO SOUND",
-            "SOUND VOLUME",
-            "OLD MUSIC",
-            "MUSIC VOLUME",
-            "DISCORD STATUS",
-            "SHARE FIGHT DATA",
-            "LEADERBOARD",
-            "BOARD KILLS",
-        ] {
-            assert!(
-                renderer.text_width(FONT_LABEL, label) <= label_width,
-                "{label} at {dpi}"
-            );
-        }
-        for value in ["200%", "100%", "30 s"] {
-            assert!(
-                renderer.text_width(FONT_BOSS, value) <= renderer.device_pixels(SETTING_VALUE.1),
-                "{value} at {dpi}"
-            );
-        }
-        assert!(
-            renderer.text_width(FONT_BOSS, "100%") <= renderer.device_pixels(VOLUME_VALUE.1),
-            "volume 100% at {dpi}"
-        );
-        for word in ["On", "Off"] {
-            assert!(
-                renderer.text_width(FONT_LABEL, word) + renderer.device_pixels(16)
-                    <= renderer.device_pixels(SOUND_HIT.2)
-            );
-        }
+        assert_settings_labels_fit(&renderer, dpi);
         renderer.draw_main(
             &game_state,
             &Frame {
@@ -433,6 +462,7 @@ fn empty_board_messages_fit_and_name_the_fight() {
         secs: 83,
         is_live,
         is_down: !is_live,
+        ..PartyFight::default()
     };
     let mut pane = base(Link::Connected, true);
     assert_eq!(pane.board_head(), "BOSS DAMAGE");

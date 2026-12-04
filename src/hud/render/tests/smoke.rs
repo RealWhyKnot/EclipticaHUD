@@ -475,7 +475,7 @@ fn draw_log_smoke() {
 }
 
 #[test]
-fn music_strip_tooltips_and_titles_fit() {
+fn music_strip_tooltips() {
     let context = tip_context();
     let playing = TooltipContext {
         flags: context.flags.with(Flag::Music, true),
@@ -502,6 +502,44 @@ fn music_strip_tooltips_and_titles_fit() {
         Hit::Info(Info::MusicTrack).tip(failing),
         "Can't play this track; the HUD keeps trying"
     );
+    let device_failing = TooltipContext {
+        flags: playing.flags.with(Flag::MusicDeviceFailing, true),
+        ..playing
+    };
+    assert!(
+        Hit::Info(Info::MusicTrack)
+            .tip(device_failing)
+            .contains("Audio")
+    );
+    let muted = TooltipContext {
+        flags: playing.flags.with(Flag::MusicMuted, true),
+        ..playing
+    };
+    assert!(Hit::MusicMute.tip(playing).starts_with("Mute"));
+    assert!(Hit::MusicMute.tip(muted).starts_with("Unmute"));
+    assert!(Hit::Info(Info::MusicTrack).tip(muted).contains("muted"));
+    assert!(Hit::MusicCacheClear.tip(playing).contains("empty"));
+    assert!(
+        Hit::MusicCacheClear
+            .tip(TooltipContext {
+                music_cache_bytes: 1024,
+                ..playing
+            })
+            .starts_with("Delete")
+    );
+    for hit in [
+        Hit::MusicMute,
+        Hit::MusicCacheClear,
+        Hit::VrHand,
+        Hit::VrPlace,
+    ] {
+        let tip = hit.tip(playing);
+        assert!(
+            !tip.is_empty() && tip.chars().count() <= 70,
+            "{hit:?}: {tip}"
+        );
+        assert!(!tip.contains(['\u{2013}', '\u{2014}']), "{hit:?}: {tip}");
+    }
 
     let silent = TooltipContext {
         flags: context.flags.with(Flag::Music, true),
@@ -513,7 +551,10 @@ fn music_strip_tooltips_and_titles_fit() {
         "No old music plays in this zone"
     );
     assert_eq!(Hit::MusicSkip.tip(silent), "No track to skip");
+}
 
+#[test]
+fn music_strip_titles_fit() {
     let game_state = smoke_game_state();
     let (strip_x, strip_y, strip_width, strip_height) = MUSIC_STRIP_BOUNDS;
     for dpi in [48, 96] {
@@ -541,7 +582,7 @@ fn music_strip_tooltips_and_titles_fit() {
             let text_pixels = (renderer.device_pixels(strip_y + 2)
                 ..renderer.device_pixels(strip_y + strip_height - 2))
                 .flat_map(|pixel_y| {
-                    (renderer.device_pixels(strip_x + 36)..renderer.device_pixels(MUSIC_SKIP_HIT.0))
+                    (renderer.device_pixels(strip_x + 36)..renderer.device_pixels(MUSIC_MUTE_HIT.0))
                         .map(move |pixel_x| (pixel_x, pixel_y))
                 })
                 .filter(|&(pixel_x, pixel_y)| pixel_at(&renderer, pixel_x, pixel_y) != CARD)

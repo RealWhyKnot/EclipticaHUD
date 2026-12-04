@@ -94,6 +94,9 @@ fn settings_hits_sit_inside_the_settings_card() {
         (Hit::SoundVolume.bounds(), Hit::SoundVolume),
         (Hit::Music.bounds(), Hit::Music),
         (Hit::MusicVolume.bounds(), Hit::MusicVolume),
+        (Hit::MusicCacheClear.bounds(), Hit::MusicCacheClear),
+        (Hit::VrHand.bounds(), Hit::VrHand),
+        (Hit::VrPlace.bounds(), Hit::VrPlace),
         (Hit::Discord.bounds(), Hit::Discord),
         (Hit::Usage.bounds(), Hit::Usage),
         (Hit::Board.bounds(), Hit::Board),
@@ -117,6 +120,10 @@ fn settings_hits_sit_inside_the_settings_card() {
             "{hit:?}"
         );
     }
+    assert!(SETTINGS_CARD.1 + BODY_OFFSET_Y + SETTINGS_CARD.3 + 10 <= footer_top(false));
+    assert!(SETTINGS_CARD.1 + BODY_OFFSET_Y + SETTINGS_CARD.3 + 10 <= MUSIC_STRIP_TOP);
+    assert!(VR_HAND_HIT.0 + VR_HAND_HIT.2 + 4 <= VR_PLACE_HIT.0);
+    assert!(MUSIC_CACHE_SIZE.0 + MUSIC_CACHE_SIZE.2 + 4 <= MUSIC_CACHE_CLEAR_HIT.0);
 }
 
 #[test]
@@ -183,6 +190,16 @@ fn music_strip_and_shifted_footer_hits() {
     );
 
     let on_renderer = Renderer::for_main(96, true);
+    assert_eq!(MUSIC_MUTE_HIT.0, 274);
+    assert_eq!(MUSIC_MUTE_HIT.0 + MUSIC_MUTE_HIT.2 + 4, MUSIC_SKIP_HIT.0);
+    assert_eq!(
+        MUSIC_TRACK_BOUNDS.0 + MUSIC_TRACK_BOUNDS.2,
+        MUSIC_MUTE_HIT.0
+    );
+    assert_eq!(
+        on_renderer.hit_test(MUSIC_MUTE_HIT.0 + 4, MUSIC_MUTE_HIT.1 + 4),
+        Some(Hit::MusicMute)
+    );
     assert_eq!(
         on_renderer.hit_test(MUSIC_SKIP_HIT.0 + 4, MUSIC_SKIP_HIT.1 + 4),
         Some(Hit::MusicSkip)
@@ -208,4 +225,69 @@ fn music_strip_and_shifted_footer_hits() {
         on_renderer.hit_test(315, shifted_footer + 10),
         Some(Hit::Update)
     );
+}
+
+#[test]
+fn usage_ask_disables_titlebar_settings_gear() {
+    let game_state = GameState::default();
+    let mut renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    let ask_frame = Frame {
+        flags: frame().flags.with(Flag::UsageAsk, true),
+        hover: None,
+        ..frame()
+    };
+    renderer.draw_main(&game_state, &ask_frame);
+    let (button_x, button_y, _, button_height) = SETTINGS_BUTTON;
+    assert_eq!(
+        pixel_at(&renderer, button_x, button_y + button_height / 2),
+        BACKGROUND
+    );
+}
+
+#[test]
+fn volume_sliders_dim_when_parent_toggle_is_off() {
+    let game_state = GameState::default();
+    let mut on_renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    let mut off_renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    let on_frame = Frame {
+        flags: frame()
+            .flags
+            .with(Flag::SettingsOpen, true)
+            .with(Flag::Sound, true)
+            .with(Flag::Music, true),
+        sound_volume: 60,
+        music_volume: 60,
+        hover: None,
+        ..frame()
+    };
+    let off_frame = Frame {
+        flags: frame()
+            .flags
+            .with(Flag::SettingsOpen, true)
+            .with(Flag::Sound, false)
+            .with(Flag::Music, false),
+        sound_volume: 60,
+        music_volume: 60,
+        hover: None,
+        ..frame()
+    };
+    on_renderer.draw_main(&game_state, &on_frame);
+    off_renderer.draw_main(&game_state, &off_frame);
+    let track_x = VOLUME_TRACK.0 + 10;
+    let sound_y = SOUND_VOLUME_HIT.1 + BODY_OFFSET_Y + 12;
+    let music_y = MUSIC_VOLUME_HIT.1 + BODY_OFFSET_Y + 12;
+    assert_eq!(pixel_at(&on_renderer, track_x, sound_y), ACCENT);
+    assert_eq!(pixel_at(&off_renderer, track_x, sound_y), INK_OFF);
+    assert_eq!(pixel_at(&on_renderer, track_x, music_y), ACCENT);
+    assert_eq!(pixel_at(&off_renderer, track_x, music_y), INK_OFF);
+}
+
+#[test]
+fn live_strike_breakdown_renders_during_combat() {
+    let (game_state, now) = fight_log(15, false);
+    assert!(game_state.fight_strike > 0);
+    let mut renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    renderer.draw_main(&game_state, &Frame { now, ..frame() });
+    let bar_y = 288 + BODY_OFFSET_Y + 21;
+    assert_eq!(pixel_at(&renderer, MARGIN + 20, bar_y), AMBER);
 }

@@ -5,12 +5,9 @@ pub(super) fn data_file(name: &str) -> Option<PathBuf> {
     Some(PathBuf::from(base).join("EclipticaHUD").join(name))
 }
 
-pub(super) fn write_data(name: &str, text: String) {
+pub(super) fn write_data(name: &str, text: &str) {
     if let Some(path) = data_file(name) {
-        if let Some(directory) = path.parent() {
-            let _ = std::fs::create_dir_all(directory);
-        }
-        let _ = std::fs::write(path, text);
+        let _ = crate::relay::write_atomic(&path, text.as_bytes());
     }
 }
 
@@ -23,7 +20,7 @@ pub(super) fn is_sound_on_in(text: &str) -> bool {
 }
 
 fn save_flag(name: &str, is_on: bool) {
-    write_data(name, if is_on { "1" } else { "0" }.to_string());
+    write_data(name, if is_on { "1" } else { "0" });
 }
 
 pub(super) fn load_sound() -> bool {
@@ -90,7 +87,7 @@ pub(super) fn save_board(is_on: bool) {
         (false, true) => "2",
         (true, true) => "3",
     };
-    write_data("board.txt", state.to_string());
+    write_data("board.txt", state);
 }
 
 pub(super) fn board_forgotten() {
@@ -103,7 +100,7 @@ pub(super) fn board_key() -> String {
         return saved.trim().to_ascii_lowercase();
     }
     let key = crate::board::new_key();
-    write_data("board-key.txt", key.clone());
+    write_data("board-key.txt", &key);
     key
 }
 
@@ -128,7 +125,7 @@ pub(super) fn scale_from(text: &str) -> f32 {
 pub(super) fn save_scale(scale: f32) {
     write_data(
         "scale.txt",
-        crate::numeric::to_i32((scale * 100.0).round()).to_string(),
+        &crate::numeric::to_i32((scale * 100.0).round()).to_string(),
     );
 }
 
@@ -139,7 +136,7 @@ pub(super) fn alpha_from(text: &str) -> u8 {
 }
 
 pub(super) fn save_alpha(alpha: u8) {
-    write_data("alpha.txt", alpha.to_string());
+    write_data("alpha.txt", &alpha.to_string());
 }
 
 pub(super) fn window_from(text: &str) -> u64 {
@@ -151,7 +148,7 @@ pub(super) fn window_from(text: &str) -> u64 {
 }
 
 pub(super) fn save_window(window: u64) {
-    write_data("window.txt", window.to_string());
+    write_data("window.txt", &window.to_string());
 }
 
 pub(super) fn is_music_on_in(text: &str) -> bool {
@@ -185,7 +182,7 @@ pub(super) fn load_music_volume() -> u8 {
 }
 
 pub(super) fn save_music_volume(volume: u8) {
-    write_data("music-volume.txt", volume_text(volume));
+    write_data("music-volume.txt", &volume_text(volume));
 }
 
 pub(super) fn load_sound_volume() -> u8 {
@@ -195,7 +192,7 @@ pub(super) fn load_sound_volume() -> u8 {
 }
 
 pub(super) fn save_sound_volume(volume: u8) {
-    write_data("sound-volume.txt", volume_text(volume));
+    write_data("sound-volume.txt", &volume_text(volume));
 }
 
 pub(super) fn skipped_from(text: &str) -> Option<String> {
@@ -209,7 +206,7 @@ pub(super) fn load_skipped() -> Option<String> {
 }
 
 pub(super) fn save_skipped(tag: &str) {
-    write_data("skip_update.txt", tag.to_string());
+    write_data("skip_update.txt", tag);
 }
 
 #[cfg(test)]
@@ -337,5 +334,27 @@ mod tests {
             "1
 "
         ));
+    }
+
+    #[test]
+    fn atomic_write_creates_replaces_and_leaves_no_temp_files() {
+        let dir =
+            std::env::temp_dir().join(format!("ecliptica-hud-atomic-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = dir.join("flag.txt");
+        crate::relay::write_atomic(&target, b"1").expect("initial atomic write");
+        assert_eq!(std::fs::read_to_string(&target).expect("read initial"), "1");
+        crate::relay::write_atomic(&target, b"0").expect("replace atomic write");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read replaced"),
+            "0"
+        );
+        let remaining: Vec<_> = std::fs::read_dir(&dir)
+            .expect("list dir")
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(remaining.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

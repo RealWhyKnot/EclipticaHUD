@@ -284,6 +284,13 @@ fn seek(reader: &Ptr<ReaderVt>, target_ms: u32) -> Result<(), Hresult> {
     })
 }
 
+fn check_read_flags(flags: u32) -> Result<(), DecodeError> {
+    if flags & READ_ERROR != 0 {
+        return Err(DecodeError::StreamError);
+    }
+    Ok(())
+}
+
 pub(super) fn read_range(
     source: &Source,
     should_seek: bool,
@@ -341,14 +348,26 @@ pub(super) fn read_range(
                 }
             }
         }
-        if flags & READ_ERROR != 0 {
-            return Err(DecodeError::Read(Hresult(hresult)));
-        }
+        check_read_flags(flags)?;
         if flags & END_OF_STREAM != 0 {
             return Ok((RangeStatus::Done, frames));
         }
         if frames > MAX_FRAMES {
             return Err(DecodeError::TooLong);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_error_flag_returns_stream_error_instead_of_zero_hresult() {
+        assert_eq!(check_read_flags(0), Ok(()));
+        assert_eq!(check_read_flags(END_OF_STREAM), Ok(()));
+        let error = check_read_flags(READ_ERROR).expect_err("READ_ERROR flag must fail");
+        assert_eq!(error, DecodeError::StreamError);
+        assert!(!error.to_string().contains("0x00000000"));
     }
 }

@@ -39,6 +39,9 @@ impl App {
             self.split_track();
         }
         let environment = self.environment();
+        let view_run = self.shown_run().map(|(index, _)| index);
+        let view_group = self.viewed_group().map(|(index, _)| index);
+        let (fight_strike, fight_non_strike) = self.frame_fight_strike(view_run, view_group);
         let frame = Frame {
             now: self.now(),
             environment,
@@ -60,6 +63,12 @@ impl App {
                 .with(Flag::Board, self.flags.has(Flag::Board))
                 .with(Flag::Music, self.flags.has(Flag::Music))
                 .with(Flag::MusicFailing, self.flags.has(Flag::MusicFailing))
+                .with(
+                    Flag::MusicDeviceFailing,
+                    self.flags.has(Flag::MusicDeviceFailing),
+                )
+                .with(Flag::MusicMuted, self.flags.has(Flag::MusicMuted))
+                .with(Flag::MusicLoading, self.flags.has(Flag::MusicLoading))
                 .with(Flag::MusicReroll, self.can_reroll_music())
                 .with(Flag::UsageAsk, self.is_usage_prompt_shown())
                 .with(Flag::PartyOpen, self.party_window.is_visible)
@@ -99,13 +108,17 @@ impl App {
                 0
             },
 
-            view_run: self.shown_run().map(|(index, _)| index),
-            view_group: self.viewed_group().map(|(index, _)| index),
+            view_run,
+            view_group,
             group_pages: self.group_pages(),
 
             split_top: self.split_top,
             sync: self.run_sync(std::time::Instant::now()),
             music_track: self.last_music_track,
+            music_cache_bytes: self.music.cache_bytes(),
+            vr_config: self.vr.config(),
+            fight_strike,
+            fight_non_strike,
         };
         self.renderer.draw_main(&self.game_state, &frame);
         self.renderer.rgba(&mut self.rgba);
@@ -122,6 +135,15 @@ impl App {
 
     pub(crate) fn tick(&mut self) -> Tick {
         let has_rotated = self.pump_log();
+        if self.game_state.fight_start != 0
+            && (self.game_state.fight_strike > 0 || self.game_state.fight_non_strike > 0)
+        {
+            self.last_fight_strike = Some((
+                self.game_state.fight_start,
+                self.game_state.fight_strike,
+                self.game_state.fight_non_strike,
+            ));
+        }
         let (environment, has_environment_changed) = self.poll_environment();
         let now = self.now();
         self.game_state.poll_token_alert(now);
@@ -203,14 +225,63 @@ impl App {
         }
     }
 
+    pub(super) fn frame_fight_strike(
+        &self,
+        view_run: Option<usize>,
+        view_group: Option<usize>,
+    ) -> (u64, u64) {
+        if self.is_live() {
+            if self.game_state.boss.is_some() {
+                return (
+                    self.game_state.fight_strike,
+                    self.game_state.fight_non_strike,
+                );
+            }
+            if let Some((start, strike, other)) = self.last_fight_strike
+                && self.game_state.runs.last().is_some_and(|run| {
+                    run.groups().last().is_some_and(|range| {
+                        run.fights[range.start].start_timestamp == start
+                            && run.fights[range.end - 1].is_lost
+                    })
+                })
+            {
+                return (strike, other);
+            }
+            return (0, 0);
+        }
+        if let Some((start, strike, other)) = self.last_fight_strike
+            && let Some(group) = view_run
+                .zip(view_group)
+                .and_then(|(run_index, group_index)| {
+                    self.game_state.runs[run_index].page(group_index)
+                })
+            && group.start == start
+            && group.kill.is_none()
+            && group.last.is_lost
+        {
+            return (strike, other);
+        }
+        (0, 0)
+    }
+
     fn pump_log(&mut self) -> bool {
         let game_state = &mut self.game_state;
+        let last_fight_strike = &mut self.last_fight_strike;
         let mut newest = 0u64;
         let mut kept = Vec::new();
         let has_rotated = self.watch.poll(|line| {
             if let Some((timestamp, lines)) = game_state.feed_kept(line) {
                 newest = newest.max(timestamp);
                 lines.push_to(timestamp, &mut kept);
+                if game_state.fight_start != 0
+                    && (game_state.fight_strike > 0 || game_state.fight_non_strike > 0)
+                {
+                    *last_fight_strike = Some((
+                        game_state.fight_start,
+                        game_state.fight_strike,
+                        game_state.fight_non_strike,
+                    ));
+                }
             }
         });
         let watch = &self.watch;

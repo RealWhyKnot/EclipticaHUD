@@ -35,6 +35,10 @@ pub(crate) fn has_next_phase(raw_name: &str) -> bool {
             | "Mephiel"
             | "Bravera"
             | "ManalyteAncient"
+            | "OnyxPilot"
+            | "Despair"
+            | "Obisidus"
+            | "Melon"
             | "Gilgamesh"
             | "GilgameshPhase2"
             | "JimBringer"
@@ -50,8 +54,48 @@ pub(crate) fn class_id(class: &str) -> u8 {
         2
     } else if trimmed.eq_ignore_ascii_case("Gunmancer") {
         3
+    } else if trimmed.eq_ignore_ascii_case("Spellsword") {
+        4
+    } else if trimmed.eq_ignore_ascii_case("Twinmage") {
+        5
+    } else if trimmed.eq_ignore_ascii_case("Fistmage") {
+        6
+    } else if trimmed.eq_ignore_ascii_case("Shield Mage")
+        || trimmed.eq_ignore_ascii_case("ShieldMage")
+    {
+        7
+    } else if trimmed.eq_ignore_ascii_case("Nekomancer") {
+        8
     } else {
         0
+    }
+}
+
+pub(crate) fn class_name(id: u8) -> Option<&'static str> {
+    match id {
+        1 => Some("Thaumaturge"),
+        2 => Some("Spellhammer"),
+        3 => Some("Gunmancer"),
+        4 => Some("Spellsword"),
+        5 => Some("Twinmage"),
+        6 => Some("Fistmage"),
+        7 => Some("Shield Mage"),
+        8 => Some("Nekomancer"),
+        _ => None,
+    }
+}
+
+pub(crate) fn class_short(id: u8) -> Option<&'static str> {
+    match id {
+        1 => Some("THAU"),
+        2 => Some("HAMR"),
+        3 => Some("GUNM"),
+        4 => Some("SWRD"),
+        5 => Some("TWIN"),
+        6 => Some("FIST"),
+        7 => Some("SHLD"),
+        8 => Some("NEKO"),
+        _ => None,
     }
 }
 
@@ -62,6 +106,7 @@ fn known_boss(id: &str) -> Option<&'static str> {
         "Nan" => "NaN",
         "BuffNoob" => "Buff Noob",
         "QueenBug" => "Vesra",
+        "QueenVolt" => "Zaveah",
         "Gravetender" => "The Gravetender",
         "BlackLily" => "The Black Lily",
         "Melon" => "Melgor Johnson",
@@ -134,12 +179,15 @@ pub(crate) fn stage_name(internal: &str) -> &str {
     match internal {
         "BalboaRuins" => "Balboa Ruins",
         "Bringer" => "Bringer's Desert",
+        "BringerMothership" => "Bringer Mothership",
         "CalamityPalaceV2" => "Calamity Palace 2",
         "CopiedCity" => "Copied City",
         "CrystalMines" => "Crystal Mines",
         "GMBigcity" => "GM_BigCity",
+        "GMCarcon" | "GMCarCon" => "GM_CarCon",
         "GMFuncFlat" => "GM_Func_Flat",
         "GMFuncFlat3" => "GM_Func_Flat_3",
+        "GeometricCitadel" => "Geometric Citadel",
         "LostElysia" => "Lost Elysia",
         "OuterHeven" => "Outer Heven",
         "ProtoColony" => "Proto Colony",
@@ -170,10 +218,16 @@ mod tests {
         assert_eq!(boss_name("Kodama"), "Kodama");
         assert_eq!(boss_name("Hakli"), "Ha'Kli");
         assert_eq!(boss_name("NXObsidian"), "NX-Obsidian");
+        assert_eq!(boss_name("QueenVolt"), "Zaveah");
+        assert_eq!(boss_name("QueenVolt(Clone)"), "Zaveah");
         assert_eq!(boss_name("Gilgamesh"), "Gilgamesh");
         assert_eq!(stage_name("OuterHeven"), "Outer Heven");
         assert_eq!(stage_name("Hallow"), "Hallow");
         assert_eq!(stage_name("GMBigcity"), "GM_BigCity");
+        assert_eq!(stage_name("GMCarcon"), "GM_CarCon");
+        assert_eq!(stage_name("GMCarCon"), "GM_CarCon");
+        assert_eq!(stage_name("GeometricCitadel"), "Geometric Citadel");
+        assert_eq!(stage_name("BringerMothership"), "Bringer Mothership");
         assert_eq!(stage_name("CalamityPalaceV2"), "Calamity Palace 2");
         assert_eq!(stage_name("CrystalMines"), "Crystal Mines");
         assert_eq!(stage_name("GMFuncFlat3"), "GM_Func_Flat_3");
@@ -183,7 +237,6 @@ mod tests {
     #[test]
     fn unknown_bosses_get_readable_names() {
         assert_eq!(boss_name("OnyxPilot"), "Onyx Pilot");
-        assert_eq!(boss_name("QueenVolt"), "Queen Volt");
         assert_eq!(boss_name("Zaveah"), "Zaveah");
         assert_eq!(boss_name("Bravera"), "Bravera");
         assert_eq!(boss_name("Corus"), "Corus");
@@ -247,8 +300,34 @@ mod tests {
         assert_eq!(class_id("Thaumaturge"), 1);
         assert_eq!(class_id("  spellhammer "), 2);
         assert_eq!(class_id("GUNMANCER"), 3);
+        assert_eq!(class_id("Spellsword"), 4);
+        assert_eq!(class_id("twinmage"), 5);
+        assert_eq!(class_id("Fistmage"), 6);
+        assert_eq!(class_id("Shield Mage"), 7);
+        assert_eq!(class_id("shieldmage"), 7);
+        assert_eq!(class_id("Nekomancer"), 8);
         assert_eq!(class_id("Unknown"), 0);
         assert_eq!(class_id(""), 0);
+
+        let expected = [
+            (1, "Thaumaturge", "THAU"),
+            (2, "Spellhammer", "HAMR"),
+            (3, "Gunmancer", "GUNM"),
+            (4, "Spellsword", "SWRD"),
+            (5, "Twinmage", "TWIN"),
+            (6, "Fistmage", "FIST"),
+            (7, "Shield Mage", "SHLD"),
+            (8, "Nekomancer", "NEKO"),
+        ];
+        for (id, full, short) in expected {
+            assert_eq!(class_name(id), Some(full));
+            assert_eq!(class_short(id), Some(short));
+            assert_eq!(class_id(full), id);
+        }
+        assert_eq!(class_name(0), None);
+        assert_eq!(class_name(9), None);
+        assert_eq!(class_short(0), None);
+        assert_eq!(class_short(9), None);
     }
 
     #[test]
@@ -261,6 +340,11 @@ mod tests {
             "Mephiel",
             "Bravera",
             "ManalyteAncient",
+            "OnyxPilot",
+            "OnyxPilot(Clone)",
+            "Despair",
+            "Obisidus",
+            "Melon",
             "Gilgamesh",
             "GilgameshPhase2",
             "JimBringer",
@@ -271,6 +355,7 @@ mod tests {
         }
         for boss in [
             "YukiPhase2",
+            "OnyxPilotPhase2",
             "GilgameshPhase3",
             "JimBringerPhase3",
             "Kakarot",

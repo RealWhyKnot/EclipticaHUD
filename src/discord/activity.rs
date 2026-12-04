@@ -169,6 +169,7 @@ pub(crate) fn activity(game_state: &GameState, now: u64, unix_now: u64) -> Optio
     };
     card.details = match game_state.mode {
         Mode::Idle if !game_state.is_in_ecliptica() => return None,
+        Mode::Idle if game_state.boss.is_some() => stage(game_state, run, now, unix_now, &mut card),
         Mode::Idle | Mode::Lobby => {
             card.since = None;
             "In the lobby".to_string()
@@ -726,5 +727,31 @@ mod tests {
             payload,
             "{\"type\":5,\"details\":\"In the lobby\",\"assets\":{\"large_image\":\"logo\",\"large_text\":\"Ecliptica\",\"large_url\":\"https://github.com/RealWhyKnot/EclipticaHUD/releases/latest\"},\"buttons\":[{\"label\":\"Get EclipticaHUD\",\"url\":\"https://github.com/RealWhyKnot/EclipticaHUD/releases/latest\"}]}"
         );
+    }
+
+    #[test]
+    fn mid_run_boss_join_shows_boss_fight_instead_of_lobby() {
+        let mut game_state = GameState::default();
+        feed(
+            &mut game_state,
+            "04:10:00",
+            "[Behaviour] Entering Room: Ecliptica - Demo Playtest",
+        );
+        let now = feed(
+            &mut game_state,
+            "04:10:05",
+            "ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4",
+        );
+        assert_eq!(game_state.mode, Mode::Idle);
+        let payload = activity(&game_state, now, 1_800_000_000).unwrap();
+        assert!(
+            payload.contains("\"details\":\"Fighting Corus\""),
+            "{payload}"
+        );
+        assert!(
+            payload.contains("\"large_image\":\"boss_corus\""),
+            "{payload}"
+        );
+        assert!(!payload.contains("In the lobby"), "{payload}");
     }
 }

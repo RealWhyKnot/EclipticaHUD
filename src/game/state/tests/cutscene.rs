@@ -220,3 +220,91 @@ fn stray_fading_out_music_six_expires_after_fifteen_seconds_or_damage() {
     );
     assert_eq!(game_state.music_cues.fading_out_since, None);
 }
+
+#[test]
+fn start_boss_cutscene_locks_when_already_immobile() {
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:10:00", HALL);
+    feed_at(
+        &mut game_state,
+        "09:10:05",
+        "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True",
+    );
+    let spawn = feed_at(
+        &mut game_state,
+        "09:10:06",
+        "ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4",
+    );
+    assert_eq!(
+        game_state.music_cues.boss_cutscene,
+        BossCutscene::Intro {
+            since: spawn,
+            has_locked: true,
+        }
+    );
+    assert!(game_state.is_boss_intro_at(spawn + 20));
+}
+
+#[test]
+fn boss_death_cutscene_times_out_and_clears_on_damage() {
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:10:00", HALL);
+    feed_at(
+        &mut game_state,
+        "09:10:10",
+        "ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4",
+    );
+    let fade_at = feed_at(&mut game_state, "09:11:00", "fading out music 1");
+    assert!(game_state.is_boss_death_cutscene());
+    assert!(game_state.is_boss_death_cutscene_at(fade_at + 30));
+    assert!(!game_state.is_boss_death_cutscene_at(fade_at + 31));
+
+    feed_at(&mut game_state, "09:11:05", "Dealing 50 STRIKE damage");
+    assert!(!game_state.is_boss_death_cutscene());
+    assert_eq!(game_state.music_cues.boss_cutscene, BossCutscene::None);
+
+    feed_at(&mut game_state, "09:11:10", "fading out music 1");
+    assert!(game_state.is_boss_death_cutscene());
+    feed_at(
+        &mut game_state,
+        "09:11:12",
+        "damage has been taken: 80, from source: (Corus) hit",
+    );
+    assert!(!game_state.is_boss_death_cutscene());
+}
+
+#[test]
+fn channel_six_fade_is_scoped_to_pre_boss_stage() {
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:10:00", "fading out music 6");
+    assert_eq!(game_state.music_cues.fading_out_since, None);
+
+    feed_at(&mut game_state, "09:10:05", "ECLIPTICA - now in lobby");
+    feed_at(&mut game_state, "09:10:06", "fading out music 6");
+    assert_eq!(game_state.music_cues.fading_out_since, None);
+
+    feed_at(&mut game_state, "09:10:10", HALL);
+    feed_at(
+        &mut game_state,
+        "09:10:20",
+        "ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.1",
+    );
+    feed_at(&mut game_state, "09:10:25", "fading out music 6");
+    assert_eq!(game_state.music_cues.fading_out_since, None);
+
+    feed_at(
+        &mut game_state,
+        "09:10:40",
+        "Boss Kakarot dead, personal damage dealt: ",
+    );
+    feed_at(&mut game_state, "09:10:45", "fading out music 6");
+    assert_eq!(game_state.music_cues.fading_out_since, None);
+
+    feed_at(
+        &mut game_state,
+        "09:11:00",
+        "ECLIPTICA - now in intermission",
+    );
+    feed_at(&mut game_state, "09:11:05", "fading out music 6");
+    assert_eq!(game_state.music_cues.fading_out_since, None);
+}

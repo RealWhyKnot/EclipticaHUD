@@ -267,6 +267,11 @@ unsafe fn main_click(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
                                     apply_alpha(app, hwnd);
                                 }
                             }
+                            Hit::VrHand | Hit::VrPlace => {
+                                if app.activate(hit) {
+                                    let _ = crate::vr::save_config(app.vr_config());
+                                }
+                            }
                             _ => {
                                 app.activate(hit);
                             }
@@ -298,18 +303,14 @@ unsafe fn main_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
         };
         let over = app.enabled_hit(position.x, position.y);
         match over {
-            Some(Hit::SoundVolume) if delta != 0 => {
-                if app.step_sound_volume(delta > 0) {
-                    save_sound_volume(app.sound_volume);
-                    app.preview_sound_volume();
-                    repaint(app, hwnd);
-                }
+            Some(Hit::SoundVolume) if app.sound_volume_wheel(delta) => {
+                save_sound_volume(app.sound_volume);
+                app.preview_sound_volume();
+                repaint(app, hwnd);
             }
-            Some(Hit::MusicVolume) if delta != 0 => {
-                if app.step_music_volume(delta > 0) {
-                    save_music_volume(app.music_volume);
-                    repaint(app, hwnd);
-                }
+            Some(Hit::MusicVolume) if app.music_volume_wheel(delta) => {
+                save_music_volume(app.music_volume);
+                repaint(app, hwnd);
             }
             Some(Hit::Splits) if app.split_wheel(delta) => {
                 repaint(app, hwnd);

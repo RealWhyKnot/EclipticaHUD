@@ -9,12 +9,9 @@ pub(crate) const WINDOW_STEPS: [u64; 12] = [3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25,
 
 const VOLUME_STEP: u8 = 5;
 
-fn step_volume(current: u8, is_up: bool) -> u8 {
-    if is_up {
-        current.saturating_add(VOLUME_STEP)
-    } else {
-        current.saturating_sub(VOLUME_STEP)
-    }
+fn step_volume_by(current: u8, steps: i32) -> u8 {
+    let target = (i32::from(current) + steps.saturating_mul(i32::from(VOLUME_STEP))).clamp(0, 100);
+    crate::numeric::to_u8(target)
 }
 
 pub(crate) fn volume_at(track: (i32, i32), cursor_x: i32) -> u8 {
@@ -85,8 +82,14 @@ impl App {
         self.set_sound_volume(volume_at(self.renderer.sound_slider(), left))
     }
 
-    pub(crate) fn step_sound_volume(&mut self, is_up: bool) -> bool {
-        self.set_sound_volume(step_volume(self.sound_volume, is_up))
+    pub(crate) fn sound_volume_wheel(&mut self, delta: i32) -> bool {
+        self.sound_wheel_accumulator += delta;
+        let steps = self.sound_wheel_accumulator / super::log_window::WHEEL_DELTA;
+        self.sound_wheel_accumulator -= steps * super::log_window::WHEEL_DELTA;
+        if steps == 0 {
+            return false;
+        }
+        self.set_sound_volume(step_volume_by(self.sound_volume, steps))
     }
 
     pub(crate) fn preview_sound_volume(&self) {
@@ -112,23 +115,57 @@ impl App {
         self.set_music_volume(volume_at(self.renderer.music_slider(), left))
     }
 
-    pub(crate) fn step_music_volume(&mut self, is_up: bool) -> bool {
-        self.set_music_volume(step_volume(self.music_volume, is_up))
+    pub(crate) fn music_volume_wheel(&mut self, delta: i32) -> bool {
+        self.music_wheel_accumulator += delta;
+        let steps = self.music_wheel_accumulator / super::log_window::WHEEL_DELTA;
+        self.music_wheel_accumulator -= steps * super::log_window::WHEEL_DELTA;
+        if steps == 0 {
+            return false;
+        }
+        self.set_music_volume(step_volume_by(self.music_volume, steps))
+    }
+
+    pub(crate) fn toggle_music_muted(&mut self) {
+        if !self.flags.has(Flag::Music) {
+            return;
+        }
+        self.music.toggle_muted();
+        self.drive_music();
+    }
+
+    pub(crate) fn clear_music_cache(&mut self) -> bool {
+        if self.music.cache_bytes() == 0 {
+            return false;
+        }
+        self.music.clear_cache();
+        self.last_music_cache_bytes = self.music.cache_bytes();
+        true
     }
 
     pub(super) fn drive_music(&mut self) -> bool {
-        let is_wanted = self.flags.has(Flag::Music)
-            && self.flags.has(Flag::VrcRunning)
-            && self.watch.path.is_some();
+        let is_on = self.flags.has(Flag::Music);
+        let is_wanted = is_on && self.flags.has(Flag::VrcRunning) && self.watch.path.is_some();
         let scene = crate::music::Scene::of_at(&self.game_state, is_wanted, self.now());
         self.music.drive(&scene, self.music_volume);
         let active_track = self.music.active_track().map(|track| track.id);
         let can_reroll = self.music.can_reroll();
-        let is_failing = self.flags.has(Flag::Music) && self.music.is_failing();
-        let has_changed = is_failing != self.flags.has(Flag::MusicFailing)
+        let is_device_failing = is_on && self.music.is_device_failing();
+        let is_track_failing = is_on && self.music.is_track_unavailable();
+        let is_muted = is_on && self.music.is_muted();
+        let is_loading = is_on && self.music.is_loading();
+        let cache_bytes = self.music.cache_bytes();
+        let has_changed = is_device_failing != self.flags.has(Flag::MusicDeviceFailing)
+            || is_track_failing != self.flags.has(Flag::MusicFailing)
+            || is_muted != self.flags.has(Flag::MusicMuted)
+            || is_loading != self.flags.has(Flag::MusicLoading)
+            || cache_bytes != self.last_music_cache_bytes
             || active_track != self.last_music_track
             || can_reroll != self.could_reroll_music;
-        self.flags.set(Flag::MusicFailing, is_failing);
+        self.flags.set(Flag::MusicDeviceFailing, is_device_failing);
+        self.flags.set(Flag::MusicFailing, is_track_failing);
+        self.flags.set(Flag::MusicMuted, is_muted);
+        self.flags.set(Flag::MusicLoading, is_loading);
+        self.last_music_cache_bytes = cache_bytes;
         self.last_music_track = active_track;
         self.could_reroll_music = can_reroll;
         has_changed
@@ -220,7 +257,30 @@ impl App {
         crate::board::forget();
     }
 
+    pub(crate) fn vr_config(&self) -> crate::vr::VrConfig {
+        self.vr.config()
+    }
+
     pub(crate) fn set_vr_config(&mut self, config: crate::vr::VrConfig) {
+        self.vr.set_config(config);
+    }
+
+    pub(crate) fn cycle_vr_hand(&mut self) {
+        let mut config = self.vr.config();
+        config.hand = match config.hand {
+            crate::vr::Hand::Left => crate::vr::Hand::Right,
+            crate::vr::Hand::Right => crate::vr::Hand::Left,
+        };
+        self.vr.set_config(config);
+    }
+
+    pub(crate) fn cycle_vr_place(&mut self) {
+        let mut config = self.vr.config();
+        config.place = match config.place {
+            crate::vr::Place::Back => crate::vr::Place::Inside,
+            crate::vr::Place::Inside => crate::vr::Place::Old,
+            crate::vr::Place::Old => crate::vr::Place::Back,
+        };
         self.vr.set_config(config);
     }
 
@@ -232,6 +292,55 @@ impl App {
             self.presence.get_or_insert_with(Presence::new);
         } else if let Some(presence) = self.presence.as_mut() {
             presence.off();
+        }
+    }
+
+    pub(super) fn activate_setting(&mut self, hit: crate::hud::render::Hit) -> Option<bool> {
+        use crate::hud::render::Hit;
+        match hit {
+            Hit::Discord => {
+                self.set_discord(!self.flags.has(Flag::Discord));
+                Some(true)
+            }
+            Hit::Music => {
+                self.set_music(!self.flags.has(Flag::Music));
+                Some(true)
+            }
+            Hit::MusicMute => {
+                self.toggle_music_muted();
+                Some(true)
+            }
+            Hit::MusicCacheClear => Some(self.clear_music_cache()),
+            Hit::MusicSkip => Some(self.skip_music_track()),
+            Hit::VrHand => {
+                self.cycle_vr_hand();
+                Some(true)
+            }
+            Hit::VrPlace => {
+                self.cycle_vr_place();
+                Some(true)
+            }
+            Hit::Usage => {
+                self.set_usage(!self.flags.has(Flag::Usage));
+                Some(true)
+            }
+            Hit::Board => {
+                self.set_board(!self.flags.has(Flag::Board));
+                Some(true)
+            }
+            Hit::BoardDelete => {
+                let now = std::time::Instant::now();
+                if self.board_armed.is_some_and(|armed_at| {
+                    now.duration_since(armed_at) < super::animation::DELETE_ARM
+                }) {
+                    self.board_armed = None;
+                    self.delete_board();
+                } else {
+                    self.board_armed = Some(now);
+                }
+                Some(true)
+            }
+            _ => None,
         }
     }
 }

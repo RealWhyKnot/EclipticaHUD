@@ -16,6 +16,14 @@ pub(crate) struct SceneCues {
     pub is_boss_death: bool,
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ending {
+    #[default]
+    None,
+    JimPhaseThree,
+    GilgameshPhaseThree,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Scene<'state> {
     pub is_wanted: bool,
@@ -26,8 +34,28 @@ pub(crate) struct Scene<'state> {
     pub stage_number: Option<u32>,
     pub boss: Option<&'state str>,
     pub is_pre_boss: bool,
-    pub is_jim_phase_three_killed: bool,
+    pub ending: Ending,
     pub cues: SceneCues,
+}
+
+fn is_boss_phase_killed(state: &GameState, target_boss: &str, target_phase: u32) -> bool {
+    let is_killed_in_last = state.last_kill.as_ref().is_some_and(|kill| {
+        kill.timestamp >= state.stage_stats.start_timestamp
+            && base_name(&kill.boss) == target_boss
+            && phase_number(&kill.boss) == target_phase
+    });
+    let is_killed_in_fight = state
+        .live_run()
+        .and_then(|run| run.fights.last())
+        .is_some_and(|fight| {
+            !fight.is_lost
+                && fight
+                    .end_timestamp
+                    .is_some_and(|end_timestamp| end_timestamp >= state.stage_stats.start_timestamp)
+                && base_name(&fight.name) == target_boss
+                && phase_number(&fight.name) == target_phase
+        });
+    is_killed_in_last || is_killed_in_fight
 }
 
 impl<'state> Scene<'state> {
@@ -45,24 +73,14 @@ impl<'state> Scene<'state> {
         let boss = state.boss.as_deref().filter(|_| {
             mode == Mode::Stage && state.fight_start >= state.stage_stats.start_timestamp
         });
-        let is_killed_in_last = state.last_kill.as_ref().is_some_and(|kill| {
-            kill.timestamp >= state.stage_stats.start_timestamp
-                && base_name(&kill.boss) == "JimBringer"
-                && phase_number(&kill.boss) == 3
-        });
-        let is_killed_in_fight = state
-            .live_run()
-            .and_then(|run| run.fights.last())
-            .is_some_and(|fight| {
-                !fight.is_lost
-                    && fight.end_timestamp.is_some_and(|end_timestamp| {
-                        end_timestamp >= state.stage_stats.start_timestamp
-                    })
-                    && base_name(&fight.name) == "JimBringer"
-                    && phase_number(&fight.name) == 3
-            });
-        let is_jim_phase_three_killed =
-            mode == Mode::Stage && boss.is_none() && (is_killed_in_last || is_killed_in_fight);
+        let is_post_boss = mode == Mode::Stage && boss.is_none();
+        let ending = if is_post_boss && is_boss_phase_killed(state, "JimBringer", 3) {
+            Ending::JimPhaseThree
+        } else if is_post_boss && is_boss_phase_killed(state, "Gilgamesh", 3) {
+            Ending::GilgameshPhaseThree
+        } else {
+            Ending::None
+        };
         Scene {
             is_wanted: is_wanted && state.is_in_ecliptica(),
             mode,
@@ -72,7 +90,7 @@ impl<'state> Scene<'state> {
             stage_number: state.stage_number,
             boss,
             is_pre_boss: state.is_pre_boss(),
-            is_jim_phase_three_killed,
+            ending,
             cues: SceneCues {
                 is_fading_out: state.is_fading_out_at(now),
                 is_boss_intro: boss.is_some() && state.is_boss_intro_at(now),
@@ -178,6 +196,7 @@ fn pick_from_pool(cursor: &mut Option<usize>, pool: &[Track], seed: u64) -> Trac
 pub(crate) struct Director {
     is_enabled: bool,
     reroll_zone: Option<RerollZone>,
+    failed_in_pool: Vec<Track>,
     base: Option<String>,
     phase: u32,
     track: Option<Track>,
@@ -200,10 +219,27 @@ impl Director {
         self.follow_up = None;
         self.warmed = None;
         self.reroll_zone = None;
+        self.failed_in_pool.clear();
         self.intermission_track = None;
         self.stage_key = None;
         self.stage_track = None;
         self.stage_tier = None;
+    }
+
+    fn set_reroll_zone(&mut self, zone: Option<RerollZone>) {
+        if self.reroll_zone != zone {
+            self.reroll_zone = zone;
+            self.failed_in_pool.clear();
+        }
+    }
+
+    fn pool_len(zone: RerollZone) -> usize {
+        match zone {
+            RerollZone::Intermission => tracks::INTERMISSION.len(),
+            RerollZone::Stage(Tier::Early) => tracks::STAGE_EARLY.len(),
+            RerollZone::Stage(Tier::Middle) => tracks::STAGE_MIDDLE.len(),
+            RerollZone::Stage(Tier::Late) => tracks::STAGE_LATE.len(),
+        }
     }
 
     fn next_intermission_track(&mut self) -> Track {
@@ -224,14 +260,14 @@ impl Director {
         let normalized = normalize_stage(scene.stage);
         match normalized.as_str() {
             "" | "gilgamesh" => {
-                self.reroll_zone = None;
+                self.set_reroll_zone(None);
                 self.stage_key = None;
                 self.stage_track = None;
                 self.stage_tier = None;
                 None
             }
-            "bringer" | "bringersdesert" => {
-                self.reroll_zone = None;
+            "bringer" | "bringersdesert" | "bringermothership" => {
+                self.set_reroll_zone(None);
                 self.stage_key = None;
                 self.stage_track = None;
                 self.stage_tier = None;
@@ -250,18 +286,19 @@ impl Director {
                     self.stage_key = Some((scene.stage_start_timestamp, scene.stage.to_string()));
                     self.stage_track = Some(chosen);
                     self.stage_tier = Some(tier);
+                    self.failed_in_pool.clear();
                 }
                 let active_tier = self
                     .stage_tier
                     .unwrap_or_else(|| tier_for(scene.progress, scene.stage_number));
-                self.reroll_zone = Some(RerollZone::Stage(active_tier));
+                self.set_reroll_zone(Some(RerollZone::Stage(active_tier)));
                 self.stage_track
             }
         }
     }
 
     fn resolve_boss(&mut self, name: &str, cues: SceneCues) -> DesiredCue {
-        self.reroll_zone = None;
+        self.set_reroll_zone(None);
         self.intermission_track = None;
         let (base, phase) = (base_name(name), phase_number(name));
         if self.base.as_deref() == Some(base) {
@@ -305,7 +342,7 @@ impl Director {
                 self.stage_key = None;
                 self.stage_track = None;
                 self.stage_tier = None;
-                self.reroll_zone = Some(RerollZone::Intermission);
+                self.set_reroll_zone(Some(RerollZone::Intermission));
                 if self.intermission_track.is_none() {
                     self.intermission_track = Some(self.next_intermission_track());
                 }
@@ -314,11 +351,19 @@ impl Director {
             Mode::Stage => {
                 if let Some(name) = scene.boss {
                     self.resolve_boss(name, scene.cues)
-                } else if scene.is_jim_phase_three_killed {
+                } else if scene.ending == Ending::JimPhaseThree {
                     self.reset_active();
                     DesiredCue {
                         track: Some(tracks::JIM_ENDING),
                         follow_up: Some(tracks::END_OF_TIME),
+                        warm: None,
+                        fade_override_ms: Some(FADE_IN_MS),
+                    }
+                } else if scene.ending == Ending::GilgameshPhaseThree {
+                    self.reset_active();
+                    DesiredCue {
+                        track: Some(tracks::END_OF_TIME),
+                        follow_up: None,
                         warm: None,
                         fade_override_ms: Some(FADE_IN_MS),
                     }
@@ -389,29 +434,54 @@ impl Director {
             return None;
         }
         let zone = self.reroll_zone?;
+        self.failed_in_pool.clear();
         let current = self.track;
-        let next = match zone {
-            RerollZone::Intermission => {
-                let mut chosen = self.next_intermission_track();
-                if Some(chosen) == current {
-                    chosen = self.next_intermission_track();
-                }
-                self.intermission_track = Some(chosen);
-                chosen
-            }
-            RerollZone::Stage(tier) => {
-                let mut chosen = self.pick_tier_track(tier, 0);
-                if Some(chosen) == current {
-                    chosen = self.pick_tier_track(tier, 0);
-                }
-                self.stage_track = Some(chosen);
-                chosen
-            }
-        };
+        let next = self.advance_pool(zone, |candidate| Some(candidate) != current)?;
         self.track = Some(next);
         self.follow_up = None;
         self.warmed = None;
         Some(Cue::new(next, CROSSFADE_MS))
+    }
+
+    pub(crate) fn skip_failed(&mut self, failed_id: &str) -> Option<Cue> {
+        if !self.can_reroll() {
+            return None;
+        }
+        let current = self.track?;
+        if current.id != failed_id {
+            return None;
+        }
+        if !self.failed_in_pool.contains(&current) {
+            self.failed_in_pool.push(current);
+        }
+        let zone = self.reroll_zone?;
+        if self.failed_in_pool.len() >= Self::pool_len(zone) {
+            return None;
+        }
+        let failed = self.failed_in_pool.clone();
+        let next = self.advance_pool(zone, |candidate| !failed.contains(&candidate))?;
+        self.track = Some(next);
+        self.follow_up = None;
+        self.warmed = None;
+        Some(Cue::new(next, CROSSFADE_MS))
+    }
+
+    fn advance_pool(&mut self, zone: RerollZone, accept: impl Fn(Track) -> bool) -> Option<Track> {
+        let count = Self::pool_len(zone);
+        for _ in 0..count {
+            let chosen = match zone {
+                RerollZone::Intermission => self.next_intermission_track(),
+                RerollZone::Stage(tier) => self.pick_tier_track(tier, 0),
+            };
+            if accept(chosen) {
+                match zone {
+                    RerollZone::Intermission => self.intermission_track = Some(chosen),
+                    RerollZone::Stage(_) => self.stage_track = Some(chosen),
+                }
+                return Some(chosen);
+            }
+        }
+        None
     }
 
     #[cfg(test)]
@@ -587,7 +657,7 @@ mod tests {
             stage_number: Some(1),
             boss: Some("CorusPhase2"),
             is_pre_boss: false,
-            is_jim_phase_three_killed: false,
+            ending: Ending::None,
             cues: SceneCues::default(),
         };
         let phase_one = Scene {
@@ -1012,7 +1082,7 @@ mod tests {
             stage_number: Some(5),
             boss: None,
             is_pre_boss: true,
-            is_jim_phase_three_killed: false,
+            ending: Ending::None,
             cues: SceneCues::default(),
         };
         let boss_fight = Scene {
@@ -1158,5 +1228,78 @@ mod tests {
                 .is_some()
         );
         assert_eq!(feed.director.reroll(), None);
+    }
+
+    #[test]
+    fn bringer_mothership_plays_bringer_desert() {
+        let mut feed = Feed::new();
+        assert_eq!(feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
+        assert_eq!(
+            feed.cue(
+                "ECLIPTICA - now in stage: Stage_BringerMothership on phase: 0.9 as class: Blade"
+            ),
+            Some(play(tracks::BRINGER_DESERT, CROSSFADE_MS))
+        );
+        assert!(!feed.director.can_reroll());
+    }
+
+    #[test]
+    fn gilgamesh_phase_three_death_fades_out_cutscene_then_enters_end_of_time() {
+        let mut feed = Feed::new();
+        assert_eq!(feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
+        assert_eq!(
+            feed.cue("ECLIPTICA - now in stage: Stage_Gilgamesh on phase: 1.0 as class: Blade"),
+            Some(stop(LEAVE_FADE_MS))
+        );
+        let gilgamesh_three = track_for("Gilgamesh", 3).expect("Gilgamesh P3");
+        assert_eq!(
+            feed.cue("ECLIPTICA - now fighting boss: GilgameshPhase3(Clone) on phase: 1.0"),
+            Some(play(gilgamesh_three, FADE_IN_MS))
+        );
+        assert_eq!(
+            feed.cue("fading out music 1"),
+            Some(stop(DEATH_CUTSCENE_FADE_MS))
+        );
+        assert_eq!(
+            feed.cue("Boss GilgameshPhase3 dead, personal damage dealt: "),
+            Some(play(tracks::END_OF_TIME, FADE_IN_MS))
+        );
+        assert_eq!(feed.cue("STRIKE DMG: 12000"), None);
+        assert_eq!(
+            feed.cue("ECLIPTICA - now in lobby"),
+            Some(play(tracks::LOBBY, CROSSFADE_MS))
+        );
+    }
+
+    #[test]
+    fn skip_failed_rerolls_multi_track_pool_and_stops_when_exhausted() {
+        let mut feed = Feed::new();
+        assert_eq!(feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
+        assert_eq!(feed.director.skip_failed(tracks::LOBBY.id), None);
+
+        let first = feed
+            .cue("ECLIPTICA - now in intermission")
+            .expect("intermission starts")
+            .track
+            .expect("intermission track");
+        assert_eq!(feed.director.skip_failed("wrong-id"), None);
+
+        let mut seen = vec![first];
+        for _ in 0..tracks::INTERMISSION.len() - 1 {
+            let current_id = seen.last().expect("has current").id;
+            let cue = feed
+                .director
+                .skip_failed(current_id)
+                .expect("pool skips to another unfailed track");
+            let next = cue.track.expect("next track");
+            assert!(!seen.contains(&next));
+            seen.push(next);
+        }
+        let last_id = seen.last().expect("has last").id;
+        assert_eq!(
+            feed.director.skip_failed(last_id),
+            None,
+            "exhausted pool stops instead of looping"
+        );
     }
 }

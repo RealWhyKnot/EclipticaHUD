@@ -1,5 +1,6 @@
 use super::Renderer;
 use super::format::{compact, group_digits};
+use super::frame::DamageMode;
 use super::layout::{
     PARTY_BAR, PARTY_CARD2, PARTY_DAMAGE, PARTY_NAME, PARTY_RANK, PARTY_ROW_HEIGHT, PARTY_ROW_TOP,
     PARTY_TAKEN,
@@ -9,9 +10,13 @@ use super::theme::{
     ACCENT, AMBER, BACKGROUND, CARD, CARD_HIGHLIGHT, DANGER, DIM, EDGE, FONT_BODY, FONT_LABEL,
     FONT_TINY, TEXT, mix,
 };
+use crate::game::names::class_short;
 use crate::game::state::Life;
 use crate::relay::party::PartyRow;
+use crate::relay::proto::FLAG_SPECTATING;
 use windows_sys::Win32::Graphics::Gdi::{DT_CENTER, DT_LEFT, DT_RIGHT, DT_VCENTER};
+
+const DASH: &str = "-";
 
 #[derive(Clone, Copy)]
 pub(super) struct BoardLook {
@@ -19,6 +24,7 @@ pub(super) struct BoardLook {
     pub(super) is_full: bool,
     pub(super) is_full_taken: bool,
     pub(super) is_stale: bool,
+    pub(super) mode: DamageMode,
 }
 
 impl Renderer {
@@ -31,15 +37,8 @@ impl Renderer {
     ) {
         let (card_x, _, card_width, _) = PARTY_CARD2;
         let vertical_center = DT_VCENTER;
-        let (damage_x, damage_width) = PARTY_DAMAGE;
-        let (taken_x, taken_width) = PARTY_TAKEN;
         let height = PARTY_ROW_HEIGHT;
-        let BoardLook {
-            leader,
-            is_full,
-            is_full_taken,
-            is_stale,
-        } = *look;
+        let is_stale = look.is_stale;
         let row_y = PARTY_ROW_TOP + crate::numeric::to_i32(slot) * height;
         let base = if row.is_local_player {
             CARD_HIGHLIGHT
@@ -82,7 +81,33 @@ impl Renderer {
             &rank,
         );
         self.party_row_name(row, dead, base, name_ink, row_y);
-        let fraction = crate::numeric::to_f32(row.damage) / crate::numeric::to_f32(leader);
+        self.party_row_numbers(row, row_y, ink, look);
+    }
+
+    fn party_row_numbers(&self, row: &PartyRow, row_y: i32, ink: u32, look: &BoardLook) {
+        let height = PARTY_ROW_HEIGHT;
+        let vertical_center = DT_VCENTER;
+        let (damage_x, damage_width) = PARTY_DAMAGE;
+        let (taken_x, taken_width) = PARTY_TAKEN;
+        let BoardLook {
+            leader,
+            is_full,
+            is_full_taken,
+            is_stale,
+            mode,
+        } = *look;
+        let (shown_damage, is_missing_boss) = match mode {
+            DamageMode::Total => (row.damage, false),
+            DamageMode::Boss => {
+                let boss = row.boss_strike.saturating_add(row.boss_non_strike);
+                (boss, boss == 0)
+            }
+        };
+        let fraction = if is_missing_boss {
+            0.0
+        } else {
+            crate::numeric::to_f32(shown_damage) / crate::numeric::to_f32(leader)
+        };
         let bar = match (row.is_local_player, is_stale) {
             (true, _) => ACCENT,
             (false, false) => EDGE,
@@ -95,15 +120,17 @@ impl Renderer {
             bar,
             BACKGROUND,
         );
-        let number = if is_full {
-            group_digits(row.damage)
+        let (number, number_ink) = if is_missing_boss {
+            (DASH.to_string(), DIM)
+        } else if is_full {
+            (group_digits(shown_damage), ink)
         } else {
-            compact(row.damage)
+            (compact(shown_damage), ink)
         };
         self.text_in_bounds(
             (damage_x, row_y, damage_width, height),
             FONT_BODY,
-            ink,
+            number_ink,
             DT_RIGHT | vertical_center,
             &number,
         );
@@ -137,7 +164,7 @@ impl Renderer {
         let height = PARTY_ROW_HEIGHT;
         let vertical_center = DT_VCENTER;
         let (name_x, name_width) = PARTY_NAME;
-        match dead {
+        let label_x = match dead {
             Some((tone, _)) => {
                 let tag_width = self.unscale(self.text_width(FONT_LABEL, "DEAD")) + 12;
                 if tone == DANGER {
@@ -166,24 +193,38 @@ impl Renderer {
                         "DEAD",
                     );
                 }
-                let label_x = name_x + tag_width + 6;
-                self.text_in_bounds(
-                    (label_x, row_y, name_width - tag_width - 6, height),
-                    FONT_BODY,
-                    name_ink,
-                    DT_LEFT | vertical_center,
-                    &row.name,
-                );
+                name_x + tag_width + 6
             }
-            None => {
+            None => name_x,
+        };
+        let badge = if row.flags & FLAG_SPECTATING != 0 {
+            Some(("SPEC", mix(base, AMBER, 0.18), mix(AMBER, DIM, 0.15)))
+        } else {
+            class_short(row.class_id).map(|short| (short, mix(base, EDGE, 0.16), DIM))
+        };
+        let available = name_x + name_width - label_x;
+        let mut text_width = available;
+        if let Some((tag, fill, ink)) = badge {
+            let badge_width = self.unscale(self.text_width(FONT_TINY, tag)) + 6;
+            if available >= badge_width + 36 {
+                let badge_x = name_x + name_width - badge_width;
+                self.fill_rounded(badge_x, row_y + 3, badge_width, height - 6, 3, fill);
                 self.text_in_bounds(
-                    (name_x, row_y, name_width, height),
-                    FONT_BODY,
-                    name_ink,
-                    DT_LEFT | vertical_center,
-                    &row.name,
+                    (badge_x, row_y, badge_width, height),
+                    FONT_TINY,
+                    ink,
+                    DT_CENTER | vertical_center,
+                    tag,
                 );
+                text_width = badge_x - 4 - label_x;
             }
         }
+        self.text_in_bounds(
+            (label_x, row_y, text_width, height),
+            FONT_BODY,
+            name_ink,
+            DT_LEFT | vertical_center,
+            &row.name,
+        );
     }
 }

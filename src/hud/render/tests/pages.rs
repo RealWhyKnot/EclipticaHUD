@@ -14,7 +14,7 @@ fn stage_table_never_leaves_its_card() {
         end_timestamp: Some(1000 + index * 600 + 599),
         damage: 987_654_321_987 - index,
         taken: 98_765_432_198 + index,
-        deaths: crate::numeric::to_u32(index % 4) * 33,
+        max_dealt: crate::numeric::to_u32((index % 4) * 25_000),
         ..Default::default()
     };
     let mut game_state = GameState::default();
@@ -116,7 +116,11 @@ fn assert_stage_labels_fit(renderer: &Renderer, dpi: u32) {
         does_fit(FONT_BODY, &compact(u64::MAX / 2), SPLIT_COLUMNS[3].1),
         "{dpi}"
     );
-    assert!(does_fit(FONT_BODY, "999", SPLIT_COLUMNS[4].1), "{dpi}");
+    assert!(
+        does_fit(FONT_BODY, &compact(u64::from(u32::MAX)), SPLIT_COLUMNS[4].1),
+        "{dpi}"
+    );
+    assert_eq!(SPLIT_COLUMNS[4].3, "MAX");
     let hint = "999 to 999 of 999 stages, scroll for the rest";
     assert!(does_fit(FONT_TINY, hint, CONTENT_WIDTH - 24), "{dpi}");
     for label in ["FIGHT DMG", "STAGE DMG", "BOSSES", "TIME"] {

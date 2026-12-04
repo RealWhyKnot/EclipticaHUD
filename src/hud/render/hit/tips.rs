@@ -8,6 +8,7 @@ pub(crate) struct TooltipContext {
     pub board_status: u8,
     pub board_delete: u8,
     pub music_track: Option<&'static str>,
+    pub music_cache_bytes: u64,
 }
 
 impl Info {
@@ -42,8 +43,10 @@ impl Info {
             (Info::DealtGraph, _) => {
                 "Your damage per second across the fight; lines mark new phases"
             }
-            (Info::LastKill, true) => "What the game credited you with on your last boss kill",
-            (Info::LastKill, false) => "What the game credited you with when this boss died",
+            (Info::LastKill, true) => {
+                "Live strike vs non-strike split, or your last boss kill credit"
+            }
+            (Info::LastKill, false) => "Strike vs non-strike damage split for this boss fight",
             (Info::Taken(0), true) => {
                 "Damage taken per second over the stat window, or across the run"
             }
@@ -53,14 +56,14 @@ impl Info {
             }
             (Info::Taken(1), false) => "Damage taken divided by the fight or run time",
             (Info::Taken(2), true) => {
-                "Damage you took this fight or stage; between bosses, run deaths"
+                "Damage taken this fight or stage; between bosses, biggest hit dealt"
             }
             (Info::Taken(2), false) | (Info::TakenMore(0), true) => "How many times you were hit",
             (Info::TakenGraph, _) => {
                 "Damage you took per second across the fight; lines mark new phases"
             }
             (Info::LastHit, _) => "Newest hit on you, who it came from and how long ago",
-            (Info::Deaths, _) => "How many times you died in this fight or run",
+            (Info::Deaths, _) => "Biggest hit dealt or strike damage share in this fight or run",
             (Info::TakenMore(0), false) | (Info::TakenMore(1), true) => {
                 "The largest single hit on you"
             }
@@ -68,10 +71,7 @@ impl Info {
                 "Damage taken divided by the number of hits"
             }
             (Info::Dealt(_) | Info::Taken(_) | Info::TakenMore(_) | Info::MusicTrack, _) => "",
-            (Info::TopAttacks, true) => {
-                "The attacks that hurt most and how often each hit; run deaths at right"
-            }
-            (Info::TopAttacks, false) => "The attacks that hurt most and how often each hit",
+            (Info::TopAttacks, _) => "The attacks that hurt most and how often each hit",
             (Info::Vr, _) => "SteamVR overlay: green when on, grey without SteamVR, red on errors",
             (Info::LogDot, _) => {
                 "VRChat log: green while it's being read, amber while waiting for it"
@@ -88,6 +88,9 @@ impl Info {
 impl Hit {
     fn music_tip(self, context: TooltipContext) -> Option<Cow<'static, str>> {
         match self {
+            Hit::Music if context.flags.has(Flag::MusicDeviceFailing) => {
+                Some(Cow::Borrowed("Audio device error; the HUD keeps trying"))
+            }
             Hit::Music if context.flags.has(Flag::MusicFailing) => Some(Cow::Borrowed(
                 "Can't play old music right now; the HUD keeps trying",
             )),
@@ -98,6 +101,14 @@ impl Hit {
             Hit::MusicVolume => Some(Cow::Borrowed(
                 "Old music volume; drag, click or scroll to change it",
             )),
+            Hit::MusicCacheClear if context.music_cache_bytes == 0 => {
+                Some(Cow::Borrowed("Music cache is already empty"))
+            }
+            Hit::MusicCacheClear => Some(Cow::Borrowed("Delete cached old music tracks")),
+            Hit::MusicMute if context.flags.has(Flag::MusicMuted) => {
+                Some(Cow::Borrowed("Unmute old music playback"))
+            }
+            Hit::MusicMute => Some(Cow::Borrowed("Mute old music without hiding the strip")),
             Hit::MusicSkip if context.flags.has(Flag::MusicReroll) => {
                 Some(Cow::Borrowed("Skip to next track"))
             }
@@ -105,9 +116,28 @@ impl Hit {
                 Some(Cow::Borrowed("Fixed track for this zone"))
             }
             Hit::MusicSkip => Some(Cow::Borrowed("No track to skip")),
+            Hit::Info(Info::MusicTrack) if context.flags.has(Flag::MusicDeviceFailing) => Some(
+                Cow::Borrowed("Audio output device error; check Windows audio"),
+            ),
             Hit::Info(Info::MusicTrack) if context.flags.has(Flag::MusicFailing) => {
                 Some(Cow::Borrowed("Can't play this track; the HUD keeps trying"))
             }
+            Hit::Info(Info::MusicTrack) if context.flags.has(Flag::MusicMuted) => Some(
+                context
+                    .music_track
+                    .and_then(crate::music::track_info)
+                    .map_or(Cow::Borrowed("Old music is muted"), |info| {
+                        Cow::Owned(format!("{} by {} (muted)", info.title, info.artist))
+                    }),
+            ),
+            Hit::Info(Info::MusicTrack) if context.flags.has(Flag::MusicLoading) => Some(
+                context
+                    .music_track
+                    .and_then(crate::music::track_info)
+                    .map_or(Cow::Borrowed("Loading track"), |info| {
+                        Cow::Owned(format!("Loading {} by {}", info.title, info.artist))
+                    }),
+            ),
             Hit::Info(Info::MusicTrack) => Some(
                 context
                     .music_track
@@ -120,28 +150,31 @@ impl Hit {
         }
     }
 
+    fn settings_tip(self) -> Option<Cow<'static, str>> {
+        Some(Cow::Borrowed(match self {
+            Hit::Settings => "Size, opacity, stat window, sound, old music, Discord and sharing",
+            Hit::ScaleDown => "Make the HUD smaller",
+            Hit::ScaleUp => "Make the HUD bigger",
+            Hit::AlphaDown => "Make the HUD more see-through",
+            Hit::AlphaUp => "Make the HUD less see-through",
+            Hit::WindowDown => "Average the live DPS and damage taken over fewer seconds",
+            Hit::WindowUp => "Average the live DPS and damage taken over more seconds",
+            Hit::SoundVolume => "Alert sound volume; drag, click or scroll to change it",
+            Hit::VrHand => "Which controller holds the SteamVR overlay; click to switch",
+            Hit::VrPlace => "Where the overlay sits on your hand; click to switch",
+            _ => return None,
+        }))
+    }
+
     pub(crate) fn tip(self, context: TooltipContext) -> Cow<'static, str> {
-        if let Some(music) = self.music_tip(context) {
-            return music;
+        if let Some(tip) = self.music_tip(context).or_else(|| self.settings_tip()) {
+            return tip;
         }
         match self {
             Hit::Pin if context.flags.has(Flag::Topmost) => {
                 Cow::Borrowed("Kept above other windows; click to let them cover it")
             }
             Hit::Pin => Cow::Borrowed("Other windows can cover the HUD; click to keep it on top"),
-            Hit::Settings => {
-                Cow::Borrowed("Size, opacity, stat window, sound, old music, Discord and sharing")
-            }
-            Hit::ScaleDown => Cow::Borrowed("Make the HUD smaller"),
-            Hit::ScaleUp => Cow::Borrowed("Make the HUD bigger"),
-            Hit::AlphaDown => Cow::Borrowed("Make the HUD more see-through"),
-            Hit::AlphaUp => Cow::Borrowed("Make the HUD less see-through"),
-            Hit::WindowDown => {
-                Cow::Borrowed("Average the live DPS and damage taken over fewer seconds")
-            }
-            Hit::WindowUp => {
-                Cow::Borrowed("Average the live DPS and damage taken over more seconds")
-            }
             Hit::Party if context.flags.has(Flag::PartyOpen) => {
                 Cow::Borrowed("Close the shared damage window")
             }
@@ -197,9 +230,6 @@ impl Hit {
             Hit::Mute | Hit::Sound => {
                 Cow::Borrowed("Unmute the sound that plays when the boss targets you")
             }
-            Hit::SoundVolume => {
-                Cow::Borrowed("Alert sound volume; drag, click or scroll to change it")
-            }
             Hit::RunPrevious => Cow::Borrowed("Show the previous run"),
             Hit::RunNext => Cow::Borrowed("Show the next run, or the live run after the newest"),
             Hit::FightPrevious => {
@@ -209,12 +239,28 @@ impl Hit {
             Hit::Stages if context.flags.has(Flag::Stages) => {
                 Cow::Borrowed("Back to the damage cards for this page")
             }
-            Hit::Stages => Cow::Borrowed("Show time, damage and deaths for each stage of this run"),
+            Hit::Stages => {
+                Cow::Borrowed("Show time, damage and max hit for each stage of this run")
+            }
             Hit::Splits => {
                 Cow::Borrowed("Each stage counted with its boss fight. The lit row is this page")
             }
             Hit::Info(info) => Cow::Borrowed(info.tip(context.flags.has(Flag::Live))),
-            Hit::Music | Hit::MusicVolume | Hit::MusicSkip => Cow::Borrowed(""),
+            Hit::Settings
+            | Hit::ScaleDown
+            | Hit::ScaleUp
+            | Hit::AlphaDown
+            | Hit::AlphaUp
+            | Hit::WindowDown
+            | Hit::WindowUp
+            | Hit::SoundVolume
+            | Hit::VrHand
+            | Hit::VrPlace
+            | Hit::Music
+            | Hit::MusicVolume
+            | Hit::MusicCacheClear
+            | Hit::MusicMute
+            | Hit::MusicSkip => Cow::Borrowed(""),
         }
     }
 }

@@ -29,7 +29,7 @@ pub(super) fn format_duration(secs: u64) -> String {
     }
 }
 
-pub(super) fn group_digits(value: u64) -> String {
+pub(crate) fn group_digits(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {
@@ -43,7 +43,7 @@ pub(super) fn group_digits(value: u64) -> String {
 
 pub(super) const UNITS: [&str; 6] = ["K", "M", "B", "T", "Qa", "Qi"];
 
-pub(super) fn compact(value: u64) -> String {
+pub(crate) fn compact(value: u64) -> String {
     if value < 1000 {
         return value.to_string();
     }
@@ -62,4 +62,37 @@ pub(super) fn compact(value: u64) -> String {
         "{whole}{dot}{fraction}{}",
         UNITS[crate::numeric::to_usize(group) - 1]
     )
+}
+
+pub(super) fn format_cache_size(bytes: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+    if bytes == 0 {
+        return "0 MB".to_string();
+    }
+    if bytes >= GIB {
+        let tenths = (u128::from(bytes) * 10 + u128::from(GIB) / 2) / u128::from(GIB);
+        return format!("{}.{} GB", tenths / 10, tenths % 10);
+    }
+    if bytes >= 100 * MIB {
+        let whole = (u128::from(bytes) + u128::from(MIB) / 2) / u128::from(MIB);
+        return format!("{whole} MB");
+    }
+    let tenths = ((u128::from(bytes) * 10 + u128::from(MIB) / 2) / u128::from(MIB)).max(1);
+    format!("{}.{} MB", tenths / 10, tenths % 10)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_size_formats_cleanly() {
+        assert_eq!(format_cache_size(0), "0 MB");
+        assert_eq!(format_cache_size(1), "0.1 MB");
+        assert_eq!(format_cache_size(50_000), "0.1 MB");
+        assert_eq!(format_cache_size(13_002_342), "12.4 MB");
+        assert_eq!(format_cache_size(358_612_992), "342 MB");
+        assert_eq!(format_cache_size(1_288_490_189), "1.2 GB");
+    }
 }

@@ -270,6 +270,56 @@ pub(crate) fn prune_unused(directory: &Path) {
     }
 }
 
+fn is_cache_audio_file(name: &str) -> bool {
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if extension == "part" {
+        return true;
+    }
+    is_youtube_id(stem) && matches!(extension, "m4a" | "mp4" | "webm" | "opus" | "ogg")
+}
+
+pub(crate) fn cache_size_bytes(directory: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|file_type| file_type.is_file()) {
+            continue;
+        }
+        let Some(name) = entry.file_name().into_string().ok() else {
+            continue;
+        };
+        if is_cache_audio_file(&name)
+            && let Ok(metadata) = entry.metadata()
+        {
+            total = total.saturating_add(metadata.len());
+        }
+    }
+    total
+}
+
+pub(crate) fn clear_cache_dir(directory: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|file_type| file_type.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|file_name| file_name.to_str()) else {
+            continue;
+        };
+        if is_cache_audio_file(name) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    cache_size_bytes(directory)
+}
+
 fn curl_config(url: &str) -> String {
     let escaped = url.replace('\\', "\\\\").replace('"', "\\\"");
     format!("url = \"{escaped}\"\n")
@@ -362,7 +412,7 @@ fn fetch_with(
     id: VideoId,
     cancel: &Cancel,
     mut downloader: impl FnMut(&str, &Path, &Cancel) -> Result<(), FetchError>,
-    lookup: impl FnOnce(VideoId) -> Result<Resolved, ResolveError>,
+    lookup: impl FnOnce(VideoId, &Cancel) -> Result<Resolved, ResolveError>,
 ) -> Result<PathBuf, FetchError> {
     let path = cached(directory, id);
     if is_media(&path) {
@@ -388,8 +438,9 @@ fn fetch_with(
             }
         }
     }
-    let resolved = match lookup(id) {
+    let resolved = match lookup(id, cancel) {
         Ok(resolved) => resolved,
+        Err(ResolveError::Cancelled) => return Err(FetchError::Cancelled),
         Err(_) if cancel.is_cancelled() => return Err(FetchError::Cancelled),
         Err(error) => return Err(FetchError::Resolve(error)),
     };
@@ -551,7 +602,7 @@ mod tests {
                 std::fs::write(part, b"\0\0\0\x18ftypdash").expect("part is writable");
                 Ok(())
             },
-            |_| panic!("resolver should not run when hosted download succeeds"),
+            |_, _| panic!("resolver should not run when hosted download succeeds"),
         );
         let path = result.expect("hosted download should succeed");
         assert_eq!(path, cached(&directory.0, "VKfyq_hOL0c"));
@@ -576,7 +627,7 @@ mod tests {
                 token.cancel();
                 Err(FetchError::Cancelled)
             },
-            |_| panic!("resolver should not run after cancellation"),
+            |_, _| panic!("resolver should not run after cancellation"),
         );
         assert!(matches!(result, Err(FetchError::Cancelled)));
         assert!(!cached(&directory.0, "VKfyq_hOL0c").exists());
@@ -589,7 +640,7 @@ mod tests {
             "VKfyq_hOL0c",
             &pre_cancelled,
             |_, _, _| panic!("download should not start when already cancelled"),
-            |_| panic!("resolver should not start when already cancelled"),
+            |_, _| panic!("resolver should not start when already cancelled"),
         );
         assert!(matches!(result, Err(FetchError::Cancelled)));
     }
@@ -628,7 +679,7 @@ mod tests {
                         Ok(())
                     }
                 },
-                |id| {
+                |id, _| {
                     assert_eq!(id, "Sqhi0qWnftk");
                     Ok(Resolved {
                         url: "https://fallback.example/audio.m4a".to_string(),
@@ -663,7 +714,7 @@ mod tests {
                 token.cancel();
                 Err(FetchError::Download(Some(22)))
             },
-            |_| panic!("resolver should not run once cancelled"),
+            |_, _| panic!("resolver should not run once cancelled"),
         );
         assert!(matches!(result, Err(FetchError::Cancelled)));
         assert!(!directory.has_parts());
@@ -898,5 +949,49 @@ mod tests {
             std::fs::write(&path, bytes).expect("temp file is writable");
             assert!(!has_video_track(&path), "case {name} should return false");
         }
+    }
+
+    #[test]
+    fn cancelled_resolver_fallback_returns_cancelled() {
+        let directory = TestDir::new("resolver-cancel");
+        let cancel = Cancel::default();
+        let result = fetch_with(
+            &directory.0,
+            "Sqhi0qWnftk",
+            &cancel,
+            |_, _, _| Err(FetchError::Download(Some(22))),
+            |id, token| {
+                assert_eq!(id, "Sqhi0qWnftk");
+                assert!(!token.is_cancelled());
+                token.cancel();
+                Err(ResolveError::Cancelled)
+            },
+        );
+        assert!(matches!(result, Err(FetchError::Cancelled)));
+        assert!(!cached(&directory.0, "Sqhi0qWnftk").exists());
+    }
+
+    #[test]
+    fn cache_size_bytes_and_clear_cache_dir_only_touch_audio_cache_files() {
+        let directory = TestDir::new("cache-size-clear");
+        let track_a = directory.0.join("_ysPpT7-f4o.m4a");
+        let track_b = directory.0.join("VKfyq_hOL0c.m4a");
+        let part = directory.0.join("Sqhi0qWnftk.1.0.part");
+        let unrelated = directory.0.join("notes.txt");
+        let custom = directory.0.join("custom_track.m4a");
+        std::fs::write(&track_a, vec![1u8; 100]).expect("temp file is writable");
+        std::fs::write(&track_b, vec![2u8; 250]).expect("temp file is writable");
+        std::fs::write(&part, vec![3u8; 50]).expect("temp file is writable");
+        std::fs::write(&unrelated, vec![4u8; 999]).expect("temp file is writable");
+        std::fs::write(&custom, vec![5u8; 333]).expect("temp file is writable");
+
+        assert_eq!(cache_size_bytes(&directory.0), 400);
+        assert_eq!(clear_cache_dir(&directory.0), 0);
+        assert_eq!(cache_size_bytes(&directory.0), 0);
+        assert!(!track_a.exists());
+        assert!(!track_b.exists());
+        assert!(!part.exists());
+        assert!(unrelated.exists());
+        assert!(custom.exists());
     }
 }

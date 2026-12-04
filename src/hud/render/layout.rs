@@ -27,10 +27,12 @@ pub(crate) const MUSIC_SKIP_HIT: (i32, i32, i32, i32) = (
     28,
     24,
 );
+pub(crate) const MUSIC_MUTE_HIT: (i32, i32, i32, i32) =
+    (MUSIC_SKIP_HIT.0 - 4 - 28, MUSIC_SKIP_HIT.1, 28, 24);
 pub(crate) const MUSIC_TRACK_BOUNDS: (i32, i32, i32, i32) = (
     MARGIN,
     MUSIC_STRIP_TOP,
-    MUSIC_SKIP_HIT.0 - MARGIN,
+    MUSIC_MUTE_HIT.0 - MARGIN,
     MUSIC_STRIP_HEIGHT,
 );
 
@@ -56,23 +58,27 @@ pub(crate) const SETTINGS_HIT: (i32, i32, i32, i32) = (228, 0, 32, 36);
 pub(crate) const SETTINGS_BUTTON: (i32, i32, i32, i32) = (232, 8, 24, 24);
 pub(crate) const PARTY_HIT: (i32, i32, i32, i32) = (196, 0, 32, 36);
 pub(crate) const PARTY_BUTTON: (i32, i32, i32, i32) = (200, 8, 24, 24);
-pub(crate) const SETTINGS_CARD: (i32, i32, i32, i32) = (MARGIN, 82, CONTENT_WIDTH, 416);
+pub(crate) const SETTINGS_CARD: (i32, i32, i32, i32) = (MARGIN, 82, CONTENT_WIDTH, 464);
 pub(crate) const SCALE_DOWN_HIT: (i32, i32, i32, i32) = (194, 98, 28, 24);
 pub(crate) const SCALE_UP_HIT: (i32, i32, i32, i32) = (306, 98, 28, 24);
-pub(crate) const ALPHA_DOWN_HIT: (i32, i32, i32, i32) = (194, 134, 28, 24);
-pub(crate) const ALPHA_UP_HIT: (i32, i32, i32, i32) = (306, 134, 28, 24);
-pub(crate) const WINDOW_DOWN_HIT: (i32, i32, i32, i32) = (194, 170, 28, 24);
-pub(crate) const WINDOW_UP_HIT: (i32, i32, i32, i32) = (306, 170, 28, 24);
-pub(crate) const SOUND_HIT: (i32, i32, i32, i32) = (226, 206, 80, 24);
-pub(crate) const SOUND_VOLUME_HIT: (i32, i32, i32, i32) = (186, 242, 98, 24);
-pub(crate) const MUSIC_HIT: (i32, i32, i32, i32) = (226, 278, 80, 24);
-pub(crate) const MUSIC_VOLUME_HIT: (i32, i32, i32, i32) = (186, 314, 98, 24);
+pub(crate) const ALPHA_DOWN_HIT: (i32, i32, i32, i32) = (194, 132, 28, 24);
+pub(crate) const ALPHA_UP_HIT: (i32, i32, i32, i32) = (306, 132, 28, 24);
+pub(crate) const WINDOW_DOWN_HIT: (i32, i32, i32, i32) = (194, 166, 28, 24);
+pub(crate) const WINDOW_UP_HIT: (i32, i32, i32, i32) = (306, 166, 28, 24);
+pub(crate) const SOUND_HIT: (i32, i32, i32, i32) = (226, 200, 80, 24);
+pub(crate) const SOUND_VOLUME_HIT: (i32, i32, i32, i32) = (186, 234, 98, 24);
+pub(crate) const MUSIC_HIT: (i32, i32, i32, i32) = (226, 268, 80, 24);
+pub(crate) const MUSIC_VOLUME_HIT: (i32, i32, i32, i32) = (186, 302, 98, 24);
+pub(crate) const MUSIC_CACHE_SIZE: (i32, i32, i32, i32) = (194, 336, 76, 24);
+pub(crate) const MUSIC_CACHE_CLEAR_HIT: (i32, i32, i32, i32) = (278, 336, 56, 24);
+pub(crate) const VR_HAND_HIT: (i32, i32, i32, i32) = (194, 370, 67, 24);
+pub(crate) const VR_PLACE_HIT: (i32, i32, i32, i32) = (267, 370, 67, 24);
 pub(crate) const VOLUME_TRACK: (i32, i32) = (194, 82);
 pub(crate) const VOLUME_VALUE: (i32, i32) = (286, 48);
-pub(crate) const DISCORD_HIT: (i32, i32, i32, i32) = (226, 350, 80, 24);
-pub(crate) const USAGE_HIT: (i32, i32, i32, i32) = (226, 386, 80, 24);
-pub(crate) const BOARD_HIT: (i32, i32, i32, i32) = (226, 422, 80, 24);
-pub(crate) const BOARD_DELETE_HIT: (i32, i32, i32, i32) = (226, 458, 80, 24);
+pub(crate) const DISCORD_HIT: (i32, i32, i32, i32) = (226, 404, 80, 24);
+pub(crate) const USAGE_HIT: (i32, i32, i32, i32) = (226, 438, 80, 24);
+pub(crate) const BOARD_HIT: (i32, i32, i32, i32) = (226, 472, 80, 24);
+pub(crate) const BOARD_DELETE_HIT: (i32, i32, i32, i32) = (226, 506, 80, 24);
 pub(crate) const SETTING_VALUE: (i32, i32) = (226, 80);
 pub(crate) const UPDATE_HIT: (i32, i32) = (230, LOGICAL_HEIGHT - 32);
 pub(crate) const PROMPT_AREA: (i32, i32) =
@@ -148,5 +154,7 @@ pub(crate) const PARTY_PAGE: (i32, i32, i32, i32) =
     (PARTY_OLDER.0 + 26, PARTY_OLDER.1, PAGE_WIDTH, 20);
 pub(crate) const PARTY_NEWER: (i32, i32, i32, i32) =
     (PARTY_OLDER.0 + 26 + PAGE_WIDTH, PARTY_OLDER.1, 26, 20);
+pub(crate) const PARTY_MODE_HIT: (i32, i32, i32, i32) = (MARGIN, 386, 84, 20);
+pub(crate) const PARTY_COPY_HIT: (i32, i32, i32, i32) = (292, 386, 54, 20);
 pub(crate) const ATTACK_BAR: (i32, i32) = (194, 64);
 pub(crate) const ATTACK_DAMAGE: (i32, i32) = (266, 68);

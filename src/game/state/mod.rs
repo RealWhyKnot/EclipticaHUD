@@ -52,6 +52,7 @@ pub(crate) enum Mode {
 pub(crate) const DEFAULT_WINDOW: u64 = 10;
 pub(crate) const TOKEN_ALERT_SECS: u64 = 8;
 pub(super) const FADE_OUT_TIMEOUT_SECS: u64 = 15;
+pub(super) const BOSS_DEATH_TIMEOUT_SECS: u64 = 30;
 
 #[derive(Default)]
 struct Seen {
@@ -67,6 +68,13 @@ enum SessionOrigin {
     Rejoin,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum WorldMetaTiming {
+    #[default]
+    Settled,
+    Incoming,
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BossCutscene {
     #[default]
@@ -75,7 +83,9 @@ pub(crate) enum BossCutscene {
         since: u64,
         has_locked: bool,
     },
-    Death,
+    Death {
+        since: u64,
+    },
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +136,8 @@ pub(crate) struct GameState {
     pub boss: Option<String>,
     pub fight_start: u64,
     pub fight_damage: u64,
+    pub(crate) fight_strike: u64,
+    pub(crate) fight_non_strike: u64,
     pub target: Option<String>,
     pub target_since: u64,
     pub me: Option<String>,
@@ -140,6 +152,7 @@ pub(crate) struct GameState {
     pub world_version: u32,
     pub world_updated: String,
     pub world_label: String,
+    world_meta_timing: WorldMetaTiming,
     pending_world_meta: Option<String>,
     pub history: VecDeque<TargetEntry>,
     pub targets_total: u64,
@@ -307,12 +320,19 @@ impl GameState {
             BossCutscene::Intro { since, has_locked } => {
                 now <= since.saturating_add(if has_locked { 45 } else { 2 })
             }
-            BossCutscene::None | BossCutscene::Death => false,
+            BossCutscene::None | BossCutscene::Death { .. } => false,
         }
     }
 
+    pub(crate) fn is_boss_death_cutscene_at(&self, now: u64) -> bool {
+        matches!(
+            self.music_cues.boss_cutscene,
+            BossCutscene::Death { since } if now <= since.saturating_add(BOSS_DEATH_TIMEOUT_SECS)
+        )
+    }
+
     pub(crate) fn is_boss_death_cutscene(&self) -> bool {
-        self.music_cues.boss_cutscene == BossCutscene::Death
+        self.is_boss_death_cutscene_at(self.last_timestamp)
     }
 
     #[cfg(test)]

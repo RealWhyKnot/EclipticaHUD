@@ -1,4 +1,4 @@
-use super::{GameState, Mode, SessionOrigin, TOKEN_ALERT_SECS};
+use super::{GameState, Mode, SessionOrigin, TOKEN_ALERT_SECS, WorldMetaTiming};
 use crate::game::event::Event;
 use crate::game::names::is_player_summon;
 use crate::game::run::{
@@ -32,7 +32,7 @@ impl GameState {
                     self.record_kill(pending);
                 }
             }
-            Event::Dealt { amount, .. } => self.dealt(timestamp, amount),
+            Event::Dealt { amount, is_strike } => self.dealt(timestamp, amount, is_strike),
             Event::DamageTaken { amount, source } => self.damage_taken(timestamp, amount, source),
             Event::Ownership { object, player } => self.ownership(timestamp, object, player),
             Event::Stage {
@@ -42,12 +42,14 @@ impl GameState {
             } => self.stage(timestamp, name, progress, class),
             Event::Intermission => self.intermission(timestamp),
             Event::Lobby => {
+                self.world_meta_timing = WorldMetaTiming::Settled;
                 self.end_run(timestamp, RunEnd::Lobby);
                 self.mode = Mode::Lobby;
             }
             Event::RoomLeft => self.leave_world(timestamp),
             Event::RoomEnter(name) => {
                 self.is_spectating = false;
+                self.world_meta_timing = WorldMetaTiming::Settled;
                 if !name.starts_with("Ecliptica") {
                     self.leave_world(timestamp);
                 }
@@ -103,6 +105,8 @@ impl GameState {
         self.dying.is_cursed = stage_deaths >= 2;
         self.fight_start = timestamp;
         self.fight_damage = 0;
+        self.fight_strike = 0;
+        self.fight_non_strike = 0;
         self.fight_taken = 0;
         self.fight_hits = 0;
         self.fight_max_hit = 0;
@@ -116,6 +120,7 @@ impl GameState {
         if matches!(self.mode, Mode::Lobby | Mode::Intermission) {
             return;
         }
+        self.world_meta_timing = WorldMetaTiming::Settled;
         let boss_progress = phase
             .trim()
             .parse::<f32>()
@@ -215,12 +220,17 @@ impl GameState {
         }
     }
 
-    fn dealt(&mut self, timestamp: u64, amount: u64) {
+    fn dealt(&mut self, timestamp: u64, amount: u64, is_strike: bool) {
         self.hits.push_back((timestamp, amount));
         self.clear_boss_intro();
         if self.boss.is_some() {
             let hit = crate::numeric::to_u32(amount);
             self.fight_damage += amount;
+            if is_strike {
+                self.fight_strike += amount;
+            } else {
+                self.fight_non_strike += amount;
+            }
             self.fight_max_dealt = self.fight_max_dealt.max(hit);
             if let Some(fight) = self.open_fight() {
                 fight.damage += amount;
@@ -229,6 +239,10 @@ impl GameState {
             }
         } else if self.is_pre_boss() {
             self.stage_stats.damage += amount;
+            self.stage_stats.max_dealt = self
+                .stage_stats
+                .max_dealt
+                .max(crate::numeric::to_u32(amount));
             self.stage_stats.add_damage(timestamp, amount);
         }
     }
@@ -275,6 +289,7 @@ impl GameState {
     fn stage(&mut self, timestamp: u64, name: String, progress: f32, class: String) {
         self.mode = Mode::Stage;
         self.is_spectating = false;
+        self.world_meta_timing = WorldMetaTiming::Settled;
         self.reset_music_cues();
         if !self.pending_tokens.is_empty() {
             self.level_tokens = std::mem::take(&mut self.pending_tokens);
@@ -289,6 +304,7 @@ impl GameState {
             self.close_stage(timestamp);
             self.boss = None;
             self.target = None;
+            self.fight_start = 0;
             if let Some(fight) = self.open_fight() {
                 fight.end_timestamp = Some(timestamp);
             }
@@ -332,6 +348,7 @@ impl GameState {
         self.close_stage(timestamp);
         self.mode = Mode::Intermission;
         self.is_spectating = false;
+        self.world_meta_timing = WorldMetaTiming::Settled;
         self.boss = None;
         self.target = None;
         self.reset_music_cues();
@@ -422,6 +439,8 @@ impl GameState {
         self.alive_since = None;
         self.fight_start = 0;
         self.fight_damage = 0;
+        self.fight_strike = 0;
+        self.fight_non_strike = 0;
         self.fight_taken = 0;
         self.fight_hits = 0;
         self.fight_max_hit = 0;

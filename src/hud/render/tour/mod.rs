@@ -272,6 +272,7 @@ fn write_ui_tour() {
                     pressed: None,
                     tip: None,
                     is_vr,
+                    is_copied: false,
                 });
                 let tag = if is_vr { "_vr" } else { "" };
                 save(&renderer, &format!("party_{name}{tag}{suffix}"));
@@ -285,6 +286,7 @@ fn write_ui_tour() {
             pressed: None,
             tip: Some(PartyHit::Toggle),
             is_vr: false,
+            is_copied: false,
         });
         save(&renderer, &format!("party_hover_toggle{suffix}"));
         let party_pane = PartyPane {
@@ -300,6 +302,7 @@ fn write_ui_tour() {
             pressed: None,
             tip: Some(PartyHit::Status),
             is_vr: false,
+            is_copied: false,
         });
         save(&renderer, &format!("party_taken_tip{suffix}"));
     }

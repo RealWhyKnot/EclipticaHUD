@@ -70,13 +70,13 @@ pub(super) fn window_position(hwnd: HWND) -> Option<(i32, i32)> {
 
 pub(super) fn save_position(hwnd: HWND) {
     if let Some((left, top)) = window_position(hwnd) {
-        write_data("pos.txt", format!("{left} {top}"));
+        write_data("pos.txt", &format!("{left} {top}"));
     }
 }
 
 pub(super) fn save_log_position(hwnd: HWND, is_open: bool) {
     if let Some((left, top)) = window_position(hwnd) {
-        write_data("logpos.txt", format!("{left} {top} {}", u8::from(is_open)));
+        write_data("logpos.txt", &format!("{left} {top} {}", u8::from(is_open)));
     }
 }
 
@@ -84,7 +84,7 @@ pub(super) fn save_party_position(hwnd: HWND, is_open: bool) {
     if let Some((left, top)) = window_position(hwnd) {
         write_data(
             "partypos.txt",
-            format!("{left} {top} {}", u8::from(is_open)),
+            &format!("{left} {top} {}", u8::from(is_open)),
         );
     }
 }
