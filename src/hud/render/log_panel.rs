@@ -18,12 +18,12 @@ use windows_sys::Win32::Graphics::Gdi::{
     DT_CENTER, DT_LEFT, DT_RIGHT, DT_VCENTER, GdiFlush, IntersectClipRect, RestoreDC, SaveDC,
 };
 
-struct LogRow<'a> {
+struct LogRow<'text> {
     mark: u32,
     timestamp: u64,
-    tag: (&'a str, usize, u32),
-    who: (&'a str, u32),
-    what: Option<&'a str>,
+    tag: (&'text str, usize, u32),
+    who: (&'text str, u32),
+    what: Option<&'text str>,
 }
 
 impl Renderer {

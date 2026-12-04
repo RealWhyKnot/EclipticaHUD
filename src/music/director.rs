@@ -17,26 +17,26 @@ pub(crate) struct SceneCues {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Scene<'a> {
+pub(crate) struct Scene<'state> {
     pub is_wanted: bool,
     pub mode: Mode,
-    pub stage: &'a str,
+    pub stage: &'state str,
     pub stage_start_timestamp: u64,
     pub progress: f32,
     pub stage_number: Option<u32>,
-    pub boss: Option<&'a str>,
+    pub boss: Option<&'state str>,
     pub is_pre_boss: bool,
     pub is_jim_phase_three_killed: bool,
     pub cues: SceneCues,
 }
 
-impl<'a> Scene<'a> {
+impl<'state> Scene<'state> {
     #[cfg(test)]
-    pub(crate) fn of(state: &'a GameState, is_wanted: bool) -> Scene<'a> {
+    pub(crate) fn of(state: &'state GameState, is_wanted: bool) -> Scene<'state> {
         Self::of_at(state, is_wanted, state.last_timestamp())
     }
 
-    pub(crate) fn of_at(state: &'a GameState, is_wanted: bool, now: u64) -> Scene<'a> {
+    pub(crate) fn of_at(state: &'state GameState, is_wanted: bool, now: u64) -> Scene<'state> {
         let mode = if state.mode == Mode::Idle && state.fight_start > 0 {
             Mode::Stage
         } else {

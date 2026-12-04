@@ -313,7 +313,7 @@ static OUTBOX: Mutex<Option<Outbox>> = Mutex::new(None);
 static KEY: Mutex<String> = Mutex::new(String::new());
 static WAKE: Condvar = Condvar::new();
 
-fn with<T>(action: impl FnOnce(&mut Outbox) -> T) -> T {
+fn with<Out>(action: impl FnOnce(&mut Outbox) -> Out) -> Out {
     let mut guard = OUTBOX
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -239,8 +239,8 @@ enum Stage {
     Notified,
 }
 
-pub(crate) struct ClipSplicer<'a, F> {
-    clip: &'a Clip,
+pub(crate) struct ClipSplicer<'clip, OnAudio> {
+    clip: &'clip Clip,
     should_trim_start: bool,
     min_commit_frames: usize,
     stage: Stage,
@@ -248,16 +248,16 @@ pub(crate) struct ClipSplicer<'a, F> {
     tail: Vec<i16>,
     is_splicing: bool,
     head: Vec<i16>,
-    on_audio: F,
+    on_audio: OnAudio,
 }
 
-impl<'a, F: FnMut()> ClipSplicer<'a, F> {
+impl<'clip, OnAudio: FnMut()> ClipSplicer<'clip, OnAudio> {
     pub(crate) fn new(
-        clip: &'a Clip,
+        clip: &'clip Clip,
         should_trim_start: bool,
         min_commit_frames: usize,
-        on_audio: F,
-    ) -> ClipSplicer<'a, F> {
+        on_audio: OnAudio,
+    ) -> ClipSplicer<'clip, OnAudio> {
         ClipSplicer {
             clip,
             should_trim_start,

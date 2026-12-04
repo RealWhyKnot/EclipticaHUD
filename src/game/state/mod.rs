@@ -92,9 +92,9 @@ struct Dying {
 }
 
 #[derive(Default)]
-pub(crate) struct KeptLines<'a> {
+pub(crate) struct KeptLines<'raw> {
     pending: Option<String>,
-    current: Option<Cow<'a, str>>,
+    current: Option<Cow<'raw, str>>,
 }
 
 impl KeptLines<'_> {
@@ -342,7 +342,7 @@ impl GameState {
         self.feed_kept(raw).map(|(timestamp, _)| timestamp)
     }
 
-    pub(crate) fn feed_kept<'a>(&mut self, raw: &'a str) -> Option<(u64, KeptLines<'a>)> {
+    pub(crate) fn feed_kept<'raw>(&mut self, raw: &'raw str) -> Option<(u64, KeptLines<'raw>)> {
         if let Some(line) = split_line(raw) {
             let pending = self.pending_world_meta.take();
             if let Some(ref meta) = pending {

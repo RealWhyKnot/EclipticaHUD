@@ -43,14 +43,14 @@ pub(super) const MISSED: &str = "before you joined";
 pub(super) const MISSED_FROM: &str = "result and time from your party";
 pub(super) const COLUMN_WIDTH: i32 = (CONTENT_WIDTH - 24) / 3;
 
-enum Live<'a> {
+enum Live<'run> {
     PreBoss,
-    Inter(&'a Run),
+    Inter(&'run Run),
     Fight,
     Idle,
 }
 
-fn live_kind<'a>(frame: &Frame, game_state: &'a GameState) -> Live<'a> {
+fn live_kind<'state>(frame: &Frame, game_state: &'state GameState) -> Live<'state> {
     if !frame.is_live() || frame.is_empty() {
         return Live::Idle;
     }

@@ -119,8 +119,8 @@ impl PartyPane {
     }
 }
 
-pub(crate) struct PartyView<'a> {
-    pub pane: &'a PartyPane,
+pub(crate) struct PartyView<'pane> {
+    pub pane: &'pane PartyPane,
     pub hover: Option<PartyHit>,
     pub pressed: Option<PartyHit>,
     pub tip: Option<PartyHit>,

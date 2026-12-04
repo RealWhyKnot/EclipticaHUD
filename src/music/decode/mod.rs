@@ -57,13 +57,13 @@ enum RangeStatus {
     SeekFailed,
 }
 
-fn read_segment<F: FnMut()>(
+fn read_segment<OnAudio: FnMut()>(
     source: &Source,
     should_seek: bool,
     segment_start_ms: u32,
     segment_end_ms: Option<u32>,
     track: Track,
-    splicer: &mut ClipSplicer<'_, F>,
+    splicer: &mut ClipSplicer<'_, OnAudio>,
     is_wanted: &mut impl FnMut() -> bool,
 ) -> Result<(RangeStatus, usize), DecodeError> {
     let has_skip_overlap = track.has_skip()

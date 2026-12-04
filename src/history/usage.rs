@@ -78,7 +78,7 @@ impl History {
             .map_or_default(|rows| rows.flatten().collect())
     }
 
-    pub(crate) fn snapshot<T>(&self, action: impl FnOnce() -> T) -> T {
+    pub(crate) fn snapshot<Out>(&self, action: impl FnOnce() -> Out) -> Out {
         let has_begun = self.database.execute_batch("BEGIN").is_ok();
         let out = action();
         if has_begun && self.database.execute_batch("COMMIT").is_err() {

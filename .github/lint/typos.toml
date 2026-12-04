@@ -1,3 +1,9 @@
+[default]
+extend-ignore-re = [
+  '\([0-9a-f]{7,40}\)',
+  "specytaty imput",
+]
+
 [files]
 extend-exclude = [
   "*.lock",
@@ -9,9 +15,6 @@ extend-exclude = [
   "node_modules/",
   ".yarn/",
 ]
-
-[default]
-extend-ignore-re = ["specytaty imput"]
 
 [default.extend-identifiers]
 TME_LEAVE = "TME_LEAVE"

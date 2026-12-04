@@ -230,7 +230,7 @@ fn test_want(port: u16, location: &str) -> Want {
     }
 }
 
-fn wait_for<T>(mut poll: impl FnMut() -> Option<T>) -> T {
+fn wait_for<Out>(mut poll: impl FnMut() -> Option<Out>) -> Out {
     let end = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(value) = poll() {

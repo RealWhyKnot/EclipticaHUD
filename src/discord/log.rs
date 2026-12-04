@@ -15,7 +15,7 @@ const MAX_BYTES: u64 = 64 * 1024;
 const TARGET: &str = concat!(env!("CARGO_CRATE_NAME"), "::discord");
 const MUSIC_TARGET: &str = concat!(env!("CARGO_CRATE_NAME"), "::music");
 
-struct TextLayer<F>(F);
+struct TextLayer<Sink>(Sink);
 
 #[derive(Default)]
 struct Message(String);
@@ -28,7 +28,7 @@ impl Visit for Message {
     }
 }
 
-impl<Inner: Subscriber, F: Fn(&str) + Send + Sync + 'static> Layer<Inner> for TextLayer<F> {
+impl<Inner: Subscriber, Sink: Fn(&str) + Send + Sync + 'static> Layer<Inner> for TextLayer<Sink> {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, Inner>) {
         let mut message = Message::default();
         event.record(&mut message);

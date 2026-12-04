@@ -158,8 +158,8 @@ pub(crate) enum VrStatus {
     Failing,
 }
 
-pub(crate) struct Panel<'a> {
-    pub(crate) rgba: &'a [u8],
+pub(crate) struct Panel<'frame> {
+    pub(crate) rgba: &'frame [u8],
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) has_changed: bool,
@@ -168,8 +168,8 @@ pub(crate) struct Panel<'a> {
     pub(crate) scale: f32,
 }
 
-struct VrFrame<'a> {
-    rgba: &'a [u8],
+struct VrFrame<'frame> {
+    rgba: &'frame [u8],
     width: u32,
     height: u32,
     has_changed: bool,

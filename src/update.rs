@@ -117,11 +117,11 @@ pub(crate) fn relaunch() {
     }
 }
 
-fn retry<T>(
+fn retry<Out>(
     delays: &[u64],
     mut sleep: impl FnMut(Duration),
-    mut operation: impl FnMut() -> Result<T, ()>,
-) -> Result<T, ()> {
+    mut operation: impl FnMut() -> Result<Out, ()>,
+) -> Result<Out, ()> {
     for &secs in delays {
         if let Ok(value) = operation() {
             return Ok(value);

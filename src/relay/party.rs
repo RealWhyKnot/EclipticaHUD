@@ -325,7 +325,7 @@ mod tests {
     const MEMBER_C: Member = [3; 8];
     const OWN_MEMBER: Member = [9; 8];
 
-    fn row<'a>(view: &'a [PartyRow], name: &str) -> &'a PartyRow {
+    fn row<'view>(view: &'view [PartyRow], name: &str) -> &'view PartyRow {
         view.iter().find(|row| row.name == name).unwrap()
     }
 

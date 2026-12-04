@@ -97,9 +97,9 @@ pub(super) enum FinishMode {
     AbortIfEmpty,
 }
 
-pub(super) fn finish_splicer<F: FnMut()>(
+pub(super) fn finish_splicer<OnAudio: FnMut()>(
     clip: &Clip,
-    splicer: ClipSplicer<'_, F>,
+    splicer: ClipSplicer<'_, OnAudio>,
     base_loop_start: usize,
     should_trim_end: bool,
     playback: Playback,

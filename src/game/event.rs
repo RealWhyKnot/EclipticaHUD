@@ -125,9 +125,9 @@ impl Event {
     }
 }
 
-pub(crate) struct Line<'a> {
+pub(crate) struct Line<'raw> {
     pub timestamp: u64,
-    pub message: &'a str,
+    pub message: &'raw str,
 }
 
 pub(crate) fn split_line(raw: &str) -> Option<Line<'_>> {

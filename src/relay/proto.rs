@@ -86,7 +86,7 @@ pub(crate) fn encode_run(summary: &Summary, now: u64) -> Vec<u8> {
 }
 
 pub(crate) fn decode_run(bytes: &[u8], base: u64) -> Option<Summary> {
-    fn take<'a>(bytes: &mut &'a [u8], count: usize) -> Option<&'a [u8]> {
+    fn take<'buf>(bytes: &mut &'buf [u8], count: usize) -> Option<&'buf [u8]> {
         let (head, rest) = bytes.split_at_checked(count)?;
         *bytes = rest;
         Some(head)

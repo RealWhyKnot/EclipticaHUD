@@ -13,10 +13,10 @@ pub(crate) enum Filter {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Row<'a> {
-    Hit(&'a TakenEntry),
-    Target(&'a TargetEntry),
-    Fight(&'a BossFight),
+pub(crate) enum Row<'entry> {
+    Hit(&'entry TakenEntry),
+    Target(&'entry TargetEntry),
+    Fight(&'entry BossFight),
     Death { timestamp: u64, sequence: u64 },
 }
 
@@ -35,11 +35,11 @@ impl Row<'_> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Source<'a> {
-    pub fights: &'a [BossFight],
-    pub hits: &'a VecDeque<TakenEntry>,
-    pub targets: &'a VecDeque<TargetEntry>,
-    pub deaths: &'a VecDeque<(u64, u64)>,
+pub(crate) struct Source<'data> {
+    pub fights: &'data [BossFight],
+    pub hits: &'data VecDeque<TakenEntry>,
+    pub targets: &'data VecDeque<TargetEntry>,
+    pub deaths: &'data VecDeque<(u64, u64)>,
 }
 
 pub(crate) fn live(game_state: &GameState) -> Option<Source<'_>> {

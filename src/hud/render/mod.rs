@@ -428,7 +428,11 @@ impl Renderer {
         }
     }
 
-    pub(super) fn tip_lines<'a>(&self, text: &'a str, window_width: i32) -> (i32, Vec<&'a str>) {
+    pub(super) fn tip_lines<'text>(
+        &self,
+        text: &'text str,
+        window_width: i32,
+    ) -> (i32, Vec<&'text str>) {
         let max = window_width - 16;
         let width = (crate::numeric::to_i32(text.chars().count()) * 6 + 20).min(max);
         if self.text_width(FONT_TINY, text) + self.device_pixels(TIP_INSET)

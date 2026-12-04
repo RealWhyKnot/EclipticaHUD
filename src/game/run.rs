@@ -54,7 +54,7 @@ pub(crate) fn tally(list: &mut Vec<Tally>, who: &str, attack: &str, amount: u64)
     add_tally(list, who, attack, amount, 1);
 }
 
-pub(crate) fn merge_tallies<'a>(groups: impl Iterator<Item = &'a [Tally]>) -> Vec<Tally> {
+pub(crate) fn merge_tallies<'group>(groups: impl Iterator<Item = &'group [Tally]>) -> Vec<Tally> {
     let mut out = Vec::new();
     for tally in groups.flatten() {
         add_tally(&mut out, &tally.who, &tally.attack, tally.total, tally.hits);
@@ -387,22 +387,22 @@ pub(crate) enum Page {
     Boss(std::ops::Range<usize>),
 }
 
-pub(crate) struct FightGroup<'a> {
-    pub fights: &'a [BossFight],
-    pub name: &'a str,
+pub(crate) struct FightGroup<'fights> {
+    pub fights: &'fights [BossFight],
+    pub name: &'fights str,
     pub start: u64,
     pub damage: u64,
     pub taken: u64,
     pub hits: u32,
     pub kill: Option<(u64, u64)>,
-    pub last: &'a BossFight,
+    pub last: &'fights BossFight,
     pub phase_count: usize,
     pub cleared: Option<bool>,
     pub is_missed: bool,
 }
 
-impl<'a> FightGroup<'a> {
-    fn of(fights: &'a [BossFight], cleared: Option<bool>) -> Option<FightGroup<'a>> {
+impl<'fights> FightGroup<'fights> {
+    fn of(fights: &'fights [BossFight], cleared: Option<bool>) -> Option<FightGroup<'fights>> {
         let last = fights.last()?;
         Some(FightGroup {
             fights,
