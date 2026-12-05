@@ -1,9 +1,8 @@
-use super::Renderer;
+use std::fmt::Write as _;
+
+use super::engine::escape_html;
 use super::format::{format_count, format_duration};
-use super::layout::{CONTENT_WIDTH, MARGIN};
-use super::theme::{AMBER, DIM, FONT_BOSS, FONT_LABEL, FONT_TINY, GOOD, TEXT};
 use crate::game::state::GameState;
-use windows_sys::Win32::Graphics::Gdi::{DT_LEFT, DT_RIGHT, DT_VCENTER};
 
 pub(super) const ENEMY_LIMIT: usize = 999;
 
@@ -41,8 +40,51 @@ pub(super) fn enemies_text(shown: Shown) -> String {
     format!("{} {unit}", enemy_number(shown.count))
 }
 
+pub(super) struct ClearingIn {
+    pub secs: u64,
+    pub tokens: Option<(u32, u32)>,
+    pub enemies: Option<Shown>,
+}
+
+fn tone_class(shown: Shown) -> &'static str {
+    if shown.is_clear {
+        "ink-good"
+    } else if shown.count == 0 {
+        "ink-dim"
+    } else {
+        "ink-text"
+    }
+}
+
+pub(super) fn write_clearing_html(out: &mut String, clearing: &ClearingIn) {
+    out.push_str("<div class=\"boss-sub-row\"><span class=\"t-label ink-dim\">CLEARING</span>");
+    if let Some(enemies) = clearing.enemies {
+        let color_class = tone_class(enemies);
+        let text = enemies_text(enemies);
+        let _ = write!(out, "<span class=\"t-tiny {color_class} num\">");
+        escape_html(&text, out);
+        out.push_str("</span>");
+    }
+    out.push_str("</div><div class=\"boss-clearing-row\">");
+    let duration = format_duration(clearing.secs);
+    let _ = write!(
+        out,
+        "<span class=\"t-boss ink-amber num\">{duration}</span>"
+    );
+    if let Some((got, total)) = clearing.tokens {
+        let total_text = format_count(crate::numeric::to_usize(total), "token", "tokens");
+        let _ = write!(
+            out,
+            "<span class=\"t-tiny ink-dim num\">{got}/{total_text}</span>"
+        );
+    }
+    out.push_str("</div>");
+}
+
+#[cfg(test)]
 pub(super) const PAD: i32 = 12;
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Slot {
     pub left: i32,
@@ -55,13 +97,9 @@ pub(super) struct Slot {
     pub text: String,
 }
 
-pub(super) struct ClearingIn {
-    pub secs: u64,
-    pub tokens: Option<(u32, u32)>,
-    pub enemies: Option<Shown>,
-}
-
+#[cfg(test)]
 fn tone(shown: Shown) -> u32 {
+    use super::theme::{DIM, GOOD, TEXT};
     if shown.is_clear {
         GOOD
     } else if shown.count == 0 {
@@ -71,7 +109,12 @@ fn tone(shown: Shown) -> u32 {
     }
 }
 
+#[cfg(test)]
 pub(super) fn clearing_slots(clearing: &ClearingIn) -> Vec<Slot> {
+    use super::layout::{CONTENT_WIDTH, MARGIN};
+    use super::theme::{AMBER, DIM, FONT_BOSS, FONT_LABEL, FONT_TINY};
+    use windows_sys::Win32::Graphics::Gdi::{DT_LEFT, DT_RIGHT, DT_VCENTER};
+
     let (left, width) = (MARGIN + PAD, CONTENT_WIDTH - 2 * PAD);
     let slot = |top, height, font, color, flags, text: String| Slot {
         left,
@@ -113,18 +156,4 @@ pub(super) fn clearing_slots(clearing: &ClearingIn) -> Vec<Slot> {
         ));
     }
     out
-}
-
-impl Renderer {
-    pub(super) fn draw_clearing(&self, clearing: &ClearingIn) {
-        for slot in clearing_slots(clearing) {
-            self.text_in_bounds(
-                (slot.left, slot.top, slot.width, slot.height),
-                slot.font,
-                slot.color,
-                slot.flags,
-                &slot.text,
-            );
-        }
-    }
 }

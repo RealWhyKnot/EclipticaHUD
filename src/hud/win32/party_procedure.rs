@@ -1,15 +1,75 @@
 use super::{
-    BeginPaint, BitBlt, CREATESTRUCTW, DefWindowProcW, EndPaint, GW_OWNER, GWLP_USERDATA,
-    GetCursorPos, GetWindow, HTCAPTION, HTCLIENT, HWND, IDC_ARROW, IDC_HAND, LPARAM, LRESULT,
-    LoadCursorW, MOVING, Ordering, PAINTSTRUCT, POINT, PartyHit, PostMessageW, ReleaseCapture,
-    SRCCOPY, ScreenToClient, SetCapture, SetCursor, SetTimer, SetWindowLongPtrW, TIMER_ID,
+    BeginPaint, CREATESTRUCTW, DefWindowProcW, EndPaint, GW_OWNER, GWLP_USERDATA, GetCursorPos,
+    GetWindow, HTCAPTION, HTCLIENT, HWND, IDC_ARROW, IDC_HAND, LPARAM, LRESULT, LoadCursorW,
+    MOVING, Ordering, PAINTSTRUCT, PARTY_SIZE_BOUNDS, POINT, PartyHit, PostMessageW,
+    ReleaseCapture, ScreenToClient, SetCapture, SetCursor, SetTimer, SetWindowLongPtrW, TIMER_ID,
     VK_ESCAPE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
-    WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSELEAVE, WM_MOUSEMOVE,
-    WM_NCCREATE, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WPARAM, app_mut,
-    dpi_changed, drag_window, fit_windows, point, repaint, repaint_party, save_party,
-    save_party_position, sync_party, track_leave,
+    WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSELEAVE,
+    WM_MOUSEMOVE, WM_NCCREATE, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE,
+    WPARAM, app_mut, apply_min_max_info, dpi_changed, drag_window, fit_windows, point, repaint,
+    repaint_party, resize, save_party, save_party_position, save_party_size, size_from_lparam,
+    sync_party, track_leave,
 };
 use crate::hud::flags::Flag;
+
+unsafe fn party_resize_hit(hwnd: HWND, lparam: LPARAM) -> LRESULT {
+    // SAFETY: `party_wndproc` passes on the live window handle, and the user data is null or the App that `run` keeps alive.
+    unsafe {
+        let (cursor_x, cursor_y) = point(lparam);
+        let mut cursor = POINT {
+            x: cursor_x,
+            y: cursor_y,
+        };
+        ScreenToClient(hwnd, &raw mut cursor);
+        if let Some(app) = app_mut(hwnd) {
+            let width = app.party_window.renderer.width;
+            let height = app.party_window.renderer.height;
+            if let Some(edge) =
+                resize::edge_hit_test(cursor.x, cursor.y, width, height, resize::OUTER_RIM_PX)
+            {
+                return crate::numeric::to_isize(edge);
+            }
+            let hit = app.party_hit(cursor.x, cursor.y);
+            if hit.is_some_and(PartyHit::is_clickable) {
+                return crate::numeric::to_isize(HTCLIENT);
+            }
+            let border = resize::resize_border_px(app.party_window.dpi, app.shown_scale());
+            if let Some(edge) = resize::edge_hit_test(cursor.x, cursor.y, width, height, border) {
+                return crate::numeric::to_isize(edge);
+            }
+            if hit.is_some() {
+                return crate::numeric::to_isize(HTCLIENT);
+            }
+        }
+        crate::numeric::to_isize(HTCAPTION)
+    }
+}
+
+unsafe fn party_size(hwnd: HWND, lparam: LPARAM) {
+    // SAFETY: `party_wndproc` passes on the live window handle, and the user data is null or the App that `run` keeps alive.
+    unsafe {
+        let (new_width, new_height) = size_from_lparam(lparam);
+        if new_width > 0
+            && new_height > 0
+            && let Some(app) = app_mut(hwnd)
+            && (new_width, new_height)
+                != (
+                    app.party_window.renderer.width,
+                    app.party_window.renderer.height,
+                )
+        {
+            let (logical_width, logical_height) = resize::logical_from_physical(
+                new_width,
+                new_height,
+                app.party_window.dpi,
+                app.shown_scale(),
+                PARTY_SIZE_BOUNDS,
+            );
+            app.set_party_size(logical_width, logical_height);
+            repaint_party(app);
+        }
+    }
+}
 
 pub(super) unsafe extern "system" fn party_wndproc(
     hwnd: HWND,
@@ -34,33 +94,27 @@ pub(super) unsafe extern "system" fn party_wndproc(
                 let mut paint: PAINTSTRUCT = std::mem::zeroed();
                 let hdc = BeginPaint(hwnd, &raw mut paint);
                 if let Some(app) = app_mut(hwnd) {
-                    let renderer = &app.party_window.renderer;
-                    BitBlt(
-                        hdc,
-                        0,
-                        0,
-                        renderer.width,
-                        renderer.height,
-                        renderer.device_context,
-                        0,
-                        0,
-                        SRCCOPY,
-                    );
+                    app.party_window.renderer.blit_to(hdc);
                 }
                 EndPaint(hwnd, &raw const paint);
                 0
             }
-            WM_NCHITTEST => {
-                let (cursor_x, cursor_y) = point(lparam);
-                let mut cursor = POINT {
-                    x: cursor_x,
-                    y: cursor_y,
-                };
-                ScreenToClient(hwnd, &raw mut cursor);
-                if app_mut(hwnd).is_some_and(|app| app.party_hit(cursor.x, cursor.y).is_some()) {
-                    return crate::numeric::to_isize(HTCLIENT);
+            WM_NCHITTEST => party_resize_hit(hwnd, lparam),
+            WM_GETMINMAXINFO => {
+                if let Some(app) = app_mut(hwnd) {
+                    apply_min_max_info(
+                        hwnd,
+                        lparam,
+                        PARTY_SIZE_BOUNDS,
+                        app.party_window.dpi,
+                        app.shown_scale(),
+                    );
                 }
-                crate::numeric::to_isize(HTCAPTION)
+                0
+            }
+            WM_SIZE => {
+                party_size(hwnd, lparam);
+                0
             }
             WM_MOUSEMOVE => {
                 let (cursor_x, cursor_y) = point(lparam);
@@ -192,6 +246,7 @@ unsafe fn party_frame(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
                 let owner = GetWindow(hwnd, GW_OWNER);
                 if let Some(app) = app_mut(hwnd) {
                     fit_windows(app, owner);
+                    save_party_size(app.party_window.size.0, app.party_window.size.1);
                 }
                 save_party_position(hwnd, true);
                 0

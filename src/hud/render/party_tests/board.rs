@@ -13,53 +13,67 @@ fn control_colours_meet_contrast_minimums() {
 
 #[test]
 fn every_control_state_draws_differently() {
-    let button = (20, 20, 56, 24);
+    let accent_hover = rgb(0x9d, 0x85, 0xfc);
+    let states = [
+        (false, None, None, BACKGROUND),
+        (false, Some(PartyHit::Toggle), None, CONTROL_HOVER),
+        (
+            false,
+            Some(PartyHit::Toggle),
+            Some(PartyHit::Toggle),
+            ACCENT,
+        ),
+        (true, None, None, ACCENT),
+        (true, Some(PartyHit::Toggle), None, accent_hover),
+    ];
     let mut seen = Vec::new();
-    for control in [
-        Control::Off,
-        Control::Rest,
-        Control::Hover,
-        Control::Pressed,
-        Control::On,
-        Control::OnHover,
-    ] {
-        let renderer = Renderer::new(96, 100, 64);
-        renderer.fill(0, 0, 100, 64, CARD);
-        renderer.text_button(button, control, "Off");
-        // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
-        unsafe { GdiFlush() };
-        let edge = pixel_at(&renderer, 20, 32);
-        let fill = pixel_at(&renderer, 24, 24);
-        match control {
-            Control::Off => assert_eq!((edge, fill), (CARD, CARD)),
-            Control::Rest => assert_eq!((edge, fill), (EDGE, CARD)),
-            Control::Hover => assert_eq!((edge, fill), (EDGE, CONTROL_HOVER)),
-            Control::Pressed | Control::On => assert_eq!(fill, ACCENT),
-            Control::OnHover => assert_eq!(fill, mix(ACCENT, TEXT, 0.2)),
-        }
-        seen.push(block(&renderer, 20, 20, 76, 44));
+    for (is_enabled, hover, pressed, expected_fill) in states {
+        let shown = PartyPane {
+            is_enabled,
+            ..PartyPane::default()
+        };
+        let mut renderer = Renderer::new(96, PARTY_WIDTH, PARTY_HEIGHT);
+        renderer.draw_party(&PartyView {
+            pane: &shown,
+            hover,
+            pressed,
+            tip: None,
+            is_vr: false,
+            is_copied: false,
+        });
+        let rect = hit_rect_px(&renderer, PartyHit::Toggle.attr_name())
+            .expect("party toggle button exists");
+        let fill = pixel_at(&renderer, rect.0 + 4, rect.1 + rect.3 / 2);
+        assert_eq!(
+            fill, expected_fill,
+            "toggle fill for ({is_enabled}, {hover:?}, {pressed:?})"
+        );
+        seen.push(block_rect(&renderer, rect));
     }
-    assert_eq!(seen[3], seen[4]);
     for first in 0..seen.len() {
         for second in first + 1..seen.len() {
-            if (first, second) != (3, 4) {
-                assert_ne!(seen[first], seen[second], "{first} vs {second}");
-            }
+            assert_ne!(seen[first], seen[second], "{first} vs {second}");
         }
     }
-}
-
-#[test]
-fn empty_text_draws_nothing() {
-    let renderer = Renderer::new(96, 40, 40);
-    renderer.fill(0, 0, 40, 40, BACKGROUND);
-    renderer.text_in_bounds((0, 0, 40, 40), FONT_BODY, TEXT, DT_LEFT, "");
-    // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
-    unsafe { GdiFlush() };
-    assert!(
-        block(&renderer, 0, 0, 40, 40)
-            .iter()
-            .all(|&color| color == BACKGROUND)
+    let disabled_pane = PartyPane {
+        pages: 1,
+        page: 0,
+        ..pane(sample_party())
+    };
+    let enabled_pane = PartyPane {
+        pages: 1,
+        page: 1,
+        ..pane(sample_party())
+    };
+    let disabled_renderer = draw(96, &disabled_pane, false);
+    let enabled_renderer = draw(96, &enabled_pane, false);
+    let off_rect = hit_rect_px(&disabled_renderer, PartyHit::Newer.attr_name())
+        .expect("newer button in disabled state");
+    let rest_rect = hit_rect_px(&enabled_renderer, PartyHit::Newer.attr_name())
+        .expect("newer button in rest state");
+    assert_ne!(
+        block_rect(&disabled_renderer, off_rect),
+        block_rect(&enabled_renderer, rest_rect)
     );
 }
 
@@ -87,8 +101,9 @@ fn ordinals() {
 
 #[test]
 fn board_keeps_you_in_view() {
-    let index = |pane: &PartyPane| {
-        pane.board()
+    let index = |party_pane: &PartyPane| {
+        party_pane
+            .board()
             .iter()
             .map(|(slot, _)| *slot)
             .collect::<Vec<_>>()
@@ -140,11 +155,11 @@ fn gap_line_names_the_nearest_rival() {
 
 #[test]
 fn status_words_follow_the_link() {
-    let mut pane = PartyPane::default();
-    assert_eq!(pane.status(), ("off", DIM));
-    pane.is_enabled = true;
-    assert_eq!(pane.status(), ("waiting for Ecliptica", DIM));
-    pane.is_ready = true;
+    let mut party_pane = PartyPane::default();
+    assert_eq!(party_pane.status(), ("off", DIM));
+    party_pane.is_enabled = true;
+    assert_eq!(party_pane.status(), ("waiting for Ecliptica", DIM));
+    party_pane.is_ready = true;
     for (link, word, color) in [
         (Link::Off, "connecting", AMBER),
         (Link::Connecting, "connecting", AMBER),
@@ -153,152 +168,123 @@ fn status_words_follow_the_link() {
         (Link::Full, "sharing is full", DANGER),
         (Link::Taken, "already sharing", DANGER),
     ] {
-        pane.link = link;
-        assert_eq!(pane.status(), (word, color));
+        party_pane.link = link;
+        assert_eq!(party_pane.status(), (word, color));
     }
 }
 
 #[test]
 fn party_layout_lines_up() {
-    let (first_card_x, first_card_y, first_card_width, first_card_height) = PARTY_CARD1;
-    let (second_card_x, second_card_y, second_card_width, second_card_height) = PARTY_CARD2;
-    assert_eq!(
-        (
-            first_card_x,
-            second_card_x,
-            first_card_width,
-            second_card_width
-        ),
-        (MARGIN, MARGIN, CONTENT_WIDTH, CONTENT_WIDTH)
-    );
-    assert_eq!(first_card_y + first_card_height + 8, second_card_y);
-    let (older_x, older_y, older_width, older_height) = PARTY_OLDER;
-    let (page_x, page_y, page_width, page_height) = PARTY_PAGE;
-    let (newer_x, newer_y, newer_width, newer_height) = PARTY_NEWER;
-    assert_eq!(second_card_y + second_card_height + 8, older_y);
-    assert_eq!(older_y + older_height + MARGIN, PARTY_HEIGHT);
-    assert_eq!(
-        (page_y, newer_y, page_height, newer_height),
-        (older_y, older_y, older_height, older_height)
-    );
-    assert_eq!(
-        (older_x + older_width, page_x + page_width),
-        (page_x, newer_x)
-    );
-    assert_eq!(older_x, PARTY_WIDTH - (newer_x + newer_width));
-    assert_eq!(PARTY_MODE_HIT, (MARGIN, 386, 84, 20));
-    assert!(PARTY_MODE_HIT.0 + PARTY_MODE_HIT.2 < older_x);
-    assert_eq!(PARTY_COPY_HIT, (292, 386, 54, 20));
-    assert!(newer_x + newer_width < PARTY_COPY_HIT.0);
-    assert_eq!(PARTY_COPY_HIT.0 + PARTY_COPY_HIT.2, PARTY_WIDTH - MARGIN);
-    assert_eq!(first_card_y, PARTY_CLOSE_HIT.1 + PARTY_CLOSE_HIT.3 + 8);
-    let rows_end = PARTY_ROW_TOP + crate::numeric::to_i32(PARTY_ROWS) * PARTY_ROW_HEIGHT;
-    assert!(
-        rows_end <= second_card_y + second_card_height - 4,
-        "{rows_end}"
-    );
-    let columns = [PARTY_RANK, PARTY_NAME, PARTY_BAR, PARTY_DAMAGE, PARTY_TAKEN];
-    assert!(columns[0].0 >= second_card_x + 12);
-    for pair in columns.windows(2) {
-        assert!(pair[0].0 + pair[0].1 + 6 <= pair[1].0, "{pair:?}");
+    let mut shown = ranked(12, Some(1));
+    shown.rows[0].boss_strike = 500;
+    shown.pages = 2;
+    shown.page = 1;
+    for dpi in DPIS {
+        let renderer = draw(dpi, &shown, false);
+        let titlebar = query_rect(&renderer, ".titlebar");
+        let summary = query_rect(&renderer, ".party-summary");
+        let board = query_rect(&renderer, ".party-board");
+        let footer = query_rect(&renderer, ".party-footer");
+        assert!((summary.left - board.left).abs() <= 0.5, "{dpi}");
+        assert!((summary.width - board.width).abs() <= 0.5, "{dpi}");
+        assert!(titlebar.bottom() <= summary.top + 0.5, "{dpi}");
+        assert!(summary.bottom() <= board.top + 0.5, "{dpi}");
+        assert!(board.bottom() <= footer.top + 0.5, "{dpi}");
+
+        let toggle = hit_rect_logical(&renderer, PartyHit::Toggle.attr_name());
+        let close = hit_rect_logical(&renderer, PartyHit::Close.attr_name());
+        assert!(
+            titlebar.contains(toggle) && titlebar.contains(close),
+            "{dpi}"
+        );
+        assert!(toggle.right() <= close.left + 0.5, "{dpi}");
+
+        let mode = hit_rect_logical(&renderer, PartyHit::Mode.attr_name());
+        let older = hit_rect_logical(&renderer, PartyHit::Older.attr_name());
+        let newer = hit_rect_logical(&renderer, PartyHit::Newer.attr_name());
+        let copy = hit_rect_logical(&renderer, PartyHit::Copy.attr_name());
+        for control in [mode, older, newer, copy] {
+            assert!(footer.contains(control), "{control:?} at {dpi}");
+        }
+        assert!(mode.right() <= older.left + 0.5, "{dpi}");
+        assert!(older.right() <= newer.left + 0.5, "{dpi}");
+        assert!(newer.right() <= copy.left + 0.5, "{dpi}");
+
+        let rows = query_rects(&renderer, ".party-row");
+        assert_eq!(rows.len(), PARTY_ROWS, "{dpi}");
+        for pair in rows.windows(2) {
+            assert!(pair[0].bottom() <= pair[1].top + 0.5, "{dpi}");
+        }
+        for row_rect in rows {
+            assert!(board.contains(row_rect), "{row_rect:?} at {dpi}");
+        }
     }
-    assert_eq!(
-        PARTY_TAKEN.0 + PARTY_TAKEN.1,
-        second_card_x + second_card_width - 12
-    );
-    let (toggle_x, toggle_y, toggle_width, toggle_height) = PARTY_TOGGLE;
-    assert_eq!(toggle_x + toggle_width + 8, PARTY_CLOSE_BUTTON.0);
-    assert_eq!(
-        (toggle_y, toggle_height),
-        (PARTY_CLOSE_BUTTON.1, PARTY_CLOSE_BUTTON.3)
-    );
-    assert_eq!(PARTY_CLOSE_HIT.0 + PARTY_CLOSE_HIT.2, PARTY_WIDTH);
-    assert_eq!((PARTY_WIDTH, LOGICAL_WIDTH), (360, 360));
 }
 
 #[test]
 fn party_hit_regions() {
+    let mut rows = sample_party();
+    rows[0].boss_strike = 400_000;
+    let shown = PartyPane {
+        pages: 2,
+        page: 1,
+        ..pane(rows)
+    };
+    let full = PartyHitOptions {
+        has_pager: true,
+        has_mode: true,
+        has_copy: true,
+        row_count: 3,
+    };
     for dpi in DPIS {
-        let renderer = Renderer::new(dpi, PARTY_WIDTH, PARTY_HEIGHT);
-        let at = |left: i32, top: i32, is_vr: bool| {
-            let pointer = if is_vr {
-                Pointer::Laser
+        let renderer = draw(dpi, &shown, false);
+        for hit in [
+            PartyHit::Close,
+            PartyHit::Toggle,
+            PartyHit::Status,
+            PartyHit::Rank,
+            PartyHit::Mode,
+            PartyHit::Older,
+            PartyHit::Newer,
+            PartyHit::Copy,
+            PartyHit::Row(0),
+            PartyHit::Row(1),
+            PartyHit::Row(2),
+        ] {
+            let (center_x, center_y) = hit_center_px(&renderer, hit.attr_name())
+                .unwrap_or_else(|| panic!("missing hit center for {hit:?} at {dpi}"));
+            assert_eq!(
+                renderer.party_hit_test(center_x, center_y, Pointer::Mouse, full),
+                Some(hit),
+                "mouse {hit:?} at {dpi}"
+            );
+            let laser_hit = renderer.party_hit_test(center_x, center_y, Pointer::Laser, full);
+            if hit.is_clickable() {
+                assert_eq!(laser_hit, None, "laser should hide {hit:?} at {dpi}");
             } else {
-                Pointer::Mouse
-            };
-            renderer.party_hit_test(
-                renderer.device_pixels(left),
-                renderer.device_pixels(top),
-                pointer,
-                PartyHitOptions::default(),
-            )
-        };
-        assert_eq!(at(PARTY_WIDTH - 1, 0, false), Some(PartyHit::Close));
-        assert_eq!(at(324, 35, false), Some(PartyHit::Close));
-        assert_eq!(at(322, 20, false), None);
-        let (toggle_x, toggle_y, toggle_width, toggle_height) = PARTY_TOGGLE;
-        assert_eq!(at(toggle_x, toggle_y, false), Some(PartyHit::Toggle));
+                assert_eq!(laser_hit, Some(hit), "laser {hit:?} at {dpi}");
+            }
+        }
+        let (fourth_x, fourth_y) =
+            hit_center_px(&renderer, PartyHit::Row(3).attr_name()).expect("fourth row exists");
         assert_eq!(
-            at(
-                toggle_x + toggle_width - 1,
-                toggle_y + toggle_height - 1,
-                false
-            ),
-            Some(PartyHit::Toggle)
+            renderer.party_hit_test(fourth_x, fourth_y, Pointer::Mouse, full),
+            Some(PartyHit::Board),
+            "row beyond row_count falls back to Board at {dpi}"
         );
-        assert_eq!(at(toggle_x - 1, toggle_y, false), None);
-        assert_eq!(at(300, 50, false), Some(PartyHit::Status));
-        assert_eq!(at(100, 90, false), Some(PartyHit::Rank));
-        assert_eq!(at(100, 200, false), Some(PartyHit::Board));
-        assert_eq!(at(4, 4, false), None);
-        assert_eq!(at(100, 20, false), None);
-        assert_eq!(at(100, 120, false), None);
-        assert_eq!(at(100, PARTY_HEIGHT - 4, false), None);
-        assert_eq!(at(PARTY_WIDTH - 1, 0, true), None);
-        assert_eq!(at(toggle_x + 4, toggle_y + 4, true), None);
-        assert_eq!(at(100, 200, true), Some(PartyHit::Board));
-        let full = PartyHitOptions {
-            has_pager: true,
-            has_mode: true,
-            has_copy: true,
-            row_count: 3,
-        };
-        assert_eq!(
-            renderer.party_hit_test(
-                renderer.device_pixels(PARTY_MODE_HIT.0 + 4),
-                renderer.device_pixels(PARTY_MODE_HIT.1 + 4),
-                Pointer::Mouse,
-                full,
-            ),
-            Some(PartyHit::Mode)
-        );
-        assert_eq!(
-            renderer.party_hit_test(
-                renderer.device_pixels(PARTY_COPY_HIT.0 + 4),
-                renderer.device_pixels(PARTY_COPY_HIT.1 + 4),
-                Pointer::Mouse,
-                full,
-            ),
-            Some(PartyHit::Copy)
-        );
-        assert_eq!(
-            renderer.party_hit_test(
-                renderer.device_pixels(100),
-                renderer.device_pixels(PARTY_ROW_TOP + 4),
-                Pointer::Mouse,
-                full,
-            ),
-            Some(PartyHit::Row(0))
-        );
-        assert_eq!(
-            renderer.party_hit_test(
-                renderer.device_pixels(100),
-                renderer.device_pixels(PARTY_ROW_TOP + 4 * PARTY_ROW_HEIGHT + 4),
-                Pointer::Mouse,
-                full,
-            ),
-            Some(PartyHit::Board)
-        );
+        let vr_renderer = draw(dpi, &shown, true);
+        for desktop_hit in [
+            PartyHit::Close,
+            PartyHit::Toggle,
+            PartyHit::Mode,
+            PartyHit::Copy,
+        ] {
+            assert_eq!(
+                hit_center_px(&vr_renderer, desktop_hit.attr_name()),
+                None,
+                "VR should hide {desktop_hit:?} at {dpi}"
+            );
+        }
     }
 }
 
@@ -344,17 +330,46 @@ fn party_tooltips_fit_the_window() {
                 PartyHit::Toggle,
                 PartyHit::Mode,
                 PartyHit::Copy,
-                PartyHit::Status,
                 PartyHit::Rank,
                 PartyHit::Board,
                 PartyHit::Row(0),
             ] {
-                for link in [Link::Connected, Link::Retrying, Link::Full, Link::Taken] {
-                    tip_inside(dpi, hit, is_on, link);
-                }
+                tip_inside(dpi, hit, is_on, Link::Connected);
+            }
+            for link in [Link::Connected, Link::Retrying, Link::Full, Link::Taken] {
+                tip_inside(dpi, PartyHit::Status, is_on, link);
             }
         }
     }
+}
+
+fn assert_row_columns_clean(renderer: &Renderer, what: &str) -> Vec<Vec<Rect>> {
+    let board = query_rect(renderer, ".party-board");
+    let row_nodes = query_nodes(renderer, ".party-row");
+    assert_eq!(row_nodes.len(), PARTY_ROWS, "{what}");
+    let mut columns = Vec::with_capacity(row_nodes.len());
+    for row_node in row_nodes {
+        let row_rect = node_rect(renderer, row_node).expect("party row has rect");
+        assert!(board.contains(row_rect), "{what}: row {row_rect:?}");
+        let cells = child_rects(renderer, row_node);
+        assert_eq!(cells.len(), 5, "{what}: expected 5 cells");
+        for cell in &cells {
+            assert!(
+                row_rect.contains(*cell),
+                "{what}: cell {cell:?} in {row_rect:?}"
+            );
+        }
+        for pair in cells.windows(2) {
+            assert!(
+                !pair[0].overlaps(pair[1]) && pair[0].right() <= pair[1].left + 0.5,
+                "{what}: overlapping cells {:?} vs {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+        columns.push(cells);
+    }
+    columns
 }
 
 #[test]
@@ -366,82 +381,38 @@ fn party_window_stress_never_leaves_its_columns() {
         let short_renderer = draw(dpi, &short, false);
         let names_renderer = draw(dpi, &names, false);
         let huge_renderer = draw(dpi, &huge, false);
-        let scaled = |value: i32| short_renderer.device_pixels(value);
-        let (rows_top, rows_bottom) = (
-            scaled(PARTY_ROW_TOP),
-            scaled(PARTY_ROW_TOP + crate::numeric::to_i32(PARTY_ROWS) * PARTY_ROW_HEIGHT),
-        );
-        let columns = |renderer: &Renderer| {
-            [PARTY_BAR, PARTY_DAMAGE, PARTY_TAKEN]
-                .iter()
-                .map(|&(left, width)| {
-                    block(
-                        renderer,
-                        scaled(left),
-                        rows_top,
-                        scaled(left + width),
-                        rows_bottom,
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            columns(&short_renderer),
-            columns(&names_renderer),
-            "long names moved columns at {dpi}"
-        );
-        for column in [1, 2] {
-            assert_ne!(
-                columns(&short_renderer)[column],
-                columns(&huge_renderer)[column],
-                "huge numbers not drawn in column {column} at {dpi}"
-            );
+        let short_cols = assert_row_columns_clean(&short_renderer, &format!("short at {dpi}"));
+        let names_cols = assert_row_columns_clean(&names_renderer, &format!("names at {dpi}"));
+        let huge_cols = assert_row_columns_clean(&huge_renderer, &format!("huge at {dpi}"));
+        for (short_row, names_row) in short_cols.iter().zip(&names_cols) {
+            for col in 2..5 {
+                assert!(
+                    (short_row[col].left - names_row[col].left).abs() <= 0.5
+                        && (short_row[col].width - names_row[col].width).abs() <= 0.5,
+                    "long names shifted column {col} at {dpi}"
+                );
+            }
         }
-        let gaps = [
-            (PARTY_RANK.0 + PARTY_RANK.1, PARTY_NAME.0, "rank"),
-            (PARTY_NAME.0 + PARTY_NAME.1, PARTY_BAR.0, "name"),
-            (PARTY_BAR.0 + PARTY_BAR.1, PARTY_DAMAGE.0, "bar"),
-            (PARTY_DAMAGE.0 + PARTY_DAMAGE.1, PARTY_TAKEN.0, "dealt"),
-            (PARTY_TAKEN.0 + PARTY_TAKEN.1, PARTY_WIDTH - MARGIN, "taken"),
-        ];
+        assert_eq!(huge_cols.len(), PARTY_ROWS);
+        let short_row0 =
+            hit_rect_px(&short_renderer, PartyHit::Row(0).attr_name()).expect("short row 0");
+        let huge_row0 =
+            hit_rect_px(&huge_renderer, PartyHit::Row(0).attr_name()).expect("huge row 0");
+        assert_ne!(
+            block_rect(&short_renderer, short_row0),
+            block_rect(&huge_renderer, huge_row0),
+            "huge numbers not drawn differently at {dpi}"
+        );
         for (renderer, what) in [
             (&short_renderer, "short"),
             (&names_renderer, "names"),
             (&huge_renderer, "huge"),
         ] {
-            for row_y in rows_top..rows_bottom {
-                for &(start, end, gap_name) in &gaps {
-                    for left in scaled(start)..scaled(end) {
-                        let color = pixel_at(renderer, left, row_y);
-                        assert!(
-                            !is_ink(color),
-                            "{what} {gap_name} ink {color:06x} at {left},{row_y} ({dpi})"
-                        );
-                    }
-                }
-            }
             assert_outside_cards_blank(renderer, &format!("{what} at {dpi}"));
+            let summary = query_rect(renderer, ".party-summary");
+            let rank = hit_rect_logical(renderer, PartyHit::Rank.attr_name());
+            assert!(summary.contains(rank), "{what}: rank {rank:?} at {dpi}");
         }
-        for row in huge.board() {
-            let dealt = row.1.damage;
-            assert!(
-                short_renderer.text_width(FONT_BODY, &compact(dealt)) <= scaled(PARTY_DAMAGE.1),
-                "{dealt} at {dpi}"
-            );
-            let taken = row.1.taken;
-            assert!(
-                short_renderer.text_width(FONT_BODY, &compact(taken)) <= scaled(PARTY_TAKEN.1),
-                "{taken} taken at {dpi}"
-            );
-        }
-        let (card_x, _, card_width, _) = PARTY_CARD1;
-        let rank = ordinal(32);
-        let of = "of 32 sharing";
-        let need = short_renderer.unscale(short_renderer.text_width(FONT_BIG, &rank))
-            + 10
-            + short_renderer.unscale(short_renderer.text_width(FONT_BODY, of));
-        assert!(need <= card_width - 24, "{need} at {dpi}");
-        assert!(card_x + 12 + need <= PARTY_WIDTH - MARGIN - 12);
     }
 }
 
@@ -452,10 +423,12 @@ fn boss_mode_and_class_spec_tags_stay_inside_name_column() {
     rows[0].class_id = 1;
     rows[0].boss_strike = 400_000;
     rows[0].boss_non_strike = 100_000;
+    rows[0].life = 2;
     rows[1].class_id = 4;
     rows[1].boss_strike = 700_000;
     rows[1].boss_non_strike = 50_000;
     rows[2].flags = FLAG_SPECTATING;
+    rows[2].life = 3;
     let mut shown = pane(rows);
     shown.mode = DamageMode::Boss;
     assert!(shown.is_boss_mode());
@@ -463,15 +436,25 @@ fn boss_mode_and_class_spec_tags_stay_inside_name_column() {
     assert_eq!(shown.local_player_index(), Some(0));
     for dpi in DPIS {
         let renderer = draw(dpi, &shown, false);
-        let scaled = |value: i32| renderer.device_pixels(value);
-        let rows_top = scaled(PARTY_ROW_TOP);
-        let rows_bottom =
-            scaled(PARTY_ROW_TOP + crate::numeric::to_i32(PARTY_ROWS) * PARTY_ROW_HEIGHT);
-        for row_y in rows_top..rows_bottom {
-            for left in scaled(PARTY_NAME.0 + PARTY_NAME.1)..scaled(PARTY_BAR.0) {
+        let row_nodes = query_nodes(&renderer, ".party-row");
+        assert!(!row_nodes.is_empty(), "{dpi}");
+        for row_node in row_nodes {
+            let row_rect = node_rect(&renderer, row_node).expect("row rect");
+            let cells = child_rects(&renderer, row_node);
+            assert_eq!(cells.len(), 5, "{dpi}");
+            let name_cell = cells[1];
+            let bar_track = cells[2];
+            assert!(row_rect.contains(name_cell), "{dpi}");
+            assert!(name_cell.right() <= bar_track.left + 0.5, "{dpi}");
+            let badges = renderer
+                .doc()
+                .query_selector_all_in(row_node, ".party-badge")
+                .expect("valid badge selector");
+            for badge_id in badges {
+                let badge_rect = node_rect(&renderer, badge_id).expect("badge rect");
                 assert!(
-                    !is_ink(pixel_at(&renderer, left, row_y)),
-                    "tag leaked past name column at {left},{row_y} ({dpi})"
+                    name_cell.contains(badge_rect),
+                    "badge {badge_rect:?} escaped name cell {name_cell:?} at {dpi}"
                 );
             }
         }

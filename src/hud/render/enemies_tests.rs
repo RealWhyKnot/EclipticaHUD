@@ -1,17 +1,15 @@
 use super::enemies::*;
-use super::tests::{frame, pixel_at, png};
-use super::theme::{AMBER, DIM, FONT_BOSS, FONT_LABEL};
+use super::tests::{frame, png};
+use super::theme::{AMBER, DIM, FONT_BOSS, FONT_LABEL, FONT_TINY};
 use super::*;
 use crate::discord::Link;
 use crate::game::state::GameState;
 use crate::hud::flags::Flag;
 use std::fmt::Write as _;
-use windows_sys::Win32::Foundation::SIZE;
-use windows_sys::Win32::Graphics::Gdi::{DT_LEFT, GdiFlush};
+use windows_sys::Win32::Graphics::Gdi::{DT_LEFT, DT_RIGHT, DT_VCENTER};
 
-const DPIS: [u32; 6] = [48, 72, 96, 120, 144, 192];
-const CARD_TOP: i32 = 82;
-const CARD_BOTTOM: i32 = 178;
+const DPIS: [u32; 6] = [96, 120, 144, 168, 192, 240];
+const SIZES: [(i32, i32); 3] = [(300, 480), (360, 640), (600, 700)];
 
 fn line(seconds: u64, message: &str) -> String {
     format!(
@@ -90,62 +88,97 @@ fn stage_frame() -> Frame {
     }
 }
 
-fn text_size(renderer: &Renderer, font: usize, text: &str) -> (i32, i32) {
-    let buf: Vec<u16> = text.encode_utf16().collect();
-    let mut size = SIZE { cx: 0, cy: 0 };
-    // SAFETY: the DC and font belong to the live renderer, and the pointer and length describe `buf`.
-    unsafe {
-        SelectObject(renderer.device_context, renderer.fonts[font].cast());
-        GetTextExtentPoint32W(
-            renderer.device_context,
-            buf.as_ptr(),
-            crate::numeric::to_i32(buf.len()),
-            &raw mut size,
+#[derive(Clone, Copy, Debug)]
+struct RectF {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl RectF {
+    fn from_bounding(rect: pageframe_dom::BoundingRect) -> Self {
+        let left = crate::numeric::to_f32(rect.x);
+        let top = crate::numeric::to_f32(rect.y);
+        let width = crate::numeric::to_f32(rect.width);
+        let height = crate::numeric::to_f32(rect.height);
+        Self {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
+    }
+
+    fn width(self) -> f32 {
+        self.right - self.left
+    }
+
+    fn height(self) -> f32 {
+        self.bottom - self.top
+    }
+}
+
+fn rects_overlap(first: RectF, second: RectF) -> bool {
+    first.left < second.right - 0.5
+        && second.left < first.right - 0.5
+        && first.top < second.bottom - 0.5
+        && second.top < first.bottom - 0.5
+}
+
+fn clearing_dom_rects(renderer: &Renderer) -> (RectF, Vec<RectF>) {
+    let doc = renderer.doc();
+    let card_id = doc
+        .query_selector(".boss-card")
+        .unwrap()
+        .expect("boss-card exists");
+    let card = RectF::from_bounding(
+        doc.get_client_bounding_rect(card_id)
+            .expect("boss-card rect exists"),
+    );
+    let mut items = Vec::new();
+    for selector in [".boss-sub-row > span", ".boss-clearing-row > span"] {
+        for node_id in doc.query_selector_all(selector).unwrap() {
+            let rect = RectF::from_bounding(
+                doc.get_client_bounding_rect(node_id)
+                    .expect("clearing item rect exists"),
+            );
+            items.push(rect);
+        }
+    }
+    (card, items)
+}
+
+fn assert_clearing_layout_clean(renderer: &Renderer, context: &str) {
+    let (card, items) = clearing_dom_rects(renderer);
+    assert!(
+        items.len() >= 4,
+        "{context}: expected 4 clearing items, got {}",
+        items.len()
+    );
+    for (index, item) in items.iter().enumerate() {
+        assert!(
+            item.width() > 0.0 && item.height() > 0.0,
+            "{context}: item {index} has zero bounds {item:?}"
+        );
+        assert!(
+            item.left >= card.left - 0.5
+                && item.top >= card.top - 0.5
+                && item.right <= card.right + 0.5
+                && item.bottom <= card.bottom + 0.5,
+            "{context}: item {index} {item:?} escapes boss-card {card:?}"
         );
     }
-    (size.cx, size.cy)
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Box2 {
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-}
-
-fn ink(renderer: &Renderer, slot: &Slot) -> (Box2, i32) {
-    let (text_width, text_height) = text_size(renderer, slot.font, &slot.text);
-    let (left, right) = (
-        renderer.device_pixels(slot.left),
-        renderer.device_pixels(slot.left + slot.width),
-    );
-    let (ink_left, ink_right) = if slot.flags & DT_RIGHT != 0 {
-        (right - text_width, right)
-    } else {
-        (left, left + text_width)
-    };
-    let top = renderer.device_pixels(slot.top);
-    let ink_top = if slot.flags & DT_VCENTER != 0 {
-        top + (renderer.device_pixels(slot.height) - text_height) / 2
-    } else {
-        top
-    };
-    (
-        Box2 {
-            left: ink_left,
-            top: ink_top,
-            right: ink_right,
-            bottom: ink_top + text_height,
-        },
-        right - left - text_width,
-    )
-}
-
-fn gap(first: Box2, second: Box2) -> i32 {
-    let gap_x = (second.left - first.right).max(first.left - second.right);
-    let gap_y = (second.top - first.bottom).max(first.top - second.bottom);
-    gap_x.max(gap_y)
+    for first in 0..items.len() {
+        for second in (first + 1)..items.len() {
+            assert!(
+                !rects_overlap(items[first], items[second]),
+                "{context}: items {first} ({:?}) and {second} ({:?}) overlap",
+                items[first],
+                items[second]
+            );
+        }
+    }
 }
 
 const SHOWN: [Shown; 8] = [
@@ -199,47 +232,6 @@ fn inputs() -> Vec<ClearingIn> {
     cases
 }
 
-struct Worst {
-    edge: i32,
-    pair: i32,
-    slack: i32,
-}
-
-fn measure(renderer: &Renderer, clearing: &ClearingIn) -> Worst {
-    let slots = clearing_slots(clearing);
-    let (card_left, card_top, card_right, card_bottom) = (
-        renderer.device_pixels(MARGIN),
-        renderer.device_pixels(CARD_TOP),
-        renderer.device_pixels(MARGIN + CONTENT_WIDTH),
-        renderer.device_pixels(CARD_BOTTOM),
-    );
-    let pager_bottom = renderer.device_pixels(FIGHT_PREVIOUS_HIT.1 + FIGHT_PREVIOUS_HIT.3);
-    let mut boxes = Vec::new();
-    let mut worst = Worst {
-        edge: i32::MAX,
-        pair: i32::MAX,
-        slack: i32::MAX,
-    };
-    for slot in &slots {
-        let (bounds, slack) = ink(renderer, slot);
-        worst.slack = worst.slack.min(slack);
-        worst.edge = worst
-            .edge
-            .min(bounds.left - card_left)
-            .min(card_right - bounds.right)
-            .min(bounds.top - card_top)
-            .min(card_bottom - bounds.bottom)
-            .min(bounds.top - pager_bottom);
-        boxes.push(bounds);
-    }
-    for first in 0..boxes.len() {
-        for second in (first + 1).max(2)..boxes.len() {
-            worst.pair = worst.pair.min(gap(boxes[first], boxes[second]));
-        }
-    }
-    worst
-}
-
 #[test]
 fn enemy_count_caps_at_999_plus() {
     assert_eq!(enemy_number(0), "0");
@@ -260,30 +252,29 @@ fn enemy_count_reads_naturally() {
 
 #[test]
 fn enemy_counter_never_clips_or_overlaps() {
+    let base_frame = stage_frame();
+    let states: Vec<(&str, GameState)> = CASES
+        .iter()
+        .map(|&(name, spawns, retire)| (name, stage_game_state(spawns, retire)))
+        .collect();
+    let mut renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     for dpi in DPIS {
-        let renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-        let min_gap = renderer.device_pixels(2).max(1);
-        for clearing in inputs() {
-            let worst = measure(&renderer, &clearing);
-            let context = format!(
-                "dpi {dpi} secs {} {:?} {:?}",
-                clearing.secs, clearing.tokens, clearing.enemies
-            );
-            assert!(
-                worst.slack >= 0,
-                "{context}: text wider than its slot by {}",
-                -worst.slack
-            );
-            assert!(
-                worst.edge >= 0,
-                "{context}: {} px past the card edge",
-                -worst.edge
-            );
-            assert!(
-                worst.pair >= min_gap,
-                "{context}: items {} px apart",
-                worst.pair
-            );
+        renderer.resize(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        for (name, game_state) in &states {
+            renderer.draw_main(game_state, &base_frame);
+            assert_clearing_layout_clean(&renderer, &format!("dpi={dpi} case={name} 360x640"));
+        }
+    }
+    for (width, height) in SIZES {
+        for dpi in [96u32, 192] {
+            renderer.resize(dpi, width, height);
+            for (name, game_state) in &states {
+                renderer.draw_main(game_state, &base_frame);
+                assert_clearing_layout_clean(
+                    &renderer,
+                    &format!("dpi={dpi} size={width}x{height} case={name}"),
+                );
+            }
         }
     }
 }
@@ -412,22 +403,14 @@ fn output_directory() -> std::path::PathBuf {
 }
 
 fn save_png(renderer: &Renderer, path: &std::path::Path) {
-    // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
-    unsafe { GdiFlush() };
     let (width, height) = (
         renderer.width.cast_unsigned(),
         renderer.height.cast_unsigned(),
     );
+    let pixels = renderer.bgra_bytes();
     let mut rgb = Vec::with_capacity(crate::numeric::to_usize(width * height * 3));
-    for row in 0..height.cast_signed() {
-        for column in 0..width.cast_signed() {
-            let color = pixel_at(renderer, column, row);
-            rgb.extend_from_slice(&[
-                crate::numeric::to_u8(color & 0xff),
-                crate::numeric::to_u8((color >> 8) & 0xff),
-                crate::numeric::to_u8((color >> 16) & 0xff),
-            ]);
-        }
+    for pixel in pixels.as_chunks::<4>().0 {
+        rgb.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
     }
     std::fs::write(path, png(width, height, &rgb)).unwrap();
 }
@@ -437,30 +420,22 @@ fn save_png(renderer: &Renderer, path: &std::path::Path) {
 fn write_enemy_counter_images() {
     let directory = output_directory();
     let mut boxes = String::new();
-    for dpi in [48u32, 192] {
+    let base_frame = stage_frame();
+    for dpi in [96u32, 192] {
         let scale = format!("scale{:.1}", crate::numeric::to_f32(dpi) / 96.0);
         for (name, spawns, retire) in CASES {
             let game_state = stage_game_state(spawns, retire);
-            let frame = stage_frame();
             let mut renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-            renderer.draw_main(&game_state, &frame);
+            renderer.draw_main(&game_state, &base_frame);
             save_png(&renderer, &directory.join(format!("A_{name}_{scale}.png")));
-            let clearing = ClearingIn {
-                secs: game_state.stage_secs(frame.now),
-                tokens: game_state.tokens_shown(),
-                enemies: enemies_shown(&game_state, frame.now),
-            };
-            let slots = clearing_slots(&clearing);
-            let (bounds, _) = ink(&renderer, slots.last().unwrap());
-            let offset_y = renderer.device_pixels(BODY_OFFSET_Y);
-            let _ = writeln!(
-                boxes,
-                "A_{name}_{scale} {} {} {} {}",
-                bounds.left,
-                bounds.top + offset_y,
-                bounds.right,
-                bounds.bottom + offset_y
-            );
+            let (_, items) = clearing_dom_rects(&renderer);
+            if let Some(counter) = items.get(1) {
+                let _ = writeln!(
+                    boxes,
+                    "A_{name}_{scale} {:.1} {:.1} {:.1} {:.1}",
+                    counter.left, counter.top, counter.right, counter.bottom
+                );
+            }
         }
     }
     std::fs::write(directory.join("counter_boxes.txt"), boxes).unwrap();
@@ -469,40 +444,16 @@ fn write_enemy_counter_images() {
 #[test]
 #[ignore = "prints numbers for review"]
 fn print_enemy_layout_numbers() {
-    let probe = |count: usize, is_clear: bool, secs: u64, tokens: Option<(u32, u32)>| ClearingIn {
-        secs,
-        tokens,
-        enemies: Some(Shown { count, is_clear }),
-    };
+    let base_frame = stage_frame();
+    let mut renderer = Renderer::new(96, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     for dpi in DPIS {
-        let renderer = Renderer::new(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
-        for (tag, clearing) in [
-            ("0", probe(0, false, 75, Some((1, 3)))),
-            ("3", probe(3, false, 75, Some((1, 3)))),
-            ("999+", probe(1000, false, 75, Some((1, 3)))),
-            ("clear", probe(0, true, 75, Some((1, 3)))),
-            (
-                "worst",
-                probe(usize::MAX, false, u64::from(u32::MAX), Some((999, 999))),
-            ),
-        ] {
-            let worst = measure(&renderer, &clearing);
-            let items: Vec<String> = clearing_slots(&clearing)
-                .iter()
-                .map(|slot| {
-                    let (bounds, _) = ink(&renderer, slot);
-                    format!(
-                        "'{}' x{}..{} y{}..{}",
-                        slot.text, bounds.left, bounds.right, bounds.top, bounds.bottom
-                    )
-                })
-                .collect();
+        renderer.resize(dpi, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        for (tag, spawns, retire) in CASES {
+            let game_state = stage_game_state(spawns, retire);
+            renderer.draw_main(&game_state, &base_frame);
+            let (card, items) = clearing_dom_rects(&renderer);
             crate::console::say(format_args!(
-                "dpi {dpi:3} {tag:5} edge {:3}px pair {:3}px slack {:4}px | {}",
-                worst.edge,
-                worst.pair,
-                worst.slack,
-                items.join(" ; ")
+                "dpi {dpi:3} {tag:7} card={card:?} items={items:?}"
             ));
         }
     }

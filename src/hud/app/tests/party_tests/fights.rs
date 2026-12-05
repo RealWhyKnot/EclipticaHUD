@@ -25,11 +25,13 @@ fn party_button_opens_a_window_and_the_window_holds_the_toggle() {
     assert!(app.is_hit_enabled(Hit::Party));
     assert!(app.is_hit_enabled(Hit::Sound));
     assert!(!app.is_hit_enabled(Hit::Mute));
-    let (left, top, width, height) = crate::hud::render::PARTY_CLOSE_HIT;
-    assert_eq!(
-        app.party_hit(left + width / 2, top + height / 2),
-        Some(PartyHit::Close)
-    );
+    app.render_party();
+    let (close_x, close_y) = app
+        .party_window
+        .renderer
+        .hit_center_px(PartyHit::Close.attr_name())
+        .expect("party close");
+    assert_eq!(app.party_hit(close_x, close_y), Some(PartyHit::Close));
     assert_eq!(app.party_hit(4, 4), None);
 }
 
@@ -127,11 +129,13 @@ fn finished_shared_fights_are_saved_and_paged() {
     step(&mut app, &[("usr_me", 5)]);
     assert_eq!(app.party.pane().saved, None);
     assert_eq!(app.party.pane().page, 0);
-    let (left, top, width, height) = crate::hud::render::PARTY_OLDER;
-    assert_eq!(
-        app.party_hit(left + width / 2, top + height / 2),
-        Some(PartyHit::Older)
-    );
+    app.render_party();
+    let (older_x, older_y) = app
+        .party_window
+        .renderer
+        .hit_center_px(PartyHit::Older.attr_name())
+        .expect("party older");
+    assert_eq!(app.party_hit(older_x, older_y), Some(PartyHit::Older));
 }
 
 #[test]

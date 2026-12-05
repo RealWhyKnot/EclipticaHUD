@@ -2,7 +2,7 @@ mod log_procedure;
 mod main_procedure;
 mod party_procedure;
 mod placement;
-
+mod resize;
 mod store;
 mod window;
 
@@ -11,8 +11,8 @@ use crate::hud::app::App;
 use crate::hud::app::{WINDOW_STEPS, fit_scale};
 use crate::hud::flags::Flag;
 use crate::hud::render::{
-    Hit, LOG_HEIGHT, LOG_WIDTH, LOGICAL_WIDTH, LogHit, MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE,
-    PARTY_HEIGHT, PARTY_WIDTH, PartyHit, Renderer,
+    Hit, LOG_SIZE_BOUNDS, LogHit, MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE, PARTY_SIZE_BOUNDS,
+    PartyHit, Renderer, SizeBounds, main_size_bounds,
 };
 use crate::update;
 use std::path::PathBuf;
@@ -23,8 +23,8 @@ use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, EndPaint, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTONULL, MONITOR_FROM_FLAGS, MONITORINFO, MonitorFromRect, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTONULL, MONITOR_FROM_FLAGS, MONITORINFO, MonitorFromRect, PAINTSTRUCT,
     ScreenToClient,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -39,14 +39,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DispatchMessageW, GW_OWNER, GWLP_USERDATA,
     GetCursorPos, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowRect, HTCAPTION, HTCLIENT,
     HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZENS, IsWindowVisible, LWA_ALPHA,
-    LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SPI_GETWORKAREA, SW_HIDE,
-    SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
-    SetCursor, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SPI_GETWORKAREA,
+    SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SendMessageW, SetCursor, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
+    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER,
+    WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use log_procedure::log_wndproc;
@@ -58,15 +58,16 @@ use placement::{
 };
 use store::{
     alpha_from, board_forgotten, board_from, board_key, data_file, is_usage_answered, load_board,
-    load_discord, load_music, load_music_volume, load_party, load_skipped, load_sound,
-    load_sound_volume, load_text, load_topmost, load_usage, save_alpha, save_board, save_discord,
-    save_music, save_music_volume, save_party, save_scale, save_skipped, save_sound,
+    load_discord, load_log_size, load_main_size, load_music, load_music_volume, load_party,
+    load_party_size, load_skipped, load_sound, load_sound_volume, load_text, load_topmost,
+    load_usage, save_alpha, save_board, save_discord, save_log_size, save_main_size, save_music,
+    save_music_volume, save_party, save_party_size, save_scale, save_skipped, save_sound,
     save_sound_volume, save_topmost, save_usage, save_window, scale_from, window_from, write_data,
 };
 use window::{
-    MOVING, app_mut, apply_alpha, apply_dwm, apply_size, dpi_changed, drag_window, fit_windows,
-    keep_all_on_screen, point, repaint, repaint_log, repaint_party, sync_log, sync_party,
-    sync_topmost, track_leave,
+    MOVING, app_mut, apply_alpha, apply_dwm, apply_min_max_info, apply_size, dpi_changed,
+    drag_window, fit_windows, keep_all_on_screen, point, repaint, repaint_log, repaint_party,
+    size_from_lparam, sync_log, sync_party, sync_topmost, track_leave,
 };
 
 const TIMER_ID: usize = 1;
@@ -107,6 +108,15 @@ pub(crate) fn run() {
         app.set_music(load_music());
         app.set_music_volume(load_music_volume());
         app.set_scale(load_text("scale.txt").map_or(1.0, |text| scale_from(&text)));
+        if let Some((saved_width, saved_height)) = load_main_size(app.flags.has(Flag::Music)) {
+            app.set_main_size(saved_width, saved_height);
+        }
+        if let Some((saved_width, saved_height)) = load_party_size() {
+            app.set_party_size(saved_width, saved_height);
+        }
+        if let Some((saved_width, saved_height)) = load_log_size() {
+            app.set_log_size(saved_width, saved_height);
+        }
         app.set_alpha(load_text("alpha.txt").map_or(MAX_ALPHA, |text| alpha_from(&text)));
         app.set_window(
             load_text("window.txt").map_or(crate::game::state::DEFAULT_WINDOW, |text| {

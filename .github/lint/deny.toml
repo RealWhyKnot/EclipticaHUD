@@ -41,3 +41,8 @@ deny = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = [
+  "https://github.com/RealWhyKnot/Pageframe",
+  "https://github.com/DioxusLabs/taffy",
+  "https://github.com/DioxusLabs/vello",
+]

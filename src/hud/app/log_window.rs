@@ -1,7 +1,7 @@
 use super::App;
 use super::animation::{SLIDE_MS, timed};
 use crate::game::state::GameState;
-use crate::hud::render::{Environment, LogHit, LogView, Renderer, is_tip_ready};
+use crate::hud::render::{Environment, LogHit, LogView, is_tip_ready};
 use crate::hud::timeline::{self, Filter};
 use std::time::Instant;
 
@@ -64,7 +64,7 @@ impl App {
     pub(crate) fn log_thumb(&self) -> Option<(i32, i32)> {
         timeline::thumb(
             self.log.rows,
-            Renderer::body_height(),
+            self.log.renderer.log_body_height(),
             self.log.scroll_shown,
         )
     }
@@ -77,7 +77,7 @@ impl App {
     }
 
     pub(super) fn log_clamp(&mut self) {
-        let max = timeline::max_scroll(self.log.rows, Renderer::body_height());
+        let max = timeline::max_scroll(self.log.rows, self.log.renderer.log_body_height());
         self.log.scroll = self.log.scroll.clamp(0.0, max);
         self.log.scroll_shown = self.log.scroll_shown.clamp(0.0, max);
     }
@@ -101,7 +101,7 @@ impl App {
             LogHit::Tab(filter) => self.log_set_filter(filter),
             LogHit::Thumb => self.log.drag = Some((top, self.log.scroll)),
             LogHit::Track => {
-                let page = crate::numeric::to_f32(Renderer::body_height());
+                let page = crate::numeric::to_f32(self.log.renderer.log_body_height());
                 let is_above = self.log_thumb().is_some_and(|(row_top, _)| {
                     self.log.renderer.unscale(top) < LOG_BODY_TOP + row_top
                 });
@@ -117,7 +117,7 @@ impl App {
             let offset_y = self.log.renderer.unscale(top - start_y);
             self.log.scroll = timeline::drag_scroll(
                 self.log.rows,
-                Renderer::body_height(),
+                self.log.renderer.log_body_height(),
                 start_scroll,
                 offset_y,
             );

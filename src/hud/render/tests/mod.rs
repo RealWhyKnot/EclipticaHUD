@@ -1,4 +1,4 @@
-use super::hit::{TooltipContext, info_regions};
+use super::hit::TooltipContext;
 use super::layout::*;
 use super::theme::*;
 use super::*;
@@ -6,9 +6,22 @@ use crate::discord::Link;
 use crate::game::state::GameState;
 use crate::hud::flags::{Flag, Flags};
 use crate::hud::timeline::{self, Filter};
+use crate::relay::party::PartyRow;
+use crate::relay::proto::{MAX_DAMAGE, MAX_MEMBERS};
 use crate::update::Badge;
 use crate::vr::VrStatus;
-use windows_sys::Win32::Graphics::Gdi::*;
+
+mod details;
+mod hits;
+mod music_strip_shots;
+mod pages;
+mod png_writer;
+mod responsive;
+mod settings_shots;
+mod smoke;
+mod smoke_checks;
+
+pub(super) use png_writer::{crc32, png};
 
 pub(super) fn frame() -> Frame {
     Frame {
@@ -17,22 +30,9 @@ pub(super) fn frame() -> Frame {
         pages: 1,
         view_page: 0,
         flags: Flags::default()
-            .with(Flag::SettingsOpen, false)
             .with(Flag::LogOk, true)
-            .with(Flag::LogOpen, false)
             .with(Flag::Topmost, true)
-            .with(Flag::PromptOpen, false)
-            .with(Flag::Sound, true)
-            .with(Flag::Discord, false)
-            .with(Flag::Usage, false)
-            .with(Flag::UsageFailing, false)
-            .with(Flag::Board, false)
-            .with(Flag::UsageAsk, false)
-            .with(Flag::PartyOpen, false)
-            .with(Flag::RunSelected, false)
-            .with(Flag::GroupSelected, false)
-            .with(Flag::StagesButton, false)
-            .with(Flag::Stages, false),
+            .with(Flag::Sound, true),
         scale: 1.0,
         scale_max: MAX_SCALE,
         alpha: 100,
@@ -47,23 +47,18 @@ pub(super) fn frame() -> Frame {
         pressed: None,
         tip: None,
         vr: VrStatus::Off,
-
         progress_shown: 0.5,
         dps_shown: 0.0,
         fight_dps_shown: 0.0,
         taken_shown: 0.0,
         taken_rate_shown: 0.0,
         update: Badge::None,
-
         discord: Link::Off,
-
         board_status: 0,
         board_delete: 0,
-
         view_run: Some(0),
         view_group: Some(0),
         group_pages: 1,
-
         split_top: 0,
         sync: RunSync::Idle,
         music_track: None,
@@ -75,31 +70,79 @@ pub(super) fn frame() -> Frame {
 }
 
 pub(super) fn pixel_at(renderer: &Renderer, pixel_x: i32, pixel_y: i32) -> u32 {
-    let bytes =
-        // SAFETY: `bits` points at the DIB section's width * height * 4 bytes, which live as long as the renderer.
-        unsafe { std::slice::from_raw_parts(renderer.bits, crate::numeric::to_usize(renderer.width * renderer.height * 4)) };
-    let index = crate::numeric::to_usize((pixel_y * renderer.width + pixel_x) * 4);
-    rgb(
-        u32::from(bytes[index + 2]),
-        u32::from(bytes[index + 1]),
-        u32::from(bytes[index]),
-    )
+    renderer.pixel_at(pixel_x, pixel_y)
 }
 
-fn text_width_of(renderer: &Renderer, font: usize, text: &str) -> i32 {
-    let buf: Vec<u16> = text.encode_utf16().collect();
-    let mut size = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
-    // SAFETY: the DC and font belong to the live renderer, and the pointer and length describe `buf`.
-    unsafe {
-        SelectObject(renderer.device_context, renderer.fonts[font].cast());
-        GetTextExtentPoint32W(
-            renderer.device_context,
-            buf.as_ptr(),
-            crate::numeric::to_i32(buf.len()),
-            &raw mut size,
-        );
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RectF {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl RectF {
+    pub(super) fn from_bounding(rect: pageframe_dom::BoundingRect) -> Self {
+        let left = crate::numeric::to_f32(rect.x);
+        let top = crate::numeric::to_f32(rect.y);
+        let width = crate::numeric::to_f32(rect.width);
+        let height = crate::numeric::to_f32(rect.height);
+        Self {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
     }
-    size.cx
+
+    pub(super) fn width(self) -> f32 {
+        self.right - self.left
+    }
+
+    pub(super) fn height(self) -> f32 {
+        self.bottom - self.top
+    }
+
+    pub(super) fn overlaps(self, other: Self) -> bool {
+        self.left < other.right - 0.5
+            && other.left < self.right - 0.5
+            && self.top < other.bottom - 0.5
+            && other.top < self.bottom - 0.5
+    }
+
+    pub(super) fn inside(self, container: Self) -> bool {
+        self.left >= container.left - 0.5
+            && self.top >= container.top - 0.5
+            && self.right <= container.right + 0.5
+            && self.bottom <= container.bottom + 0.5
+    }
+}
+
+pub(super) fn viewport_rect(renderer: &Renderer) -> RectF {
+    RectF {
+        left: 0.0,
+        top: 0.0,
+        right: crate::numeric::to_f32(renderer.logical_width()),
+        bottom: crate::numeric::to_f32(renderer.logical_height()),
+    }
+}
+
+pub(super) fn selector_rect(renderer: &Renderer, selector: &str) -> Option<RectF> {
+    let doc = renderer.doc();
+    let node_id = doc.query_selector(selector).unwrap()?;
+    let rect = doc.get_client_bounding_rect(node_id)?;
+    Some(RectF::from_bounding(rect))
+}
+
+pub(super) fn id_rect(renderer: &Renderer, element_id: &str) -> Option<RectF> {
+    let doc = renderer.doc();
+    let node_id = doc.get_element_by_id(element_id)?;
+    let rect = doc.get_client_bounding_rect(node_id)?;
+    Some(RectF::from_bounding(rect))
+}
+
+pub(super) fn has_visible_box(renderer: &Renderer, element_id: &str) -> bool {
+    id_rect(renderer, element_id).is_some_and(|rect| rect.width() > 0.5 && rect.height() > 0.5)
 }
 
 fn is_settings_hit(hit: Hit) -> bool {
@@ -153,16 +196,7 @@ fn tip_context() -> TooltipContext {
     TooltipContext {
         flags: Flags::default()
             .with(Flag::Live, true)
-            .with(Flag::Topmost, false)
-            .with(Flag::Sound, false)
-            .with(Flag::LogOpen, true)
-            .with(Flag::Discord, false)
-            .with(Flag::Usage, false)
-            .with(Flag::UsageFailing, false)
-            .with(Flag::Board, false)
-            .with(Flag::PartyOpen, false)
-            .with(Flag::Stages, false),
-
+            .with(Flag::LogOpen, true),
         board_status: 0,
         board_delete: 0,
         music_track: None,
@@ -338,35 +372,6 @@ pub(super) fn stress_party(stress: Stress) -> Vec<PartyRow> {
         .collect()
 }
 
-use crate::relay::party::PartyRow;
-use crate::relay::proto::{MAX_DAMAGE, MAX_MEMBERS};
-
-mod details;
-mod hits;
-mod music_strip_shots;
-mod pages;
-mod png_writer;
-mod settings_shots;
-mod smoke;
-
-pub(super) use png_writer::{crc32, png};
-
-fn tip_fits(renderer: &Renderer, tip: &str, window_width: i32) -> (i32, usize) {
-    let (width, lines) = renderer.tip_lines(tip, window_width);
-    assert!(width <= window_width - 16, "{tip}: {width}");
-    assert!(lines.len() <= 2, "{tip}");
-    assert_eq!(lines.join(" "), tip);
-    for line in &lines {
-        let line_width = text_width_of(renderer, FONT_TINY, line);
-        assert!(
-            line_width + renderer.device_pixels(TIP_INSET) <= renderer.device_pixels(width),
-            "{line:?} is {line_width} px in a {} px tip",
-            renderer.device_pixels(width)
-        );
-    }
-    (width, lines.len())
-}
-
 struct Sheet {
     width: u32,
     height: u32,
@@ -455,13 +460,6 @@ fn boss_fight(boss: &str) -> (GameState, u64) {
     (game_state, now)
 }
 
-fn pixels(renderer: &Renderer) -> Vec<u32> {
-    (0..renderer.height)
-        .flat_map(|pixel_y| (0..renderer.width).map(move |pixel_x| (pixel_x, pixel_y)))
-        .map(|(pixel_x, pixel_y)| pixel_at(renderer, pixel_x, pixel_y))
-        .collect()
-}
-
 const LONG_BOSSES: [&str; 4] = [
     "OnyxPilotOfTheVeryLongAndUnreasonablyNamedEclipseVanguard",
     "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
@@ -480,36 +478,32 @@ fn late_party() -> (GameState, GameState) {
         game_state.feed(&format!("2026.10.26 {time} Debug      -  {message}"));
     };
     let mut peer = GameState::default();
-    line(
-        &mut peer,
-        "15:40:00",
-        "ECLIPTICA - now in stage: Stage_Hall of Beginnings on phase: 0 as class: Spellhammer",
-    );
-    line(&mut peer, "15:41:00", "Dealing 4000 STRIKE damage");
-    line(
-        &mut peer,
-        "15:44:00",
-        "ECLIPTICA - now fighting boss: Nan(Clone) on phase: 0",
-    );
-    line(&mut peer, "15:45:00", "Dealing 9000 STRIKE damage");
-    line(
-        &mut peer,
-        "15:47:30",
-        "Boss Nan dead, personal damage dealt: ",
-    );
-    line(&mut peer, "15:47:30", "STRIKE DMG: 9000");
-    line(&mut peer, "15:47:30", "NON-STRIKE DMG: 0");
-    line(&mut peer, "15:47:40", "ECLIPTICA - now in intermission");
-    line(
-        &mut peer,
-        "15:52:00",
-        "ECLIPTICA - now in stage: Stage_Hallow on phase: 0.1 as class: Spellhammer",
-    );
-    line(
-        &mut peer,
-        "16:01:00",
-        "ECLIPTICA - now fighting boss: HaKli(Clone) on phase: 0",
-    );
+    for (time, message) in [
+        (
+            "15:40:00",
+            "ECLIPTICA - now in stage: Stage_Hall of Beginnings on phase: 0 as class: Spellhammer",
+        ),
+        ("15:41:00", "Dealing 4000 STRIKE damage"),
+        (
+            "15:44:00",
+            "ECLIPTICA - now fighting boss: Nan(Clone) on phase: 0",
+        ),
+        ("15:45:00", "Dealing 9000 STRIKE damage"),
+        ("15:47:30", "Boss Nan dead, personal damage dealt: "),
+        ("15:47:30", "STRIKE DMG: 9000"),
+        ("15:47:30", "NON-STRIKE DMG: 0"),
+        ("15:47:40", "ECLIPTICA - now in intermission"),
+        (
+            "15:52:00",
+            "ECLIPTICA - now in stage: Stage_Hallow on phase: 0.1 as class: Spellhammer",
+        ),
+        (
+            "16:01:00",
+            "ECLIPTICA - now fighting boss: HaKli(Clone) on phase: 0",
+        ),
+    ] {
+        line(&mut peer, time, message);
+    }
     let mut game_state = GameState::default();
     line(
         &mut game_state,
@@ -543,7 +537,6 @@ fn missed_frames(game_state: &GameState) -> [Frame; 2] {
                 .flags
                 .with(Flag::RunSelected, true)
                 .with(Flag::GroupSelected, true),
-
             view_run: Some(0),
             view_group: Some(0),
             group_pages: pages,
@@ -556,7 +549,6 @@ fn missed_frames(game_state: &GameState) -> [Frame; 2] {
                 .flags
                 .with(Flag::StagesButton, true)
                 .with(Flag::Stages, true),
-
             ..frame()
         },
     ]

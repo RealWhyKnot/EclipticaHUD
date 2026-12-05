@@ -52,6 +52,10 @@ fn contrast(foreground: u32, background: u32) -> f32 {
 
 const FONT_PIXELS: [i32; 6] = [11, 13, 11, 16, 26, 10];
 
+fn approx_text_width(font: usize, text: &str) -> i32 {
+    crate::numeric::to_i32(text.chars().count()) * FONT_PIXELS[font] * 6 / 10
+}
+
 fn settings_label(row_y: i32, text: &str) -> Node {
     texted(
         "label",
@@ -242,7 +246,7 @@ fn dump(renderer: &Renderer, frame: &Frame, source: &str) -> String {
         .unwrap();
         if let Some((text, font, ink)) = &node_item.text {
             let (text_width, text_height) = (
-                text_width_of(renderer, *font, text),
+                renderer.device_pixels(approx_text_width(*font, text)),
                 renderer.device_pixels(FONT_PIXELS[*font]),
             );
             let text_x = match node_item.role {

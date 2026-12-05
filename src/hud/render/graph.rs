@@ -1,71 +1,80 @@
-use super::Renderer;
-use super::theme::{BACKGROUND, CARD, DIM, mix};
+use std::fmt::Write as _;
+
+use super::engine::escape_html;
 use crate::game::run::Graph;
 
 pub(super) const GRAPH_COLUMNS: usize = 77;
 
-impl Renderer {
-    pub(super) fn graph_well(&self, left: i32, top: i32, width: i32, height: i32) {
-        self.fill_rounded(
-            left - 2,
-            top - 2,
-            width + 4,
-            height + 4,
-            4,
-            mix(CARD, BACKGROUND, 0.55),
-        );
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum GraphTone {
+    Amber,
+    Danger,
+}
 
-    pub(super) fn graph(
-        &self,
-        left: i32,
-        top: i32,
-        width: i32,
-        height: i32,
-        graph: &Graph,
-        color: u32,
-    ) {
-        self.graph_well(left, top, width, height);
-        let count = graph.columns.len();
-        let peak = graph.columns.iter().copied().max().unwrap_or(0);
-        if count == 0 || peak == 0 {
-            return;
+impl GraphTone {
+    const fn class_name(self) -> &'static str {
+        match self {
+            Self::Amber => "tone-amber",
+            Self::Danger => "tone-danger",
         }
-        let body = mix(CARD, color, 0.45);
-        for (index, &value) in graph.columns.iter().enumerate() {
-            let column_left =
-                left + crate::numeric::to_i32(index) * width / crate::numeric::to_i32(count);
-            let column_right =
-                left + (crate::numeric::to_i32(index) + 1) * width / crate::numeric::to_i32(count);
-            let column_width = if column_right - column_left >= 3 {
-                column_right - column_left - 1
-            } else {
-                column_right - column_left
-            };
-            let column_height =
-                crate::numeric::to_i32((value * crate::numeric::to_u64(height)).div_ceil(peak))
-                    .min(height);
-            if column_height > 0 {
-                self.fill(
-                    column_left,
-                    top + height - column_height,
-                    column_width,
-                    column_height,
-                    body,
-                );
-                self.fill(
-                    column_left,
-                    top + height - column_height,
-                    column_width,
-                    1,
-                    color,
+    }
+}
+
+pub(super) fn write_empty_graph_html(
+    out: &mut String,
+    hit_name: &str,
+    message: Option<&str>,
+    is_grow: bool,
+) {
+    let grow_class = if is_grow { " graph-well-grow" } else { "" };
+    let _ = write!(
+        out,
+        "<div id=\"hit-{hit_name}\" data-hit=\"{hit_name}\" class=\"graph-well{grow_class}\">"
+    );
+    if let Some(text) = message {
+        out.push_str("<div class=\"graph-empty\">");
+        escape_html(text, out);
+        out.push_str("</div>");
+    }
+    out.push_str("</div>");
+}
+
+pub(super) fn write_graph_html(
+    out: &mut String,
+    hit_name: &str,
+    graph: &Graph,
+    tone: GraphTone,
+    is_grow: bool,
+) {
+    let grow_class = if is_grow { " graph-well-grow" } else { "" };
+    let _ = write!(
+        out,
+        "<div id=\"hit-{hit_name}\" data-hit=\"{hit_name}\" class=\"graph-well{grow_class}\">"
+    );
+    let count = graph.columns.len();
+    let peak = graph.columns.iter().copied().max().unwrap_or(0);
+    if count > 0 && peak > 0 {
+        let tone_class = tone.class_name();
+        let peak_f32 = crate::numeric::to_f32(peak);
+        for &value in &graph.columns {
+            out.push_str("<div class=\"graph-col\">");
+            if value > 0 {
+                let pct = (crate::numeric::to_f32(value) / peak_f32 * 100.0).clamp(2.5, 100.0);
+                let _ = write!(
+                    out,
+                    "<div class=\"graph-bar {tone_class}\" style=\"height:{pct:.1}%;\"></div>"
                 );
             }
+            out.push_str("</div>");
         }
+        let count_f32 = crate::numeric::to_f32(count);
         for &mark in &graph.marks {
-            let mark_x =
-                left + crate::numeric::to_i32(mark) * width / crate::numeric::to_i32(count);
-            self.fill(mark_x, top, 1, height, mix(CARD, DIM, 0.6));
+            let left_pct = (crate::numeric::to_f32(mark) / count_f32 * 100.0).clamp(0.0, 100.0);
+            let _ = write!(
+                out,
+                "<div class=\"graph-phase\" style=\"left:{left_pct:.2}%;\"></div>"
+            );
         }
     }
+    out.push_str("</div>");
 }

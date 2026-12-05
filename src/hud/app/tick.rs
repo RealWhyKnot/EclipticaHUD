@@ -6,7 +6,9 @@ use super::animation::{
 use super::sound::{BLIP, TOKENS, YOU, play};
 use crate::discord;
 use crate::hud::flags::{Flag, Flags};
-use crate::hud::render::{Environment, Frame, LogHit};
+use crate::hud::render::{
+    Environment, Frame, LOGICAL_WIDTH, LogHit, Renderer, main_logical_height,
+};
 use crate::update;
 use std::time::Instant;
 
@@ -34,48 +36,48 @@ impl App {
         }
     }
 
-    pub(crate) fn render(&mut self) {
-        if self.flags.has(Flag::Stages) {
-            self.split_track();
-        }
-        let environment = self.environment();
+    fn frame_flags(&self, environment: Environment) -> Flags {
+        Flags::default()
+            .with(Flag::SettingsOpen, self.flags.has(Flag::SettingsOpen))
+            .with(
+                Flag::LogOk,
+                environment != Environment::NoVrchat && self.watch.path.is_some(),
+            )
+            .with(Flag::LogOpen, self.log.is_visible)
+            .with(Flag::PromptOpen, self.is_prompt_shown())
+            .with(Flag::Sound, self.flags.has(Flag::Sound))
+            .with(Flag::Topmost, self.flags.has(Flag::Topmost))
+            .with(Flag::Discord, self.flags.has(Flag::Discord))
+            .with(Flag::Usage, self.flags.has(Flag::Usage))
+            .with(Flag::UsageFailing, self.flags.has(Flag::UsageFailing))
+            .with(Flag::Board, self.flags.has(Flag::Board))
+            .with(Flag::Music, self.flags.has(Flag::Music))
+            .with(Flag::MusicFailing, self.flags.has(Flag::MusicFailing))
+            .with(
+                Flag::MusicDeviceFailing,
+                self.flags.has(Flag::MusicDeviceFailing),
+            )
+            .with(Flag::MusicMuted, self.flags.has(Flag::MusicMuted))
+            .with(Flag::MusicLoading, self.flags.has(Flag::MusicLoading))
+            .with(Flag::MusicReroll, self.can_reroll_music())
+            .with(Flag::UsageAsk, self.is_usage_prompt_shown())
+            .with(Flag::PartyOpen, self.party_window.is_visible)
+            .with(Flag::RunSelected, self.selected_run.is_some())
+            .with(Flag::GroupSelected, self.selected_group.is_some())
+            .with(Flag::StagesButton, self.has_stages())
+            .with(Flag::Stages, self.should_show_stages())
+    }
+
+    fn build_frame(&self, environment: Environment) -> Frame {
         let view_run = self.shown_run().map(|(index, _)| index);
         let view_group = self.viewed_group().map(|(index, _)| index);
         let (fight_strike, fight_non_strike) = self.frame_fight_strike(view_run, view_group);
-        let frame = Frame {
+        Frame {
             now: self.now(),
             environment,
             pages: self.pages(),
             view_page: self.viewed_page(),
-            flags: Flags::default()
-                .with(Flag::SettingsOpen, self.flags.has(Flag::SettingsOpen))
-                .with(
-                    Flag::LogOk,
-                    environment != Environment::NoVrchat && self.watch.path.is_some(),
-                )
-                .with(Flag::LogOpen, self.log.is_visible)
-                .with(Flag::PromptOpen, self.is_prompt_shown())
-                .with(Flag::Sound, self.flags.has(Flag::Sound))
-                .with(Flag::Topmost, self.flags.has(Flag::Topmost))
-                .with(Flag::Discord, self.flags.has(Flag::Discord))
-                .with(Flag::Usage, self.flags.has(Flag::Usage))
-                .with(Flag::UsageFailing, self.flags.has(Flag::UsageFailing))
-                .with(Flag::Board, self.flags.has(Flag::Board))
-                .with(Flag::Music, self.flags.has(Flag::Music))
-                .with(Flag::MusicFailing, self.flags.has(Flag::MusicFailing))
-                .with(
-                    Flag::MusicDeviceFailing,
-                    self.flags.has(Flag::MusicDeviceFailing),
-                )
-                .with(Flag::MusicMuted, self.flags.has(Flag::MusicMuted))
-                .with(Flag::MusicLoading, self.flags.has(Flag::MusicLoading))
-                .with(Flag::MusicReroll, self.can_reroll_music())
-                .with(Flag::UsageAsk, self.is_usage_prompt_shown())
-                .with(Flag::PartyOpen, self.party_window.is_visible)
-                .with(Flag::RunSelected, self.selected_run.is_some())
-                .with(Flag::GroupSelected, self.selected_group.is_some())
-                .with(Flag::StagesButton, self.has_stages())
-                .with(Flag::Stages, self.should_show_stages()),
+            flags: self.frame_flags(environment),
             scale: self.shown_scale(),
             scale_max: self.scale_max(),
             alpha: self.alpha,
@@ -90,14 +92,12 @@ impl App {
             pressed: self.pressed,
             tip: self.tip(),
             vr: self.vr.status(),
-
             progress_shown: self.progress_shown,
             dps_shown: self.dps_shown,
             fight_dps_shown: self.fight_dps_shown,
             taken_shown: self.taken_shown,
             taken_rate_shown: self.taken_rate_shown,
             update: self.badge.clone(),
-
             discord: self.link,
             board_status: self.board_status,
             board_delete: if self.flags.has(Flag::BoardDeleting) {
@@ -107,11 +107,9 @@ impl App {
             } else {
                 0
             },
-
             view_run,
             view_group,
             group_pages: self.group_pages(),
-
             split_top: self.split_top,
             sync: self.run_sync(std::time::Instant::now()),
             music_track: self.last_music_track,
@@ -119,18 +117,84 @@ impl App {
             vr_config: self.vr.config(),
             fight_strike,
             fight_non_strike,
+        }
+    }
+
+    fn vr_dimensions(&self) -> (u32, u32) {
+        self.vr_renderer.as_ref().map_or((0, 0), |vr_renderer| {
+            (
+                vr_renderer.width.cast_unsigned(),
+                vr_renderer.height.cast_unsigned(),
+            )
+        })
+    }
+
+    fn render_vr(&mut self, environment: Environment, mut frame: Frame) {
+        let is_vr_visible = environment == Environment::InWorld;
+        let alpha = f32::from(self.alpha) / 100.0;
+        if self.vr.status() == crate::vr::VrStatus::Off {
+            self.vr.submit(&crate::vr::Panel {
+                rgba: &[],
+                width: 0,
+                height: 0,
+                has_changed: false,
+                is_visible: is_vr_visible,
+                alpha,
+                scale: self.scale,
+            });
+            if self.vr.status() == crate::vr::VrStatus::Off {
+                return;
+            }
+        }
+        let (vr_width, vr_height, has_vr_changed) = if is_vr_visible {
+            let effective_dpi = self.effective_dpi(self.dpi);
+            let is_music_on = self.flags.has(Flag::Music);
+            let target_height = main_logical_height(is_music_on);
+            let vr_renderer = self
+                .vr_renderer
+                .get_or_insert_with(|| Renderer::for_main(effective_dpi, is_music_on));
+            if vr_renderer.dpi != effective_dpi
+                || vr_renderer.logical_width() != LOGICAL_WIDTH
+                || vr_renderer.logical_height() != target_height
+            {
+                vr_renderer.resize(effective_dpi, LOGICAL_WIDTH, target_height);
+            }
+            frame.hover = None;
+            frame.pressed = None;
+            frame.tip = None;
+            let has_changed = vr_renderer.draw_main_vr(&self.game_state, &frame);
+            let needs_copy = has_changed || self.rgba.is_empty();
+            if needs_copy {
+                vr_renderer.rgba(&mut self.rgba);
+            }
+            (
+                vr_renderer.width.cast_unsigned(),
+                vr_renderer.height.cast_unsigned(),
+                needs_copy,
+            )
+        } else {
+            let (width, height) = self.vr_dimensions();
+            (width, height, false)
         };
-        self.renderer.draw_main(&self.game_state, &frame);
-        self.renderer.rgba(&mut self.rgba);
         self.vr.submit(&crate::vr::Panel {
             rgba: &self.rgba,
-            width: self.renderer.width.cast_unsigned(),
-            height: self.renderer.height.cast_unsigned(),
-            has_changed: true,
-            is_visible: environment == Environment::InWorld,
-            alpha: f32::from(self.alpha) / 100.0,
+            width: vr_width,
+            height: vr_height,
+            has_changed: has_vr_changed || self.vr.status() == crate::vr::VrStatus::Failing,
+            is_visible: is_vr_visible,
+            alpha,
             scale: self.scale,
         });
+    }
+
+    pub(crate) fn render(&mut self) {
+        if self.flags.has(Flag::Stages) {
+            self.split_track();
+        }
+        let environment = self.environment();
+        let frame = self.build_frame(environment);
+        self.renderer.draw_main(&self.game_state, &frame);
+        self.render_vr(environment, frame);
     }
 
     pub(crate) fn tick(&mut self) -> Tick {
@@ -181,12 +245,17 @@ impl App {
         self.flags.set(Flag::Primed, true);
         if should_redraw {
             self.render();
+        } else if environment == Environment::InWorld && self.rgba.is_empty() {
+            let frame = self.build_frame(environment);
+            self.render_vr(environment, frame);
         } else {
+            let (vr_width, vr_height) = self.vr_dimensions();
             self.vr.submit(&crate::vr::Panel {
                 rgba: &self.rgba,
-                width: self.renderer.width.cast_unsigned(),
-                height: self.renderer.height.cast_unsigned(),
-                has_changed: false,
+                width: vr_width,
+                height: vr_height,
+                has_changed: environment == Environment::InWorld
+                    && self.vr.status() == crate::vr::VrStatus::Failing,
                 is_visible: environment == Environment::InWorld,
                 alpha: f32::from(self.alpha) / 100.0,
                 scale: self.scale,

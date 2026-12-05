@@ -1,14 +1,48 @@
 use super::{
-    BeginPaint, BitBlt, CREATESTRUCTW, DefWindowProcW, EndPaint, GW_OWNER, GWLP_USERDATA,
-    GetCursorPos, GetWindow, HTCAPTION, HTCLIENT, HWND, IDC_ARROW, IDC_HAND, IDC_SIZENS, LPARAM,
+    BeginPaint, CREATESTRUCTW, DefWindowProcW, EndPaint, GW_OWNER, GWLP_USERDATA, GetCursorPos,
+    GetWindow, HTCAPTION, HTCLIENT, HWND, IDC_ARROW, IDC_HAND, IDC_SIZENS, LOG_SIZE_BOUNDS, LPARAM,
     LRESULT, LoadCursorW, LogHit, MOVING, Ordering, PAINTSTRUCT, POINT, PostMessageW,
-    ReleaseCapture, SRCCOPY, ScreenToClient, SetCapture, SetCursor, SetTimer, SetWindowLongPtrW,
-    TIMER_ID, VK_ESCAPE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
-    WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSELEAVE, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCCREATE, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WPARAM,
-    app_mut, dpi_changed, drag_window, fit_windows, point, repaint_log, save_log_position,
-    sync_log, track_leave,
+    ReleaseCapture, ScreenToClient, SetCapture, SetCursor, SetTimer, SetWindowLongPtrW, TIMER_ID,
+    VK_ESCAPE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
+    WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSELEAVE,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR,
+    WM_SIZE, WPARAM, app_mut, apply_min_max_info, dpi_changed, drag_window, fit_windows, point,
+    repaint_log, resize, save_log_position, save_log_size, size_from_lparam, sync_log, track_leave,
 };
+
+unsafe fn log_resize_hit(hwnd: HWND, lparam: LPARAM) -> LRESULT {
+    // SAFETY: `log_wndproc` passes on the live window handle, and the user data is null or the App that `run` keeps alive.
+    unsafe {
+        let (cursor_x, cursor_y) = point(lparam);
+        let mut cursor = POINT {
+            x: cursor_x,
+            y: cursor_y,
+        };
+        ScreenToClient(hwnd, &raw mut cursor);
+        if let Some(app) = app_mut(hwnd) {
+            let width = app.log.renderer.width;
+            let height = app.log.renderer.height;
+            if let Some(edge) =
+                resize::edge_hit_test(cursor.x, cursor.y, width, height, resize::OUTER_RIM_PX)
+            {
+                return crate::numeric::to_isize(edge);
+            }
+            let thumb = app.log_thumb();
+            let hit = app.log.renderer.log_hit_test(cursor.x, cursor.y, thumb);
+            if hit.is_some_and(LogHit::is_clickable) {
+                return crate::numeric::to_isize(HTCLIENT);
+            }
+            let border = resize::resize_border_px(app.log.dpi, app.shown_scale());
+            if let Some(edge) = resize::edge_hit_test(cursor.x, cursor.y, width, height, border) {
+                return crate::numeric::to_isize(edge);
+            }
+            if hit.is_some() {
+                return crate::numeric::to_isize(HTCLIENT);
+            }
+        }
+        crate::numeric::to_isize(HTCAPTION)
+    }
+}
 
 pub(super) unsafe extern "system" fn log_wndproc(
     hwnd: HWND,
@@ -33,40 +67,42 @@ pub(super) unsafe extern "system" fn log_wndproc(
                 let mut paint: PAINTSTRUCT = std::mem::zeroed();
                 let hdc = BeginPaint(hwnd, &raw mut paint);
                 if let Some(app) = app_mut(hwnd) {
-                    BitBlt(
-                        hdc,
-                        0,
-                        0,
-                        app.log.renderer.width,
-                        app.log.renderer.height,
-                        app.log.renderer.device_context,
-                        0,
-                        0,
-                        SRCCOPY,
-                    );
+                    app.log.renderer.blit_to(hdc);
                 }
                 EndPaint(hwnd, &raw const paint);
                 0
             }
-            WM_NCHITTEST => {
-                let (cursor_x, cursor_y) = point(lparam);
-                let mut cursor = POINT {
-                    x: cursor_x,
-                    y: cursor_y,
-                };
-                ScreenToClient(hwnd, &raw mut cursor);
+            WM_NCHITTEST => log_resize_hit(hwnd, lparam),
+            WM_GETMINMAXINFO => {
                 if let Some(app) = app_mut(hwnd) {
-                    let thumb = app.log_thumb();
-                    if app
-                        .log
-                        .renderer
-                        .log_hit_test(cursor.x, cursor.y, thumb)
-                        .is_some()
-                    {
-                        return crate::numeric::to_isize(HTCLIENT);
-                    }
+                    apply_min_max_info(
+                        hwnd,
+                        lparam,
+                        LOG_SIZE_BOUNDS,
+                        app.log.dpi,
+                        app.shown_scale(),
+                    );
                 }
-                crate::numeric::to_isize(HTCAPTION)
+                0
+            }
+            WM_SIZE => {
+                let (new_width, new_height) = size_from_lparam(lparam);
+                if new_width > 0
+                    && new_height > 0
+                    && let Some(app) = app_mut(hwnd)
+                    && (new_width, new_height) != (app.log.renderer.width, app.log.renderer.height)
+                {
+                    let (logical_width, logical_height) = resize::logical_from_physical(
+                        new_width,
+                        new_height,
+                        app.log.dpi,
+                        app.shown_scale(),
+                        LOG_SIZE_BOUNDS,
+                    );
+                    app.set_log_size(logical_width, logical_height);
+                    repaint_log(app);
+                }
+                0
             }
             _ => log_mouse(hwnd, message, wparam, lparam),
         }
@@ -210,6 +246,7 @@ unsafe fn log_frame(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let owner = GetWindow(hwnd, GW_OWNER);
                 if let Some(app) = app_mut(hwnd) {
                     fit_windows(app, owner);
+                    save_log_size(app.log.size.0, app.log.size.1);
                 }
                 save_log_position(hwnd, true);
                 0

@@ -1,7 +1,10 @@
 use super::App;
 use crate::discord::{self, Presence};
 use crate::hud::flags::Flag;
-use crate::hud::render::{MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE};
+use crate::hud::render::{
+    LOG_SIZE_BOUNDS, MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE, PARTY_SIZE_BOUNDS,
+    adjust_main_height_for_music, main_size_bounds,
+};
 
 const SCALE_STEP: f32 = 0.1;
 pub(super) const ALPHA_STEP: u8 = 10;
@@ -61,12 +64,68 @@ impl App {
         has_changed
     }
 
+    pub(super) fn effective_dpi(&self, dpi: u32) -> u32 {
+        crate::numeric::to_u32((crate::numeric::to_f32(dpi) * self.shown_scale()).round())
+    }
+
+    pub(crate) fn set_main_size(&mut self, width: i32, height: i32) {
+        let (clamped_width, clamped_height) =
+            main_size_bounds(self.flags.has(Flag::Music)).clamp(width, height);
+        self.main_size = (clamped_width, clamped_height);
+        let effective_dpi = self.effective_dpi(self.dpi);
+        self.renderer
+            .resize(effective_dpi, clamped_width, clamped_height);
+    }
+
+    pub(crate) fn set_party_size(&mut self, width: i32, height: i32) {
+        let (clamped_width, clamped_height) = PARTY_SIZE_BOUNDS.clamp(width, height);
+        self.party_window.size = (clamped_width, clamped_height);
+        let effective_dpi = self.effective_dpi(self.party_window.dpi);
+        self.party_window
+            .renderer
+            .resize(effective_dpi, clamped_width, clamped_height);
+    }
+
+    pub(crate) fn set_log_size(&mut self, width: i32, height: i32) {
+        let (clamped_width, clamped_height) = LOG_SIZE_BOUNDS.clamp(width, height);
+        self.log.size = (clamped_width, clamped_height);
+        let effective_dpi = self.effective_dpi(self.log.dpi);
+        self.log
+            .renderer
+            .resize(effective_dpi, clamped_width, clamped_height);
+        self.log_clamp();
+    }
+
+    pub(crate) fn party_toggle(&mut self) {
+        if self.party_window.is_visible {
+            self.party_close();
+        } else {
+            self.party_open();
+        }
+    }
+
+    pub(crate) fn party_open(&mut self) {
+        let window = &mut self.party_window;
+        window.is_visible = true;
+        window.alpha = 0;
+        window.alpha_shown = 0;
+        window.opened_at = Some(std::time::Instant::now());
+    }
+
+    pub(crate) fn party_close(&mut self) {
+        let window = &mut self.party_window;
+        window.is_visible = false;
+        window.hover = None;
+        window.pressed = None;
+    }
+
     pub(crate) fn set_music(&mut self, is_on: bool) {
         let was_on = self.flags.has(Flag::Music);
         self.flags.set(Flag::Music, is_on);
         self.music.set_enabled(is_on);
         self.drive_music();
         if was_on != is_on {
+            self.main_size.1 = adjust_main_height_for_music(self.main_size.1, is_on);
             self.rescale();
         }
     }

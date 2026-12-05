@@ -2,13 +2,13 @@ use super::{
     App, AtomicBool, CreateWindowExW, DWMWA_USE_IMMERSIVE_DARK_MODE,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute, GWLP_USERDATA,
     GetDpiForWindow, GetModuleHandleW, GetWindowLongPtrW, HTCAPTION, HWND, HWND_NOTOPMOST,
-    HWND_TOPMOST, InvalidateRect, IsWindowVisible, LOG_HEIGHT, LOG_WIDTH, LOGICAL_WIDTH, LPARAM,
-    LWA_ALPHA, MAX_SCALE, Ordering, PARTY_HEIGHT, PARTY_WIDTH, RECT, ReleaseCapture, Renderer,
-    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
-    SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, WM_NCLBUTTONDOWN, WPARAM, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP, default_log_position, default_party_position, fit_scale, keep_on_screen,
-    save_log_position, save_party_position, saved_position, wide, work_of,
+    HWND_TOPMOST, InvalidateRect, IsWindowVisible, LPARAM, LWA_ALPHA, MAX_SCALE, MINMAXINFO,
+    Ordering, RECT, ReleaseCapture, Renderer, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow,
+    SizeBounds, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, WM_NCLBUTTONDOWN, WPARAM,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, default_log_position,
+    default_party_position, fit_scale, keep_on_screen, resize, save_log_position,
+    save_party_position, saved_position, wide, work_of,
 };
 use crate::hud::flags::Flag;
 
@@ -68,6 +68,38 @@ pub(super) fn point(lparam: LPARAM) -> (i32, i32) {
         i32::from(crate::numeric::to_u16(lparam & 0xffff).cast_signed()),
         i32::from(crate::numeric::to_u16((lparam >> 16) & 0xffff).cast_signed()),
     )
+}
+
+pub(super) fn size_from_lparam(lparam: LPARAM) -> (i32, i32) {
+    (
+        i32::from(crate::numeric::to_u16(lparam & 0xffff)),
+        i32::from(crate::numeric::to_u16((lparam >> 16) & 0xffff)),
+    )
+}
+
+pub(super) unsafe fn apply_min_max_info(
+    hwnd: HWND,
+    lparam: LPARAM,
+    bounds: SizeBounds,
+    dpi: u32,
+    scale: f32,
+) {
+    // SAFETY: for WM_GETMINMAXINFO Windows passes `lparam` as a writable MINMAXINFO pointer for the duration of the message.
+    unsafe {
+        let info =
+            &mut *std::ptr::with_exposed_provenance_mut::<MINMAXINFO>(lparam.cast_unsigned());
+        let work = work_of(hwnd);
+        let ((min_width, min_height), (max_width, max_height)) = resize::physical_bounds(
+            bounds,
+            dpi,
+            scale,
+            (work.right - work.left, work.bottom - work.top),
+        );
+        info.ptMinTrackSize.x = min_width;
+        info.ptMinTrackSize.y = min_height;
+        info.ptMaxTrackSize.x = max_width;
+        info.ptMaxTrackSize.y = max_height;
+    }
 }
 
 pub(super) unsafe fn track_leave(hwnd: HWND, is_tracking: &mut bool) {
@@ -140,18 +172,13 @@ pub(super) unsafe fn keep_all_on_screen(app: &App, main: HWND) {
 
 fn scale_limit(app: &App, main: HWND) -> f32 {
     [
-        (main, true, app.dpi, (LOGICAL_WIDTH, app.logical_height())),
-        (
-            app.log.hwnd,
-            app.log.is_visible,
-            app.log.dpi,
-            (LOG_WIDTH, LOG_HEIGHT),
-        ),
+        (main, true, app.dpi, app.main_size),
+        (app.log.hwnd, app.log.is_visible, app.log.dpi, app.log.size),
         (
             app.party_window.hwnd,
             app.party_window.is_visible,
             app.party_window.dpi,
-            (PARTY_WIDTH, PARTY_HEIGHT),
+            app.party_window.size,
         ),
     ]
     .into_iter()
