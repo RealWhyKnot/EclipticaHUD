@@ -1,4 +1,5 @@
 use super::{MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE, PathBuf, WINDOW_STEPS};
+use crate::hud::render::{LOG_SIZE_BOUNDS, PARTY_SIZE_BOUNDS, SizeBounds, main_size_bounds};
 
 pub(super) fn data_file(name: &str) -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")?;
@@ -209,6 +210,52 @@ pub(super) fn save_skipped(tag: &str) {
     write_data("skip_update.txt", tag);
 }
 
+pub(super) fn parse_window_size(text: &str, bounds: SizeBounds) -> Option<(i32, i32)> {
+    let mut parts = text.split_whitespace();
+    let width = parts.next()?.parse::<i32>().ok()?;
+    let height = parts.next()?.parse::<i32>().ok()?;
+    if parts.next().is_some() || width <= 0 || height <= 0 {
+        return None;
+    }
+    Some(bounds.clamp(width, height))
+}
+
+pub(super) fn format_window_size(width: i32, height: i32) -> String {
+    format!("{width} {height}")
+}
+
+fn load_window_size(name: &str, bounds: SizeBounds) -> Option<(i32, i32)> {
+    load_text(name).and_then(|text| parse_window_size(&text, bounds))
+}
+
+fn save_window_size(name: &str, width: i32, height: i32) {
+    write_data(name, &format_window_size(width, height));
+}
+
+pub(super) fn load_main_size(is_music_on: bool) -> Option<(i32, i32)> {
+    load_window_size("size.txt", main_size_bounds(is_music_on))
+}
+
+pub(super) fn save_main_size(width: i32, height: i32) {
+    save_window_size("size.txt", width, height);
+}
+
+pub(super) fn load_party_size() -> Option<(i32, i32)> {
+    load_window_size("partysize.txt", PARTY_SIZE_BOUNDS)
+}
+
+pub(super) fn save_party_size(width: i32, height: i32) {
+    save_window_size("partysize.txt", width, height);
+}
+
+pub(super) fn load_log_size() -> Option<(i32, i32)> {
+    load_window_size("logsize.txt", LOG_SIZE_BOUNDS)
+}
+
+pub(super) fn save_log_size(width: i32, height: i32) {
+    save_window_size("logsize.txt", width, height);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +403,46 @@ mod tests {
             .collect();
         assert_eq!(remaining.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn window_size_parse_clamps_and_rejects_invalid() {
+        let main_bounds = main_size_bounds(false);
+        assert_eq!(parse_window_size("420 700", main_bounds), Some((420, 700)));
+        assert_eq!(
+            parse_window_size(" 540   800\r\n", main_bounds),
+            Some((540, 800))
+        );
+        assert_eq!(
+            parse_window_size("100 200", main_bounds),
+            Some((main_bounds.min_width, main_bounds.min_height))
+        );
+        assert_eq!(
+            parse_window_size("2000 3000", main_bounds),
+            Some((main_bounds.max_width, main_bounds.max_height))
+        );
+        assert_eq!(
+            parse_window_size("300 480", main_size_bounds(true)),
+            Some((
+                main_size_bounds(true).min_width,
+                main_size_bounds(true).min_height
+            ))
+        );
+        assert_eq!(parse_window_size("", main_bounds), None);
+        assert_eq!(parse_window_size("   \n", main_bounds), None);
+        assert_eq!(parse_window_size("400", main_bounds), None);
+        assert_eq!(parse_window_size("400 600 extra", main_bounds), None);
+        assert_eq!(parse_window_size("abc 600", main_bounds), None);
+        assert_eq!(parse_window_size("0 600", main_bounds), None);
+        assert_eq!(parse_window_size("-10 600", main_bounds), None);
+        assert_eq!(format_window_size(420, 700), "420 700");
+        assert_eq!(
+            parse_window_size(&format_window_size(400, 500), PARTY_SIZE_BOUNDS),
+            Some((400, 500))
+        );
+        assert_eq!(
+            parse_window_size(&format_window_size(500, 600), LOG_SIZE_BOUNDS),
+            Some((500, 600))
+        );
     }
 }

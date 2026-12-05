@@ -17,8 +17,8 @@ use crate::game::state::GameState;
 use crate::history::History;
 use crate::hud::flags::{Flag, Flags};
 use crate::hud::render::{
-    Environment, Hit, Info, LOG_HEIGHT, LOG_WIDTH, LogHit, MAX_ALPHA, MAX_SCALE, MIN_ALPHA,
-    MIN_SCALE, PARTY_HEIGHT, PARTY_WIDTH, PartyHit, Renderer, RunSync, is_tip_ready,
+    Environment, Hit, Info, LOG_HEIGHT, LOG_WIDTH, LOGICAL_WIDTH, LogHit, MAX_ALPHA, MAX_SCALE,
+    MIN_ALPHA, MIN_SCALE, PARTY_HEIGHT, PARTY_WIDTH, PartyHit, Renderer, RunSync, is_tip_ready,
     main_logical_height,
 };
 use crate::hud::timeline::Filter;
@@ -31,6 +31,7 @@ use windows_sys::Win32::Foundation::HWND;
 pub(crate) struct LogState {
     pub hwnd: HWND,
     pub dpi: u32,
+    pub size: (i32, i32),
     pub renderer: Renderer,
     pub is_visible: bool,
     pub filter: Filter,
@@ -53,7 +54,9 @@ pub(crate) struct LogState {
 pub(crate) struct PartyWindow {
     pub hwnd: HWND,
     pub dpi: u32,
+    pub size: (i32, i32),
     pub renderer: Renderer,
+    pub(super) vr_renderer: Option<Renderer>,
     pub is_visible: bool,
     pub hover: Option<PartyHit>,
     pub hover_at: Option<Instant>,
@@ -74,6 +77,8 @@ pub(crate) struct App {
     pub watch: LogWatch,
     archive: archive::Archive,
     pub renderer: Renderer,
+    pub(super) vr_renderer: Option<Renderer>,
+    pub main_size: (i32, i32),
     pub log: LogState,
     pub party_window: PartyWindow,
     pub(super) vr: VrOverlay,
@@ -149,52 +154,66 @@ fn start_flags() -> Flags {
         .with(Flag::PromptOpen, false)
 }
 
+fn default_log_state(dpi: u32) -> LogState {
+    LogState {
+        hwnd: std::ptr::null_mut(),
+        dpi,
+        size: (LOG_WIDTH, LOG_HEIGHT),
+        renderer: Renderer::new(dpi, LOG_WIDTH, LOG_HEIGHT),
+        is_visible: false,
+        filter: Filter::All,
+        scroll: 0.0,
+        scroll_shown: 0.0,
+        drag: None,
+        hover: None,
+        hover_at: None,
+        is_tracking: false,
+        alpha: 0,
+        alpha_shown: 0,
+        wheel_accumulator: 0,
+        opened_at: None,
+        thumb_progress: 0.0,
+        thumb_seen: None,
+        slide_at: None,
+        rows: 0,
+    }
+}
+
+fn default_party_window(dpi: u32) -> PartyWindow {
+    PartyWindow {
+        hwnd: std::ptr::null_mut(),
+        dpi,
+        size: (PARTY_WIDTH, PARTY_HEIGHT),
+        renderer: Renderer::new(dpi, PARTY_WIDTH, PARTY_HEIGHT),
+        vr_renderer: None,
+        is_visible: false,
+        hover: None,
+        hover_at: None,
+        pressed: None,
+        is_tracking: false,
+        alpha: 0,
+        alpha_shown: 0,
+        opened_at: None,
+        copied_at: None,
+        was_copied: false,
+        vr_rgba: Vec::new(),
+        last_tip: None,
+    }
+}
+
 impl App {
     pub(crate) fn new(dpi: u32) -> Self {
         let flags = start_flags();
+        let main_size = (LOGICAL_WIDTH, main_logical_height(flags.has(Flag::Music)));
         App {
             game_state: GameState::default(),
             watch: LogWatch::new(),
             archive: archive::Archive::default(),
             renderer: Renderer::for_main(dpi, flags.has(Flag::Music)),
-            log: LogState {
-                hwnd: std::ptr::null_mut(),
-                dpi,
-                renderer: Renderer::new(dpi, LOG_WIDTH, LOG_HEIGHT),
-                is_visible: false,
-                filter: Filter::All,
-                scroll: 0.0,
-                scroll_shown: 0.0,
-                drag: None,
-                hover: None,
-                hover_at: None,
-                is_tracking: false,
-                alpha: 0,
-                alpha_shown: 0,
-                wheel_accumulator: 0,
-                opened_at: None,
-                thumb_progress: 0.0,
-                thumb_seen: None,
-                slide_at: None,
-                rows: 0,
-            },
-            party_window: PartyWindow {
-                hwnd: std::ptr::null_mut(),
-                dpi,
-                renderer: Renderer::new(dpi, PARTY_WIDTH, PARTY_HEIGHT),
-                is_visible: false,
-                hover: None,
-                hover_at: None,
-                pressed: None,
-                is_tracking: false,
-                alpha: 0,
-                alpha_shown: 0,
-                opened_at: None,
-                copied_at: None,
-                was_copied: false,
-                vr_rgba: Vec::new(),
-                last_tip: None,
-            },
+            vr_renderer: None,
+            main_size,
+            log: default_log_state(dpi),
+            party_window: default_party_window(dpi),
             vr: VrOverlay::new(),
             rgba: Vec::new(),
             last_timestamp: 0,
@@ -203,25 +222,20 @@ impl App {
             hover_at: None,
             pressed: None,
             flags,
-
             board_armed: None,
-
             board_status: crate::board::OK,
-
             party: party::PartyState::new(),
             presence: None,
             presence_at: None,
             link: Link::Off,
             selected_run: None,
             selected_group: None,
-
             vrc_checked: None,
             last_environment: None,
             dpi,
             scale: 1.0,
             scale_limit: MAX_SCALE,
             alpha: MAX_ALPHA,
-
             split_top: 0,
             split_wheel_accumulator: 0,
             sound_wheel_accumulator: 0,
@@ -234,13 +248,11 @@ impl App {
             progress_shown: 0.0,
             taken_flash_at: None,
             last_taken_sequence: 0,
-
             dps_shown: 0.0,
             fight_dps_shown: 0.0,
             taken_shown: 0.0,
             taken_rate_shown: 0.0,
             dead_since: None,
-
             last_tip: None,
             last_sync: RunSync::Idle,
             last_log_tip: None,
@@ -256,8 +268,9 @@ impl App {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn logical_height(&self) -> i32 {
-        main_logical_height(self.flags.has(Flag::Music))
+        self.main_size.1
     }
 
     pub(crate) fn can_reroll_music(&self) -> bool {
@@ -273,16 +286,21 @@ impl App {
     }
 
     pub(crate) fn rescale(&mut self) {
-        let scale = self.shown_scale();
-        let effective_dpi =
-            |dpi: u32| crate::numeric::to_u32((crate::numeric::to_f32(dpi) * scale).round());
-        self.renderer = Renderer::for_main(effective_dpi(self.dpi), self.flags.has(Flag::Music));
-        self.log.renderer = Renderer::new(effective_dpi(self.log.dpi), LOG_WIDTH, LOG_HEIGHT);
-        self.party_window.renderer = Renderer::new(
-            effective_dpi(self.party_window.dpi),
-            PARTY_WIDTH,
-            PARTY_HEIGHT,
+        let main_dpi = self.effective_dpi(self.dpi);
+        let log_dpi = self.effective_dpi(self.log.dpi);
+        let party_dpi = self.effective_dpi(self.party_window.dpi);
+        self.renderer
+            .resize(main_dpi, self.main_size.0, self.main_size.1);
+        self.log
+            .renderer
+            .resize(log_dpi, self.log.size.0, self.log.size.1);
+        self.party_window.renderer.resize(
+            party_dpi,
+            self.party_window.size.0,
+            self.party_window.size.1,
         );
+        self.vr_renderer = None;
+        self.party_window.vr_renderer = None;
         self.rgba.clear();
         self.party_window.vr_rgba.clear();
     }

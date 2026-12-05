@@ -7,8 +7,8 @@ use crate::game::state::GameState;
 use crate::history::{History, PartyRecord};
 use crate::hud::flags::Flag;
 use crate::hud::render::{
-    DamageMode, Environment, PartyHit, PartyHitOptions, PartyPane, PartyView, RunSync,
-    ease_out_cubic, is_tip_ready,
+    DamageMode, Environment, PARTY_HEIGHT, PARTY_WIDTH, PartyHit, PartyHitOptions, PartyPane,
+    PartyView, Renderer, RunSync, ease_out_cubic, is_tip_ready,
 };
 use crate::relay::party::{Party, PartyRow};
 use crate::relay::proto::{Member, Room, Totals, member_hash, room_hash};
@@ -79,18 +79,8 @@ impl PartyState {
         crate::numeric::to_u64(at.saturating_duration_since(self.epoch).as_millis())
     }
 
-    fn record(&self) -> Option<PartyRecord> {
-        self.meta.to_record(&self.live, self.fight, self.progress)
-    }
-
-    fn close_fight(&mut self, game_state: &GameState) {
-        if let Some(fight) = self.live.fight.as_mut() {
-            self.meta.close(game_state, fight, self.fight);
-        }
-    }
-
     fn save(&mut self, database: Option<&mut History>) {
-        if let Some(record) = self.record() {
+        if let Some(record) = self.meta.to_record(&self.live, self.fight, self.progress) {
             self.save_record(database, record);
         }
     }
@@ -110,10 +100,7 @@ impl PartyState {
     fn table_rows(&self, now: u64, me: Option<&str>) -> Vec<PartyRow> {
         let mut rows = self.table.view(now);
         let me = me.unwrap_or("You");
-        for row in rows
-            .iter_mut()
-            .filter(|candidate| candidate.is_local_player)
-        {
+        for row in rows.iter_mut().filter(|row| row.is_local_player) {
             row.name = me.to_string();
         }
         rows
@@ -122,11 +109,9 @@ impl PartyState {
     fn apply_snapshots(&mut self, snapshots: impl IntoIterator<Item = Snapshot>) {
         for snapshot in snapshots {
             if Some(snapshot.room) == self.room_hash {
-                self.table.apply_snapshot(
-                    self.elapsed_millis(snapshot.at),
-                    &snapshot.entries,
-                    self.own,
-                );
+                let elapsed = self.elapsed_millis(snapshot.at);
+                self.table
+                    .apply_snapshot(elapsed, &snapshot.entries, self.own);
             }
         }
     }
@@ -290,7 +275,9 @@ impl App {
             if self.flags.has(Flag::Party) {
                 party.live.rows = party.table_rows(now, game_state.me.as_deref());
             }
-            party.close_fight(game_state);
+            if let Some(fight) = party.live.fight.as_mut() {
+                party.meta.close(game_state, fight, party.fight);
+            }
             party.save(self.archive.database.as_mut());
             party.post_wipe = PostWipe::from_closed(
                 party.fight,
@@ -300,8 +287,8 @@ impl App {
                 &party.meta,
             );
         } else if has_moved || is_new_fight || has_ended {
-            if has_ended {
-                party.close_fight(game_state);
+            if has_ended && let Some(fight) = party.live.fight.as_mut() {
+                party.meta.close(game_state, fight, party.fight);
             }
             party.save(self.archive.database.as_mut());
             party.post_wipe = None;
@@ -351,15 +338,16 @@ impl App {
         } else {
             Vec::new()
         };
+        let present_count = if game_state.fight_start != 0 {
+            party.meta.here
+        } else {
+            game_state.roster.len()
+        };
         let live = PartyPane {
             is_enabled: self.flags.has(Flag::Party),
             is_ready: commit.is_ready,
             link: commit.link,
-            present_count: if game_state.fight_start != 0 {
-                party.meta.here
-            } else {
-                game_state.roster.len()
-            },
+            present_count,
             fight: party_fight(game_state, commit.clock),
             rows,
             mode: party.mode,
@@ -387,29 +375,6 @@ impl App {
         has_changed
     }
 
-    pub(crate) fn party_toggle(&mut self) {
-        if self.party_window.is_visible {
-            self.party_close();
-        } else {
-            self.party_open();
-        }
-    }
-
-    pub(crate) fn party_open(&mut self) {
-        let window = &mut self.party_window;
-        window.is_visible = true;
-        window.alpha = 0;
-        window.alpha_shown = 0;
-        window.opened_at = Some(Instant::now());
-    }
-
-    pub(crate) fn party_close(&mut self) {
-        let window = &mut self.party_window;
-        window.is_visible = false;
-        window.hover = None;
-        window.pressed = None;
-    }
-
     pub(crate) fn party_hit(&self, left: i32, top: i32) -> Option<PartyHit> {
         let pane = &self.party.pane;
         self.party_window.renderer.party_hit_test(
@@ -420,7 +385,7 @@ impl App {
                 has_pager: pane.pages > 0,
                 has_mode: pane.has_boss_totals(),
                 has_copy: !pane.rows.is_empty(),
-                row_count: pane.board().len(),
+                row_count: pane.rows.len(),
             },
         )
     }
@@ -436,8 +401,9 @@ impl App {
     }
 
     pub(crate) fn party_tip(&self) -> Option<PartyHit> {
-        let window = &self.party_window;
-        window.hover.filter(|_| is_tip_ready(window.hover_at))
+        self.party_window
+            .hover
+            .filter(|_| is_tip_ready(self.party_window.hover_at))
     }
 
     pub(crate) fn party_activate(&mut self, hit: PartyHit) -> bool {
@@ -478,13 +444,12 @@ impl App {
                 let Some(text) = crate::hud::summary::format_party_summary(&self.party.pane) else {
                     return false;
                 };
-                if crate::hud::clipboard::copy_text(&text) {
+                let is_ok = crate::hud::clipboard::copy_text(&text);
+                if is_ok {
                     self.party_window.copied_at = Some(Instant::now());
                     self.party_window.was_copied = true;
-                    true
-                } else {
-                    false
                 }
+                is_ok
             }
             PartyHit::Status | PartyHit::Rank | PartyHit::Board | PartyHit::Row(_) => false,
         }
@@ -503,19 +468,19 @@ impl App {
     }
 
     pub(crate) fn render_party(&mut self) {
-        let is_copied = self.is_party_copied();
         let view = PartyView {
             pane: &self.party.pane,
             hover: self.party_window.hover,
             pressed: self.party_window.pressed,
             tip: self.party_tip(),
             is_vr: false,
-            is_copied,
+            is_copied: self.is_party_copied(),
         };
         self.party_window.renderer.draw_party(&view);
     }
 
     fn render_party_vr(&mut self) {
+        let effective_dpi = self.effective_dpi(self.party_window.dpi);
         let view = PartyView {
             pane: &self.party.pane,
             hover: None,
@@ -525,8 +490,14 @@ impl App {
             is_copied: false,
         };
         let window = &mut self.party_window;
-        window.renderer.draw_party(&view);
-        window.renderer.rgba(&mut window.vr_rgba);
+        let vr_renderer = window
+            .vr_renderer
+            .get_or_insert_with(|| Renderer::new(effective_dpi, PARTY_WIDTH, PARTY_HEIGHT));
+        if vr_renderer.dpi != effective_dpi {
+            vr_renderer.resize(effective_dpi, PARTY_WIDTH, PARTY_HEIGHT);
+        }
+        vr_renderer.draw_party(&view);
+        vr_renderer.rgba(&mut window.vr_rgba);
     }
 
     pub(super) fn tick_party(&mut self, has_changed: bool) -> (bool, bool) {
@@ -535,40 +506,45 @@ impl App {
         if !is_copied {
             self.party_window.copied_at = None;
         }
-        let window = &self.party_window;
-        let is_tip_pending = window.hover.is_some() && self.party_tip().is_none();
-        let fade = timed(window.opened_at, FADE_MS);
-        let alpha = crate::numeric::to_u8(ease_out_cubic(fade) * f32::from(self.alpha_byte()));
         let tip = self.party_tip();
-        let has_tip_changed = tip != window.last_tip;
-        let has_copied_changed = is_copied != window.was_copied;
-        let is_animating = window.is_visible && (fade < 1.0 || is_tip_pending);
-        let should_redraw = has_changed || is_animating || has_tip_changed || has_copied_changed;
-        let should_draw_vr = is_vr_shown && (has_changed || self.party_window.vr_rgba.is_empty());
+        let is_tip_pending = self.party_window.hover.is_some() && tip.is_none();
+        let fade = timed(self.party_window.opened_at, FADE_MS);
+        let is_animating = self.party_window.is_visible && (fade < 1.0 || is_tip_pending);
+        let should_redraw = has_changed
+            || is_animating
+            || tip != self.party_window.last_tip
+            || is_copied != self.party_window.was_copied;
+        let should_draw_vr = self.vr.status() != crate::vr::VrStatus::Off
+            && is_vr_shown
+            && (has_changed || self.party_window.vr_rgba.is_empty());
         if should_draw_vr {
             self.render_party_vr();
         }
-        let window = &mut self.party_window;
-        window.alpha = alpha;
-        window.last_tip = tip;
-        window.was_copied = is_copied;
-        let is_visible = window.is_visible;
-        if is_visible && (should_redraw || should_draw_vr) {
+        self.party_window.alpha =
+            crate::numeric::to_u8(ease_out_cubic(fade) * f32::from(self.alpha_byte()));
+        self.party_window.last_tip = tip;
+        self.party_window.was_copied = is_copied;
+        let is_visible = self.party_window.is_visible;
+        if is_visible && should_redraw {
             self.render_party();
         }
         let window = &self.party_window;
+        let (vr_width, vr_height) = window.vr_renderer.as_ref().map_or((0, 0), |vr_renderer| {
+            (
+                vr_renderer.width.cast_unsigned(),
+                vr_renderer.height.cast_unsigned(),
+            )
+        });
         self.vr.submit_party(&crate::vr::Panel {
             rgba: &window.vr_rgba,
-            width: window.renderer.width.cast_unsigned(),
-            height: window.renderer.height.cast_unsigned(),
-            has_changed: should_draw_vr,
+            width: vr_width,
+            height: vr_height,
+            has_changed: should_draw_vr
+                || (is_vr_shown && self.vr.status() == crate::vr::VrStatus::Failing),
             is_visible: is_vr_shown,
             alpha: f32::from(self.alpha) / 100.0,
             scale: self.scale,
         });
-        (
-            is_animating,
-            is_visible && (should_redraw || should_draw_vr),
-        )
+        (is_animating, is_visible && should_redraw)
     }
 }

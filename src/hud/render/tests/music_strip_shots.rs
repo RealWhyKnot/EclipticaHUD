@@ -48,6 +48,10 @@ fn contrast(foreground: u32, background: u32) -> f32 {
 
 const FONT_PIXELS: [i32; 6] = [11, 13, 11, 16, 26, 10];
 
+fn approx_text_width(font: usize, text: &str) -> i32 {
+    crate::numeric::to_i32(text.chars().count()) * FONT_PIXELS[font] * 6 / 10
+}
+
 fn plain_node(
     id: &'static str,
     parent: Option<&'static str>,
@@ -235,7 +239,7 @@ fn append_live_card_nodes(nodes: &mut Vec<Node>) {
     ));
 }
 
-fn append_music_strip_nodes(nodes: &mut Vec<Node>, renderer: &Renderer, frame: &Frame) {
+fn append_music_strip_nodes(nodes: &mut Vec<Node>, frame: &Frame) {
     nodes.push(plain_node(
         "music_strip",
         None,
@@ -258,8 +262,7 @@ fn append_music_strip_nodes(nodes: &mut Vec<Node>, renderer: &Renderer, frame: &
     };
     let text_left = MUSIC_STRIP_BOUNDS.0 + 12 + 16 + 8;
     let text_width = MUSIC_MUTE_HIT.0 - 8 - text_left;
-    let is_truncated =
-        text_width_of(renderer, FONT_BODY, label) > renderer.device_pixels(text_width);
+    let is_truncated = approx_text_width(FONT_BODY, label) > text_width;
     let mut strip_text = text_node(
         "music_title",
         Some("music_strip"),
@@ -294,7 +297,7 @@ fn append_music_strip_nodes(nodes: &mut Vec<Node>, renderer: &Renderer, frame: &
     ));
 }
 
-fn build_nodes(renderer: &Renderer, frame: &Frame) -> Vec<Node> {
+fn build_nodes(frame: &Frame) -> Vec<Node> {
     let is_music_on = frame.flags.has(Flag::Music);
     let mut nodes = vec![
         text_node(
@@ -351,7 +354,7 @@ fn build_nodes(renderer: &Renderer, frame: &Frame) -> Vec<Node> {
         append_live_card_nodes(&mut nodes);
     }
     if is_music_on {
-        append_music_strip_nodes(&mut nodes, renderer, frame);
+        append_music_strip_nodes(&mut nodes, frame);
     }
     let footer = footer_top(is_music_on) + 6;
     for (id, left, width, label) in [
@@ -377,13 +380,13 @@ fn build_nodes(renderer: &Renderer, frame: &Frame) -> Vec<Node> {
     nodes
 }
 
-fn dump_json(renderer: &Renderer, frame: &Frame, source: &str) -> String {
+fn dump_json(frame: &Frame, source: &str) -> String {
     let is_music_on = frame.flags.has(Flag::Music);
     let logical_height = main_logical_height(is_music_on);
     let mut out = format!(
         "{{\"source\":\"{source}\",\"viewport\":{{\"width\":{LOGICAL_WIDTH},\"height\":{logical_height}}},\"nodes\":[",
     );
-    let nodes = build_nodes(renderer, frame);
+    let nodes = build_nodes(frame);
     for (index, node_item) in nodes.iter().enumerate() {
         let (left, top, width, height) = node_item.bounds;
         if index > 0 {
@@ -410,9 +413,7 @@ fn dump_json(renderer: &Renderer, frame: &Frame, source: &str) -> String {
             if node_text.has_full_text {
                 out.push_str(",\"hasFullText\":true");
             }
-            let text_width = renderer
-                .unscale(text_width_of(renderer, node_text.font, &node_text.text))
-                .min(width);
+            let text_width = approx_text_width(node_text.font, &node_text.text).min(width);
             let text_height = FONT_PIXELS[node_text.font];
             write!(
                 out,
@@ -436,6 +437,7 @@ fn dump_json(renderer: &Renderer, frame: &Frame, source: &str) -> String {
 
 fn preview_states() -> Vec<(&'static str, Frame)> {
     let base_flags = frame().flags;
+    let music_on = base_flags.with(Flag::Music, true);
     vec![
         (
             "off",
@@ -447,9 +449,7 @@ fn preview_states() -> Vec<(&'static str, Frame)> {
         (
             "stage-reroll",
             Frame {
-                flags: base_flags
-                    .with(Flag::Music, true)
-                    .with(Flag::MusicReroll, true),
+                flags: music_on.with(Flag::MusicReroll, true),
                 music_track: Some("Okh-AFhiMaY"),
                 ..frame()
             },
@@ -457,9 +457,7 @@ fn preview_states() -> Vec<(&'static str, Frame)> {
         (
             "long-title",
             Frame {
-                flags: base_flags
-                    .with(Flag::Music, true)
-                    .with(Flag::MusicReroll, false),
+                flags: music_on.with(Flag::MusicReroll, false),
                 music_track: Some("VKfyq_hOL0c"),
                 ..frame()
             },
@@ -467,9 +465,7 @@ fn preview_states() -> Vec<(&'static str, Frame)> {
         (
             "non-latin",
             Frame {
-                flags: base_flags
-                    .with(Flag::Music, true)
-                    .with(Flag::MusicReroll, false),
+                flags: music_on.with(Flag::MusicReroll, false),
                 music_track: Some("MeZ6ECW4tWk"),
                 ..frame()
             },
@@ -477,9 +473,7 @@ fn preview_states() -> Vec<(&'static str, Frame)> {
         (
             "silent",
             Frame {
-                flags: base_flags
-                    .with(Flag::Music, true)
-                    .with(Flag::MusicReroll, false),
+                flags: music_on.with(Flag::MusicReroll, false),
                 music_track: None,
                 ..frame()
             },
@@ -487,8 +481,7 @@ fn preview_states() -> Vec<(&'static str, Frame)> {
         (
             "failing",
             Frame {
-                flags: base_flags
-                    .with(Flag::Music, true)
+                flags: music_on
                     .with(Flag::MusicFailing, true)
                     .with(Flag::MusicReroll, true),
                 music_track: Some("Okh-AFhiMaY"),
@@ -498,8 +491,7 @@ fn preview_states() -> Vec<(&'static str, Frame)> {
         (
             "settings-open",
             Frame {
-                flags: base_flags
-                    .with(Flag::Music, true)
+                flags: music_on
                     .with(Flag::MusicReroll, true)
                     .with(Flag::SettingsOpen, true),
                 music_track: Some("Okh-AFhiMaY"),
@@ -528,15 +520,9 @@ fn write_music_strip_preview() {
                 renderer.width.cast_unsigned(),
                 renderer.height.cast_unsigned(),
             );
-            // SAFETY: `bits` points at the DIB section's width * height * 4 bytes, which live as long as the renderer.
-            let pixels = unsafe {
-                std::slice::from_raw_parts(
-                    renderer.bits,
-                    crate::numeric::to_usize(width * height * 4),
-                )
-            };
+            let pixels = renderer.bgra_bytes();
             let mut rgb = Vec::with_capacity(crate::numeric::to_usize(width * height * 3));
-            for pixel in pixels.chunks(4) {
+            for pixel in pixels.as_chunks::<4>().0 {
                 rgb.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
             }
             let name = format!("{state}-{size}");
@@ -547,7 +533,7 @@ fn write_music_strip_preview() {
             .unwrap();
             std::fs::write(
                 output_directory.join(format!("{name}.json")),
-                dump_json(&renderer, test_frame, &name),
+                dump_json(test_frame, &name),
             )
             .unwrap();
         }

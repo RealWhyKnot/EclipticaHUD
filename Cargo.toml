@@ -14,6 +14,11 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 num-traits = { version = "0.2.19", default-features = false, features = ["std"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
+pageframe-dom = { git = "https://github.com/RealWhyKnot/Pageframe", rev = "d5eea716a9d89e6fff8c040611fd22cfb2e1dbce", default-features = false, features = ["system-fonts", "svg"] }
+pageframe-html = { git = "https://github.com/RealWhyKnot/Pageframe", rev = "d5eea716a9d89e6fff8c040611fd22cfb2e1dbce", default-features = false }
+pageframe-paint = { git = "https://github.com/RealWhyKnot/Pageframe", rev = "d5eea716a9d89e6fff8c040611fd22cfb2e1dbce", default-features = false, features = ["svg"] }
+pageframe-render = { git = "https://github.com/RealWhyKnot/Pageframe", rev = "d5eea716a9d89e6fff8c040611fd22cfb2e1dbce", default-features = false, features = ["vello-cpu", "svg"] }
+pageframe-traits = { git = "https://github.com/RealWhyKnot/Pageframe", rev = "d5eea716a9d89e6fff8c040611fd22cfb2e1dbce", default-features = false }
 
 [dependencies.windows-sys]
 version = "0.61"
@@ -89,3 +94,10 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[patch.crates-io]
+glifo = { git = "https://github.com/DioxusLabs/vello", rev = "be500db2b3a9cb3613de0e2c43f9358635c1f309" }
+vello_common = { git = "https://github.com/DioxusLabs/vello", rev = "be500db2b3a9cb3613de0e2c43f9358635c1f309" }
+vello_cpu = { git = "https://github.com/DioxusLabs/vello", rev = "be500db2b3a9cb3613de0e2c43f9358635c1f309" }
+parley_engine = { git = "https://github.com/RealWhyKnot/Pageframe", rev = "d5eea716a9d89e6fff8c040611fd22cfb2e1dbce" }
+parley = { git = "https://github.com/RealWhyKnot/Pageframe", rev = "d5eea716a9d89e6fff8c040611fd22cfb2e1dbce" }

@@ -307,12 +307,16 @@ fn many_sessions_load_cost() {
 #[test]
 fn leaderboard_switch_sits_over_the_taken_card() {
     let mut app = headless();
-    let (left, top, width, height) = BOARD_HIT;
-    let (center_x, center_y) = (left + width / 2, top + BODY_OFFSET_Y + height / 2);
     assert!(!app.is_hit_enabled(Hit::Board));
-    assert_ne!(app.enabled_hit(center_x, center_y), Some(Hit::Board));
+    app.render();
+    assert!(app.renderer.hit_center_px(Hit::Board.attr_name()).is_none());
     assert!(app.is_hit_enabled(Hit::Info(Info::Taken(0))));
     app.activate(Hit::Settings);
+    app.render();
+    let (center_x, center_y) = app
+        .renderer
+        .hit_center_px(Hit::Board.attr_name())
+        .expect("board hit");
     assert_eq!(app.enabled_hit(center_x, center_y), Some(Hit::Board));
     for index in 0..3 {
         assert!(!app.is_hit_enabled(Hit::Info(Info::Taken(index))));
@@ -343,10 +347,13 @@ fn deleting_board_kills_does_not_share_the_name() {
 #[test]
 fn board_delete_needs_a_second_click() {
     let mut app = headless();
-    let (left, top, width, height) = BOARD_DELETE_HIT;
-    let (center_x, center_y) = (left + width / 2, top + BODY_OFFSET_Y + height / 2);
     assert!(!app.is_hit_enabled(Hit::BoardDelete));
     app.activate(Hit::Settings);
+    app.render();
+    let (center_x, center_y) = app
+        .renderer
+        .hit_center_px(Hit::BoardDelete.attr_name())
+        .expect("board delete hit");
     assert_eq!(app.enabled_hit(center_x, center_y), Some(Hit::BoardDelete));
     app.activate(Hit::Board);
     app.activate(Hit::Board);

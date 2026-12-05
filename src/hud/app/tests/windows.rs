@@ -453,13 +453,12 @@ fn music_mute_and_settings_vr_and_cache_controls_work() {
     app.activate(Hit::Settings);
     assert!(!app.is_hit_enabled(Hit::MusicCacheClear));
     assert!(!app.activate(Hit::MusicCacheClear));
-    assert_eq!(
-        app.hover_hit(
-            crate::hud::render::MUSIC_CACHE_CLEAR_HIT.0 + 4,
-            crate::hud::render::MUSIC_CACHE_CLEAR_HIT.1 + BODY_OFFSET_Y + 4
-        ),
-        Some(Hit::MusicCacheClear)
-    );
+    app.render();
+    let (clear_x, clear_y) = app
+        .renderer
+        .hit_center_px(Hit::MusicCacheClear.attr_name())
+        .expect("music cache clear");
+    assert_eq!(app.hover_hit(clear_x, clear_y), Some(Hit::MusicCacheClear));
 
     assert_eq!(
         app.vr_config(),

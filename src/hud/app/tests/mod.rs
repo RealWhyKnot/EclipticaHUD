@@ -5,11 +5,7 @@ use super::tick::*;
 use super::*;
 use crate::game::run::{BossFight, Page, Run, RunEnd};
 use crate::hud::flags::Flag;
-use crate::hud::render::{
-    BOARD_DELETE_HIT, BOARD_HIT, BODY_OFFSET_Y, LOGICAL_HEIGHT, LOGICAL_WIDTH, MUSIC_SKIP_HIT,
-    MUTE_HIT, SPLIT_ROWS, UPDATE_LATER_HIT, UPDATE_NOW_HIT, UPDATE_SKIP_HIT, USAGE_NO_HIT,
-    USAGE_YES_HIT,
-};
+use crate::hud::render::{LOGICAL_HEIGHT, LOGICAL_WIDTH, SPLIT_ROWS};
 use crate::hud::timeline;
 use crate::relay::proto::Totals;
 use std::io::Write as _;
@@ -65,6 +61,7 @@ const SECOND_STAGE: &str =
 
 mod party_tests;
 
+mod audio;
 mod pages;
 mod replay;
 mod windows;

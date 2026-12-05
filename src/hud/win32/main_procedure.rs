@@ -1,16 +1,18 @@
 use super::{
-    BeginPaint, BitBlt, CREATESTRUCTW, DefWindowProcW, EndPaint, GWLP_USERDATA, GetCursorPos,
-    HTCAPTION, HTCLIENT, HWND, Hit, IDC_ARROW, IDC_HAND, InvalidateRect, LPARAM, LRESULT,
-    LWA_ALPHA, LoadCursorW, MOVING, Ordering, PAINTSTRUCT, POINT, PostMessageW, PostQuitMessage,
-    ReleaseCapture, SRCCOPY, ScreenToClient, SetCapture, SetCursor, SetLayeredWindowAttributes,
-    SetTimer, SetWindowLongPtrW, TIMER_ID, VK_ESCAPE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSELEAVE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCHITTEST,
-    WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WPARAM, app_mut, apply_alpha, apply_size,
-    dpi_changed, drag_window, fit_windows, keep_all_on_screen, point, repaint, save_alpha,
-    save_board, save_discord, save_log_position, save_music, save_music_volume,
+    BeginPaint, CREATESTRUCTW, DefWindowProcW, EndPaint, GWLP_USERDATA, GetCursorPos, HTCAPTION,
+    HTCLIENT, HWND, Hit, IDC_ARROW, IDC_HAND, InvalidateRect, LPARAM, LRESULT, LWA_ALPHA,
+    LoadCursorW, MOVING, Ordering, PAINTSTRUCT, POINT, PostMessageW, PostQuitMessage,
+    ReleaseCapture, ScreenToClient, SetCapture, SetCursor, SetLayeredWindowAttributes, SetTimer,
+    SetWindowLongPtrW, TIMER_ID, VK_ESCAPE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSELEAVE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCCREATE, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WPARAM,
+    app_mut, apply_alpha, apply_min_max_info, apply_size, dpi_changed, drag_window, fit_windows,
+    keep_all_on_screen, main_size_bounds, point, repaint, resize, save_alpha, save_board,
+    save_discord, save_log_position, save_main_size, save_music, save_music_volume,
     save_party_position, save_position, save_scale, save_skipped, save_sound, save_sound_volume,
-    save_topmost, save_usage, save_window, sync_log, sync_party, sync_topmost, track_leave, update,
+    save_topmost, save_usage, save_window, size_from_lparam, sync_log, sync_party, sync_topmost,
+    track_leave, update,
 };
 use crate::hud::flags::Flag;
 
@@ -30,6 +32,100 @@ fn save_volume_for(app: &crate::hud::app::App, hit: Hit) {
         }
         Hit::MusicVolume => save_music_volume(app.music_volume),
         _ => {}
+    }
+}
+
+unsafe fn main_timer(hwnd: HWND) {
+    // SAFETY: `wndproc` passes on the live window handle, and the user data is null or the App that `run` keeps alive.
+    unsafe {
+        if let Some(app) = app_mut(hwnd) {
+            let tick = app.tick();
+            if tick.redraw.is_main_dirty {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            if app.log.is_visible && !app.log.hwnd.is_null() {
+                if app.log.alpha != app.log.alpha_shown {
+                    SetLayeredWindowAttributes(app.log.hwnd, 0, app.log.alpha, LWA_ALPHA);
+                    app.log.alpha_shown = app.log.alpha;
+                }
+                if tick.redraw.is_log_dirty {
+                    InvalidateRect(app.log.hwnd, std::ptr::null(), 0);
+                }
+            }
+            let window = &mut app.party_window;
+            if window.is_visible && !window.hwnd.is_null() {
+                if window.alpha != window.alpha_shown {
+                    SetLayeredWindowAttributes(window.hwnd, 0, window.alpha, LWA_ALPHA);
+                    window.alpha_shown = window.alpha;
+                }
+                if tick.redraw.is_party_dirty {
+                    InvalidateRect(window.hwnd, std::ptr::null(), 0);
+                }
+            }
+            if let Some(milliseconds) = tick.timer_ms {
+                SetTimer(hwnd, TIMER_ID, milliseconds, None);
+            }
+            if tick.should_quit {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
+        }
+        sync_log(hwnd);
+        sync_party(hwnd);
+    }
+}
+
+unsafe fn main_resize_hit(hwnd: HWND, lparam: LPARAM) -> LRESULT {
+    // SAFETY: `wndproc` passes on the live window handle, and the user data is null or the App that `run` keeps alive.
+    unsafe {
+        let (cursor_x, cursor_y) = point(lparam);
+        let mut cursor = POINT {
+            x: cursor_x,
+            y: cursor_y,
+        };
+        ScreenToClient(hwnd, &raw mut cursor);
+        if let Some(app) = app_mut(hwnd) {
+            let width = app.renderer.width;
+            let height = app.renderer.height;
+            if let Some(edge) =
+                resize::edge_hit_test(cursor.x, cursor.y, width, height, resize::OUTER_RIM_PX)
+            {
+                return crate::numeric::to_isize(edge);
+            }
+            let hit = app.hover_hit(cursor.x, cursor.y);
+            if hit.is_some_and(Hit::is_clickable) {
+                return crate::numeric::to_isize(HTCLIENT);
+            }
+            let border = resize::resize_border_px(app.dpi, app.shown_scale());
+            if let Some(edge) = resize::edge_hit_test(cursor.x, cursor.y, width, height, border) {
+                return crate::numeric::to_isize(edge);
+            }
+            if hit.is_some() {
+                return crate::numeric::to_isize(HTCLIENT);
+            }
+        }
+        crate::numeric::to_isize(HTCAPTION)
+    }
+}
+
+unsafe fn main_size(hwnd: HWND, lparam: LPARAM) {
+    // SAFETY: `wndproc` passes on the live window handle, and the user data is null or the App that `run` keeps alive.
+    unsafe {
+        let (new_width, new_height) = size_from_lparam(lparam);
+        if new_width > 0
+            && new_height > 0
+            && let Some(app) = app_mut(hwnd)
+            && (new_width, new_height) != (app.renderer.width, app.renderer.height)
+        {
+            let (logical_width, logical_height) = resize::logical_from_physical(
+                new_width,
+                new_height,
+                app.dpi,
+                app.shown_scale(),
+                main_size_bounds(app.flags.has(Flag::Music)),
+            );
+            app.set_main_size(logical_width, logical_height);
+            repaint(app, hwnd);
+        }
     }
 }
 
@@ -53,73 +149,34 @@ pub(super) unsafe extern "system" fn wndproc(
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }
             WM_TIMER if wparam == TIMER_ID => {
-                if let Some(app) = app_mut(hwnd) {
-                    let tick = app.tick();
-                    if tick.redraw.is_main_dirty {
-                        InvalidateRect(hwnd, std::ptr::null(), 0);
-                    }
-                    if app.log.is_visible && !app.log.hwnd.is_null() {
-                        if app.log.alpha != app.log.alpha_shown {
-                            SetLayeredWindowAttributes(app.log.hwnd, 0, app.log.alpha, LWA_ALPHA);
-                            app.log.alpha_shown = app.log.alpha;
-                        }
-                        if tick.redraw.is_log_dirty {
-                            InvalidateRect(app.log.hwnd, std::ptr::null(), 0);
-                        }
-                    }
-                    let window = &mut app.party_window;
-                    if window.is_visible && !window.hwnd.is_null() {
-                        if window.alpha != window.alpha_shown {
-                            SetLayeredWindowAttributes(window.hwnd, 0, window.alpha, LWA_ALPHA);
-                            window.alpha_shown = window.alpha;
-                        }
-                        if tick.redraw.is_party_dirty {
-                            InvalidateRect(window.hwnd, std::ptr::null(), 0);
-                        }
-                    }
-                    if let Some(milliseconds) = tick.timer_ms {
-                        SetTimer(hwnd, TIMER_ID, milliseconds, None);
-                    }
-                    if tick.should_quit {
-                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
-                    }
-                }
-                sync_log(hwnd);
-                sync_party(hwnd);
+                main_timer(hwnd);
                 0
             }
             WM_PAINT => {
                 let mut paint: PAINTSTRUCT = std::mem::zeroed();
                 let hdc = BeginPaint(hwnd, &raw mut paint);
                 if let Some(app) = app_mut(hwnd) {
-                    BitBlt(
-                        hdc,
-                        0,
-                        0,
-                        app.renderer.width,
-                        app.renderer.height,
-                        app.renderer.device_context,
-                        0,
-                        0,
-                        SRCCOPY,
-                    );
+                    app.renderer.blit_to(hdc);
                 }
                 EndPaint(hwnd, &raw const paint);
                 0
             }
-            WM_NCHITTEST => {
-                let (cursor_x, cursor_y) = point(lparam);
-                let mut cursor = POINT {
-                    x: cursor_x,
-                    y: cursor_y,
-                };
-                ScreenToClient(hwnd, &raw mut cursor);
-                if let Some(app) = app_mut(hwnd)
-                    && app.hover_hit(cursor.x, cursor.y).is_some()
-                {
-                    return crate::numeric::to_isize(HTCLIENT);
+            WM_NCHITTEST => main_resize_hit(hwnd, lparam),
+            WM_GETMINMAXINFO => {
+                if let Some(app) = app_mut(hwnd) {
+                    apply_min_max_info(
+                        hwnd,
+                        lparam,
+                        main_size_bounds(app.flags.has(Flag::Music)),
+                        app.dpi,
+                        app.shown_scale(),
+                    );
                 }
-                crate::numeric::to_isize(HTCAPTION)
+                0
+            }
+            WM_SIZE => {
+                main_size(hwnd, lparam);
+                0
             }
             _ => main_mouse(hwnd, message, wparam, lparam),
         }
@@ -235,6 +292,7 @@ unsafe fn main_click(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
                             Hit::Music => {
                                 app.activate(hit);
                                 save_music(app.flags.has(Flag::Music));
+                                save_main_size(app.main_size.0, app.main_size.1);
                                 fit_windows(app, hwnd);
                                 apply_size(app, hwnd);
                             }
@@ -360,6 +418,7 @@ unsafe fn main_frame(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
                 MOVING.store(false, Ordering::Relaxed);
                 if let Some(app) = app_mut(hwnd) {
                     fit_windows(app, hwnd);
+                    save_main_size(app.main_size.0, app.main_size.1);
                 }
                 save_position(hwnd);
                 0

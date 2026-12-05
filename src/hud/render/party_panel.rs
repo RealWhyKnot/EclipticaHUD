@@ -1,28 +1,23 @@
-use super::format::{compact, group_digits};
+use super::css_hex;
+use super::engine::escape_html;
+use super::format::compact;
 use super::frame::{DamageMode, PartyPane, PartyView};
 use super::hit::PartyHit;
-use super::layout::{
-    MARGIN, PARTY_CARD1, PARTY_CARD2, PARTY_CLOSE_BUTTON, PARTY_COPY_HIT, PARTY_DAMAGE,
-    PARTY_HEIGHT, PARTY_MODE_HIT, PARTY_NEWER, PARTY_OLDER, PARTY_PAGE, PARTY_ROWS, PARTY_TAKEN,
-    PARTY_TOGGLE, PARTY_WIDTH,
-};
-use super::party_board::BoardLook;
-use super::theme::{
-    ACCENT, AMBER, BACKGROUND, CARD, CONTROL_HOVER, DANGER, DIM, EDGE, FONT_BIG, FONT_BODY,
-    FONT_LABEL, FONT_TINY, GLYPH_CLOSE, GLYPH_NEXT, GLYPH_PREVIOUS, GOOD, TEXT, mix,
-};
-use super::{Renderer, wide};
+use super::icons::{ICON_CLOSE, ICON_NEXT, ICON_PREV};
+use super::layout::PARTY_ROW_HEIGHT;
+#[cfg(test)]
+use super::layout::PARTY_ROWS;
+use super::party_board::{BoardLook, NumberFormat, append_party_row};
+use super::theme::{AMBER, DANGER, DIM, GOOD, mix};
 use crate::game::event::{format_clock, format_date};
 use crate::game::state::Life;
 use crate::hud::summary::format_row_tooltip;
 use crate::relay::Link;
 use crate::relay::party::PartyRow;
 use std::borrow::Cow;
-use windows_sys::Win32::Foundation::RECT;
-use windows_sys::Win32::Graphics::Gdi::{
-    DT_CALCRECT, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_VCENTER, DT_WORDBREAK, DrawTextW,
-    GdiFlush, SelectObject, SetTextColor,
-};
+use std::fmt::Write as _;
+
+pub(crate) type BoardRow<'row> = (usize, &'row PartyRow);
 
 const OFF_LINES: [&str; 3] = [
     "While a boss fight is on, the HUD sends the server how much damage you've dealt and taken, at most once a second.",
@@ -53,6 +48,10 @@ fn clock(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
+pub(super) fn visible_rows(logical_height: i32) -> usize {
+    crate::numeric::to_usize(((logical_height - 184) / (PARTY_ROW_HEIGHT + 1)).clamp(4, 32))
+}
+
 impl PartyPane {
     pub(crate) fn board_head(&self) -> &'static str {
         if self.saved.is_some() {
@@ -80,8 +79,11 @@ impl PartyPane {
     }
 
     pub(crate) fn saved_when(&self) -> Option<String> {
-        self.saved
-            .map(|at| format!("{}, {}", format_date(at), &format_clock(at)[..5]))
+        self.saved.map(|at| {
+            let clock_text = format_clock(at);
+            let short_clock = clock_text.get(..5).unwrap_or(&clock_text);
+            format!("{}, {short_clock}", format_date(at))
+        })
     }
 
     pub(crate) fn page_label(&self) -> String {
@@ -89,7 +91,12 @@ impl PartyPane {
         format!("{}/{}", total - self.page.min(self.pages), total)
     }
 
+    #[cfg(test)]
     pub(crate) fn tip(&self, hit: PartyHit) -> Cow<'static, str> {
+        self.tip_for(hit, PARTY_ROWS)
+    }
+
+    pub(crate) fn tip_for(&self, hit: PartyHit, max_rows: usize) -> Cow<'static, str> {
         match (hit, self.is_enabled, self.is_ready, self.link) {
             (PartyHit::Status, true, true, Link::Full) => {
                 Cow::Borrowed("Too many players are sharing in this instance right now")
@@ -105,7 +112,7 @@ impl PartyPane {
             }
             (PartyHit::Row(slot), _, _, _) => {
                 let total_damage: u64 = self.rows.iter().map(|row| row.damage).sum();
-                match self.board().into_iter().nth(slot) {
+                match self.board_for(max_rows).into_iter().nth(slot) {
                     Some((_, row)) => {
                         Cow::Owned(format_row_tooltip(row, total_damage, self.is_boss_mode()))
                     }
@@ -128,23 +135,24 @@ impl PartyPane {
         }
     }
 
-    pub(crate) fn board(&self) -> Vec<(usize, &PartyRow)> {
+    pub(crate) fn board_for(&self, max_rows: usize) -> Vec<BoardRow<'_>> {
+        let limit = max_rows.max(1);
         let ordered = self.ordered_rows();
-        let mut out: Vec<_> = ordered
-            .iter()
-            .copied()
-            .enumerate()
-            .take(PARTY_ROWS)
-            .collect();
+        let mut out: Vec<BoardRow<'_>> = ordered.iter().copied().enumerate().take(limit).collect();
         if let Some(index) = ordered
             .iter()
             .position(|row| row.is_local_player)
-            .filter(|&index| index >= PARTY_ROWS)
+            .filter(|&index| index >= limit)
         {
-            out.truncate(PARTY_ROWS - 1);
+            out.truncate(limit - 1);
             out.push((index, ordered[index]));
         }
         out
+    }
+
+    #[cfg(test)]
+    pub(crate) fn board(&self) -> Vec<BoardRow<'_>> {
+        self.board_for(PARTY_ROWS)
     }
 
     pub(super) fn gap_line(&self) -> Option<String> {
@@ -184,372 +192,268 @@ impl PartyPane {
     }
 }
 
-impl Renderer {
-    pub(crate) fn draw_party(&mut self, view: &PartyView) {
-        let pane = view.pane;
-        self.fill(0, 0, PARTY_WIDTH, PARTY_HEIGHT, BACKGROUND);
-        let middle = DT_VCENTER;
-        self.text_in_bounds(
-            (MARGIN, 8, 160, 24),
-            FONT_LABEL,
-            ACCENT,
-            DT_LEFT | middle,
-            "SHARED DAMAGE",
-        );
-        if !view.is_vr {
-            let (toggle_x, toggle_y, _, toggle_height) = PARTY_TOGGLE;
-            self.text_in_bounds(
-                (toggle_x - 88, toggle_y, 80, toggle_height),
-                FONT_TINY,
-                DIM,
-                DT_RIGHT | middle,
-                "sharing",
-            );
-            let word = if pane.is_enabled { "On" } else { "Off" };
-            self.text_button(
-                PARTY_TOGGLE,
-                view.control(PartyHit::Toggle, pane.is_enabled),
-                word,
-            );
-            self.glyph_button(
-                PARTY_CLOSE_BUTTON,
-                view.control(PartyHit::Close, false),
-                GLYPH_CLOSE,
-            );
-        }
-        self.draw_party_status(pane);
-        self.draw_party_board(pane);
-        if !view.is_vr && pane.has_boss_totals() {
-            self.draw_party_mode_toggle(view);
-        }
-        if pane.pages > 0 {
-            self.draw_party_pager(view);
-        }
-        if !view.is_vr && !pane.rows.is_empty() {
-            self.draw_party_copy(view);
-        }
-        if let Some(hit) = view.tip.filter(|_| !view.is_vr) {
-            let tip = pane.tip(hit);
-            self.tooltip(hit.bounds(), &tip, PARTY_WIDTH, PARTY_HEIGHT);
-        }
-        // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
-        unsafe { GdiFlush() };
+fn status_dot_class(color: u32) -> &'static str {
+    if color == GOOD {
+        "dot-good"
+    } else if color == AMBER {
+        "dot-amber"
+    } else if color == DANGER {
+        "dot-danger"
+    } else {
+        "dot-dim"
     }
+}
 
-    fn draw_party_status(&self, pane: &PartyPane) {
-        let (card_x, card_y, card_width, card_height) = PARTY_CARD1;
-        self.fill_rounded(card_x, card_y, card_width, card_height, 8, CARD);
-        let (left, width) = (card_x + 12, card_width - 24);
-        let middle = DT_VCENTER;
+pub(super) fn render_party_html(
+    view: &PartyView<'_>,
+    logical_width: i32,
+    logical_height: i32,
+) -> String {
+    let mut out = String::with_capacity(4096);
+    out.push_str("<div class=\"hud-shell\">");
+    append_titlebar(&mut out, view);
+    out.push_str("<div class=\"hud-body\">");
+    append_summary_card(&mut out, view.pane);
+    append_board_card(&mut out, view.pane, logical_width, logical_height);
+    out.push_str("</div>");
+    append_footer(&mut out, view);
+    out.push_str(
+        "<div class=\"resize-grip desktop-only\" aria-hidden=\"true\"><svg viewBox=\"0 0 10 10\" width=\"10\" height=\"10\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.2\" stroke-linecap=\"round\"><path d=\"M9 4L4 9M9 7.5L7.5 9\"/></svg></div></div>",
+    );
+    out
+}
+
+fn append_titlebar(out: &mut String, view: &PartyView<'_>) {
+    let toggle_class = view
+        .control(PartyHit::Toggle, view.pane.is_enabled)
+        .class_name();
+    let close_class = view.control(PartyHit::Close, false).class_name();
+    let word = if view.pane.is_enabled { "On" } else { "Off" };
+    let _ = write!(
+        out,
+        "<div class=\"titlebar\"><div class=\"titlebar-title\">SHARED DAMAGE</div><div class=\"titlebar-actions desktop-only\"><span class=\"t-tiny ink-dim\">sharing</span><div id=\"hit-party-toggle\" data-hit=\"party-toggle\" class=\"btn btn-md {toggle_class}\" style=\"min-width:56px;\" aria-label=\"Toggle damage sharing\">{word}</div><div id=\"hit-party-close\" data-hit=\"party-close\" class=\"btn btn-icon {close_class}\" aria-label=\"Close shared damage\">{ICON_CLOSE}</div></div></div>"
+    );
+}
+
+fn append_summary_card(out: &mut String, pane: &PartyPane) {
+    out.push_str("<div class=\"card party-summary\" style=\"padding:6px var(--card-pad-x);gap:2px;\"><div class=\"party-summary-head\"><div class=\"t-label ink-dim ellipsis\">");
+    let title = pane.fight_title();
+    escape_html(&title, out);
+    out.push_str(
+        "</div><div id=\"hit-party-status\" data-hit=\"party-status\" class=\"status-pill t-tiny ink-dim\" style=\"flex-shrink:0;\">",
+    );
+    if let Some(when) = pane.saved_when() {
+        escape_html(&when, out);
+    } else {
         let (word, color) = pane.status();
-        let when = pane.saved_when();
-        let shown = when.as_deref().unwrap_or(word);
-        let shown_width = self.unscale(self.text_width(FONT_TINY, shown));
-        self.text_in_bounds(
-            (left, card_y + 6, width, 18),
-            FONT_TINY,
-            DIM,
-            DT_RIGHT | middle,
-            shown,
+        let dot_class = status_dot_class(color);
+        let _ = write!(
+            out,
+            "<span class=\"dot {dot_class}\"></span><span>{word}</span>"
         );
-        let lead = if when.is_none() {
-            self.dot(left + width - shown_width - 14, card_y + 11, 8, color);
-            26
+    }
+    out.push_str("</div></div>");
+
+    match (
+        pane.is_enabled || pane.saved.is_some(),
+        pane.local_player_index(),
+    ) {
+        (true, Some(place)) => {
+            let rank = ordinal(place + 1);
+            let sharing_of = format!("of {} sharing", pane.rows.len());
+            let gap = pane
+                .gap_line()
+                .unwrap_or_else(|| "no one else here has sent damage yet".to_string());
+            let _ = write!(
+                out,
+                "<div id=\"hit-party-rank\" data-hit=\"party-rank\" class=\"party-rank-row\" style=\"min-height:34px;\"><div class=\"t-hero ink-text\">{rank}</div><div style=\"display:flex;flex-direction:column;min-width:0;flex:1;\"><div class=\"t-body ink-text ellipsis\">{sharing_of}</div><div class=\"t-tiny ink-dim ellipsis\">"
+            );
+            escape_html(&gap, out);
+            out.push_str("</div></div></div>");
+        }
+        (is_active, _) => {
+            let (head, sub) = if is_active {
+                if pane.is_ready {
+                    (
+                        "Waiting for a boss fight",
+                        "Your place shows here once you deal boss damage",
+                    )
+                } else {
+                    ("Not in Ecliptica", "Sharing starts when you join the world")
+                }
+            } else {
+                (
+                    "Sharing is off",
+                    "Turn it on above to compare boss damage with others here",
+                )
+            };
+            let _ = write!(
+                out,
+                "<div id=\"hit-party-rank\" data-hit=\"party-rank\" style=\"display:flex;flex-direction:column;justify-content:center;min-height:34px;\"><div class=\"t-body ink-text ellipsis\">{head}</div><div class=\"t-tiny ink-dim ellipsis\">{sub}</div></div>"
+            );
+        }
+    }
+    out.push_str("</div>");
+}
+
+fn append_board_card(out: &mut String, pane: &PartyPane, logical_width: i32, logical_height: i32) {
+    out.push_str(
+        "<div id=\"hit-party-board\" data-hit=\"party-board\" class=\"card party-board\" style=\"padding:6px 6px;gap:2px;\">",
+    );
+    if !pane.is_enabled && pane.saved.is_none() {
+        out.push_str(
+            "<div class=\"t-label ink-dim\" style=\"padding:0 6px;\">WHAT GETS SHARED</div><div class=\"party-off\" style=\"padding:4px 6px 0 6px;\">",
+        );
+        for line in OFF_LINES {
+            out.push_str("<p>");
+            escape_html(line, out);
+            out.push_str("</p>");
+        }
+        out.push_str("</div></div>");
+        return;
+    }
+
+    if let Some(message) = pane.board_empty() {
+        let head = pane.board_head();
+        let _ = write!(
+            out,
+            "<div class=\"t-label ink-dim\" style=\"padding:0 6px;\">{head}</div><div class=\"t-body ink-dim\" style=\"flex:1;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 12px;\">"
+        );
+        escape_html(message, out);
+        out.push_str("</div></div>");
+        return;
+    }
+
+    let total = pane.rows.len();
+    let count = if pane.present_count >= total {
+        format!("{total} of {} here sharing", pane.present_count)
+    } else {
+        format!("{total} sharing")
+    };
+    let is_boss = pane.is_boss_mode();
+    let head = pane.board_head();
+    let damage_head = if is_boss { "BOSS" } else { "DEALT" };
+    let taken_head_color = css_hex(mix(DIM, DANGER, 0.5));
+    let _ = write!(
+        out,
+        "<div class=\"party-board-head\"><div style=\"grid-column:1 / 4;display:flex;align-items:center;gap:8px;min-width:0;\"><span class=\"t-label ink-dim\" style=\"flex-shrink:0;\">{head}</span><span class=\"t-tiny ink-dim ellipsis\">{count}</span></div><span class=\"t-label ink-dim\" style=\"text-align:right;\">{damage_head}</span><span class=\"t-label\" style=\"text-align:right;color:{taken_head_color};\">TAKEN</span></div>"
+    );
+
+    let max_rows = visible_rows(logical_height);
+    let board = pane.board_for(max_rows);
+    let look = compute_board_look(pane, &board, logical_width);
+
+    out.push_str("<div class=\"party-rows\">");
+    for (slot, (index, row)) in board.into_iter().enumerate() {
+        append_party_row(out, row, slot, index, look);
+    }
+    out.push_str("</div></div>");
+}
+
+fn compute_board_look(pane: &PartyPane, board: &[BoardRow<'_>], logical_width: i32) -> BoardLook {
+    let is_boss = pane.is_boss_mode();
+    let metric = |row: &PartyRow| {
+        if is_boss {
+            row.boss_strike.saturating_add(row.boss_non_strike)
         } else {
-            12
-        };
-        let title = pane.fight_title();
-        let right = left + width;
-        self.text_in_bounds(
-            (left, card_y + 6, width - shown_width - lead, 18),
-            FONT_LABEL,
-            DIM,
-            DT_LEFT | middle,
-            &title,
-        );
-        let (head, sub) = match (
-            pane.is_enabled || pane.saved.is_some(),
-            pane.local_player_index(),
-        ) {
-            (false, _) => (
-                "Sharing is off".to_string(),
-                "Turn it on above to compare boss damage with others here".to_string(),
-            ),
-            (true, None) if !pane.is_ready => (
-                "Not in Ecliptica".to_string(),
-                "Sharing starts when you join the world".to_string(),
-            ),
-            (true, None) => (
-                "Waiting for a boss fight".to_string(),
-                "Your place shows here once you deal boss damage".to_string(),
-            ),
-            (true, Some(place)) => {
-                let rank = ordinal(place + 1);
-                let rank_width = self.unscale(self.text_width(FONT_BIG, &rank));
-                self.text_in_bounds(
-                    (left, card_y + 28, rank_width + 2, 36),
-                    FONT_BIG,
-                    TEXT,
-                    DT_LEFT | middle,
-                    &rank,
-                );
-                let sharing_x = left + rank_width + 10;
-                let of = format!("of {} sharing", pane.rows.len());
-                self.text_in_bounds(
-                    (sharing_x, card_y + 29, right - sharing_x, 18),
-                    FONT_BODY,
-                    TEXT,
-                    DT_LEFT | middle,
-                    &of,
-                );
-                let gap = pane
-                    .gap_line()
-                    .unwrap_or_else(|| "no one else here has sent damage yet".to_string());
-                self.text_in_bounds(
-                    (sharing_x, card_y + 47, right - sharing_x, 16),
-                    FONT_TINY,
-                    DIM,
-                    DT_LEFT | middle,
-                    &gap,
-                );
-                return;
-            }
-        };
-        self.text_in_bounds(
-            (left, card_y + 28, right - left, 18),
-            FONT_BODY,
-            TEXT,
-            DT_LEFT | middle,
-            &head,
-        );
-        self.text_in_bounds(
-            (left, card_y + 47, right - left, 16),
-            FONT_TINY,
-            DIM,
-            DT_LEFT | middle,
-            &sub,
-        );
+            row.damage
+        }
+    };
+    let leader = board.first().map_or(1, |(_, row)| metric(row).max(1));
+    let (max_full_damage, max_full_taken) = if logical_width <= 340 {
+        (999_999_u64, 99_999_u64)
+    } else if logical_width >= 540 {
+        (99_999_999_u64, 9_999_999_u64)
+    } else {
+        (9_999_999_u64, 999_999_u64)
+    };
+    let damage_format = if board.iter().all(|(_, row)| metric(row) <= max_full_damage) {
+        NumberFormat::Full
+    } else {
+        NumberFormat::Compact
+    };
+    let taken_format = if board.iter().all(|(_, row)| row.taken <= max_full_taken) {
+        NumberFormat::Full
+    } else {
+        NumberFormat::Compact
+    };
+    BoardLook {
+        leader,
+        damage_format,
+        taken_format,
+        is_stale: pane.link != Link::Connected && pane.saved.is_none(),
+        is_narrow: logical_width <= 340,
+        mode: if is_boss {
+            DamageMode::Boss
+        } else {
+            DamageMode::Total
+        },
     }
+}
 
-    fn draw_party_pager(&self, view: &PartyView) {
-        let pane = view.pane;
-        self.glyph_button(
-            PARTY_OLDER,
-            view.control_if(PartyHit::Older, pane.page < pane.pages),
-            GLYPH_PREVIOUS,
-        );
-        self.glyph_button(
-            PARTY_NEWER,
-            view.control_if(PartyHit::Newer, pane.page > 0),
-            GLYPH_NEXT,
-        );
-        let label = pane.page_label();
-        self.text_in_bounds(PARTY_PAGE, FONT_TINY, DIM, DT_CENTER | DT_VCENTER, &label);
-    }
+fn append_footer(out: &mut String, view: &PartyView<'_>) {
+    let pane = view.pane;
+    out.push_str("<div class=\"party-footer\">");
 
-    fn draw_party_mode_toggle(&self, view: &PartyView) {
-        let (left, top, width, height) = PARTY_MODE_HIT;
-        let half = width / 2;
-        let is_boss = view.pane.is_boss_mode();
+    out.push_str("<div style=\"justify-self:start;\">");
+    if pane.has_boss_totals() {
+        let is_boss = pane.is_boss_mode();
         let is_hovered = view.hover == Some(PartyHit::Mode);
         let is_pressed = view.pressed == Some(PartyHit::Mode);
-        if is_hovered {
-            self.fill_rounded(left, top, width, height, 6, CONTROL_HOVER);
-        }
-        self.outline(left, top, width, height, 6, EDGE);
-        let active_x = if is_boss { left } else { left + half };
-        let active_fill = if is_hovered && !is_pressed {
-            mix(ACCENT, TEXT, 0.2)
+        let switch_style = if is_hovered {
+            " style=\"background:var(--hover);\""
         } else {
-            ACCENT
+            ""
         };
-        self.fill_rounded(active_x, top, half, height, 6, active_fill);
-        let inactive_ink = if is_hovered { TEXT } else { DIM };
-        let (boss_ink, total_ink) = if is_boss {
-            (BACKGROUND, inactive_ink)
+        let active_style = if is_hovered && !is_pressed {
+            " style=\"background:var(--accent-hover);\""
         } else {
-            (inactive_ink, BACKGROUND)
+            ""
         };
-        self.text_in_bounds(
-            (left, top, half, height),
-            FONT_TINY,
-            boss_ink,
-            DT_CENTER | DT_VCENTER,
-            "Boss",
-        );
-        self.text_in_bounds(
-            (left + half, top, width - half, height),
-            FONT_TINY,
-            total_ink,
-            DT_CENTER | DT_VCENTER,
-            "Total",
+        let inactive_style = if is_hovered {
+            " style=\"color:var(--text);\""
+        } else {
+            ""
+        };
+        let (boss_class, boss_style, total_class, total_style) = if is_boss {
+            (" active", active_style, "", inactive_style)
+        } else {
+            ("", inactive_style, " active", active_style)
+        };
+        let _ = write!(
+            out,
+            "<div id=\"hit-party-mode\" data-hit=\"party-mode\" class=\"party-mode-switch desktop-only\"{switch_style} aria-label=\"Switch damage mode\"><span class=\"party-mode-opt{boss_class}\"{boss_style}>Boss</span><span class=\"party-mode-opt{total_class}\"{total_style}>Total</span></div>"
         );
     }
+    out.push_str("</div>");
 
-    fn draw_party_copy(&self, view: &PartyView) {
+    out.push_str("<div class=\"party-pager\">");
+    if pane.pages > 0 {
+        let older_class = view
+            .control_if(PartyHit::Older, pane.page < pane.pages)
+            .class_name();
+        let newer_class = view.control_if(PartyHit::Newer, pane.page > 0).class_name();
+        let page_label = pane.page_label();
+        let _ = write!(
+            out,
+            "<div id=\"hit-party-older\" data-hit=\"party-older\" class=\"btn btn-sm party-pager-btn {older_class}\" aria-label=\"Earlier shared fight\">{ICON_PREV}</div><span class=\"t-tiny ink-dim num party-page-label\">{page_label}</span><div id=\"hit-party-newer\" data-hit=\"party-newer\" class=\"btn btn-sm party-pager-btn {newer_class}\" aria-label=\"Later shared fight\">{ICON_NEXT}</div>"
+        );
+    }
+    out.push_str("</div>");
+
+    out.push_str("<div style=\"justify-self:end;\">");
+    if !pane.rows.is_empty() {
         if view.is_copied {
-            let (left, top, width, height) = PARTY_COPY_HIT;
-            self.fill_rounded(left, top, width, height, 6, mix(BACKGROUND, GOOD, 0.18));
-            self.outline(left, top, width, height, 6, GOOD);
-            self.text_in_bounds(
-                PARTY_COPY_HIT,
-                FONT_LABEL,
-                GOOD,
-                DT_CENTER | DT_VCENTER,
-                "Copied",
+            out.push_str(
+                "<div id=\"hit-party-copy\" data-hit=\"party-copy\" class=\"btn btn-sm ctrl-good desktop-only party-copy-btn\" aria-label=\"Fight summary copied\">Copied</div>",
             );
-            return;
-        }
-        self.text_button(PARTY_COPY_HIT, view.control(PartyHit::Copy, false), "Copy");
-    }
-
-    fn draw_party_board(&self, pane: &PartyPane) {
-        let (card_x, card_y, card_width, card_height) = PARTY_CARD2;
-        self.fill_rounded(card_x, card_y, card_width, card_height, 8, CARD);
-        let (left, width) = (card_x + 12, card_width - 24);
-        let middle = DT_VCENTER;
-        if !pane.is_enabled && pane.saved.is_none() {
-            self.draw_party_off_explainer(card_y, left, width);
-            return;
-        }
-        self.text_in_bounds(
-            (left, card_y + 6, width, 18),
-            FONT_LABEL,
-            DIM,
-            DT_LEFT | middle,
-            pane.board_head(),
-        );
-        if let Some(message) = pane.board_empty() {
-            let (body_y, body_height) = (card_y + 24, card_height - 24);
-            self.text_in_bounds(
-                (left, body_y, width, body_height),
-                FONT_BODY,
-                DIM,
-                DT_CENTER | middle,
-                message,
-            );
-            return;
-        }
-        let total = pane.rows.len();
-        let count = if pane.present_count >= total {
-            format!("{total} of {} here sharing", pane.present_count)
         } else {
-            format!("{total} sharing")
-        };
-        let (damage_x, damage_width) = PARTY_DAMAGE;
-        let (taken_x, taken_width) = PARTY_TAKEN;
-        let is_boss = pane.is_boss_mode();
-        let damage_head = if is_boss { "BOSS" } else { "DEALT" };
-        let head_width = self.unscale(self.text_width(FONT_LABEL, pane.board_head()));
-        let dealt_width = self.unscale(self.text_width(FONT_LABEL, damage_head));
-        let count_x = left + head_width + 10;
-        let count_width = damage_x + damage_width - dealt_width - 6 - count_x;
-        self.text_in_bounds(
-            (count_x, card_y + 6, count_width, 18),
-            FONT_TINY,
-            DIM,
-            DT_LEFT | middle,
-            &count,
-        );
-        self.text_in_bounds(
-            (damage_x, card_y + 6, damage_width, 18),
-            FONT_LABEL,
-            DIM,
-            DT_RIGHT | middle,
-            damage_head,
-        );
-        self.text_in_bounds(
-            (taken_x, card_y + 6, taken_width, 18),
-            FONT_LABEL,
-            mix(DIM, DANGER, 0.5),
-            DT_RIGHT | middle,
-            "TAKEN",
-        );
-        let board = pane.board();
-        let metric = |row: &PartyRow| {
-            if is_boss {
-                row.boss_strike.saturating_add(row.boss_non_strike)
-            } else {
-                row.damage
-            }
-        };
-        let leader = board.first().map_or(1, |(_, row)| metric(row).max(1));
-        let is_full = board.iter().all(|(_, row)| {
-            self.text_width(FONT_BODY, &group_digits(metric(row)))
-                <= self.device_pixels(damage_width)
-        });
-        let is_full_taken = board.iter().all(|(_, row)| {
-            self.text_width(FONT_BODY, &group_digits(row.taken)) <= self.device_pixels(taken_width)
-        });
-        let is_stale = pane.link != Link::Connected && pane.saved.is_none();
-        let look = BoardLook {
-            leader,
-            is_full,
-            is_full_taken,
-            is_stale,
-            mode: if is_boss {
-                DamageMode::Boss
-            } else {
-                DamageMode::Total
-            },
-        };
-        for (slot, (index, row)) in board.into_iter().enumerate() {
-            self.party_board_row(row, slot, index, &look);
-        }
-    }
-
-    fn draw_party_off_explainer(&self, card_y: i32, left: i32, width: i32) {
-        self.text_in_bounds(
-            (left, card_y + 6, width, 18),
-            FONT_LABEL,
-            DIM,
-            DT_LEFT | DT_VCENTER,
-            "WHAT GETS SHARED",
-        );
-        let mut row_y = card_y + 34;
-        for line in OFF_LINES {
-            row_y += self.paragraph(left, row_y, width, FONT_BODY, DIM, line) + 12;
-        }
-    }
-
-    pub(super) fn paragraph(
-        &self,
-        left: i32,
-        top: i32,
-        width: i32,
-        font: usize,
-        color: u32,
-        text: &str,
-    ) -> i32 {
-        // SAFETY: `self.device_context` and the font are owned by this renderer, and the text buffer outlives the call.
-        unsafe {
-            SelectObject(self.device_context, self.fonts[font].cast());
-            SetTextColor(self.device_context, color);
-            let mut buf = wide(text);
-            let flags = DT_LEFT | DT_WORDBREAK | DT_NOPREFIX;
-            let mut bounds = RECT {
-                left: self.device_pixels(left),
-                top: self.device_pixels(top),
-                right: self.device_pixels(left + width),
-                bottom: self.device_pixels(top),
-            };
-            DrawTextW(
-                self.device_context,
-                buf.as_mut_ptr(),
-                crate::numeric::to_i32(buf.len()),
-                &raw mut bounds,
-                flags | DT_CALCRECT,
+            let copy_class = view.control(PartyHit::Copy, false).class_name();
+            let _ = write!(
+                out,
+                "<div id=\"hit-party-copy\" data-hit=\"party-copy\" class=\"btn btn-sm {copy_class} desktop-only party-copy-btn\" aria-label=\"Copy fight summary\">Copy</div>"
             );
-            let height = bounds.bottom - bounds.top;
-            bounds.right = self.device_pixels(left + width);
-            DrawTextW(
-                self.device_context,
-                buf.as_mut_ptr(),
-                crate::numeric::to_i32(buf.len()),
-                &raw mut bounds,
-                flags,
-            );
-            self.unscale(height)
         }
     }
+    out.push_str("</div></div>");
 }

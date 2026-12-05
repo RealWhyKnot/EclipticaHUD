@@ -1,7 +1,7 @@
 use super::App;
 use crate::game::run::{Page, Run, Split};
 use crate::hud::flags::Flag;
-use crate::hud::render::{Environment, SPLIT_ROWS};
+use crate::hud::render::{Environment, splits_visible_rows};
 
 const SPLIT_STEP: i32 = 3;
 
@@ -136,8 +136,14 @@ impl App {
         self.flags.has(Flag::Stages) && self.has_stages()
     }
 
+    fn split_visible_rows(&self) -> usize {
+        splits_visible_rows(self.main_size.1, self.flags.has(Flag::Music))
+    }
+
     fn split_max(&self) -> usize {
-        self.splits().len().saturating_sub(SPLIT_ROWS)
+        self.splits()
+            .len()
+            .saturating_sub(self.split_visible_rows())
     }
 
     pub(super) fn split_track(&mut self) {
@@ -152,11 +158,12 @@ impl App {
     }
 
     pub(super) fn split_follow(&mut self) {
+        let visible_rows = self.split_visible_rows();
         if let Some(current) = self.split_current() {
             if current < self.split_top {
                 self.split_top = current;
-            } else if current >= self.split_top + SPLIT_ROWS {
-                self.split_top = current + 1 - SPLIT_ROWS;
+            } else if current >= self.split_top + visible_rows {
+                self.split_top = current.saturating_add(1).saturating_sub(visible_rows);
             }
         }
         self.split_top = self.split_top.min(self.split_max());

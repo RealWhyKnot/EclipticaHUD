@@ -1,241 +1,219 @@
+use super::Control;
+use super::css_hex;
+use super::engine::escape_html;
 use super::frame::LogView;
 use super::hit::LogHit;
-use super::layout::{
-    LOG_BODY, LOG_CLOSE_BUTTON, LOG_COUNT, LOG_HEIGHT, LOG_TAB_HEIGHT, LOG_TAB_TOP, LOG_TABS,
-    LOG_TRACK, LOG_WIDTH,
-};
-use super::theme::{
-    ACCENT, BACKGROUND, CARD, CARD_HIGHLIGHT, DANGER, DIM, EDGE, FONT_BODY, FONT_LABEL, FONT_TINY,
-    GLYPH_CLOSE, TEXT, mix,
-};
-use super::{Control, Renderer};
+use super::icons::ICON_CLOSE;
+use super::theme::{DIM, EDGE, mix};
 use crate::game::event::format_clock;
 use crate::game::names::boss_name;
 use crate::game::run::base_name;
 use crate::game::source::{describe_source, is_generic_attacker};
-use crate::hud::timeline::{self, Row};
-use windows_sys::Win32::Graphics::Gdi::{
-    DT_CENTER, DT_LEFT, DT_RIGHT, DT_VCENTER, GdiFlush, IntersectClipRect, RestoreDC, SaveDC,
-};
+use crate::hud::timeline::{self, Filter, Row};
+use std::fmt::Write as _;
 
-struct LogRow<'text> {
-    mark: u32,
+struct EventRow<'text> {
+    mark_var: &'static str,
     timestamp: u64,
-    tag: (&'text str, usize, u32),
-    who: (&'text str, u32),
-    what: Option<&'text str>,
+    tag_class: &'static str,
+    tag_text: &'text str,
+    who_class: &'static str,
+    who_text: &'text str,
+    what_text: Option<&'text str>,
 }
 
-impl Renderer {
-    pub(crate) fn draw_log(&mut self, src: Option<timeline::Source<'_>>, view: &LogView) {
-        self.fill(0, 0, LOG_WIDTH, LOG_HEIGHT, BACKGROUND);
-        let rows = timeline::timeline(src, view.filter);
-        self.text_in_bounds(
-            (14, LOG_TAB_TOP, 74, LOG_TAB_HEIGHT),
-            FONT_LABEL,
-            ACCENT,
-            DT_LEFT | DT_VCENTER,
-            "EVENT LOG",
-        );
-        let count = match rows
-            .iter()
-            .filter(|row| !matches!(row, Row::Fight(_)))
-            .count()
-        {
-            0 => "nothing yet".to_string(),
-            1 => "1 event".to_string(),
-            events => format!("{events} events"),
-        };
-        let (count_x, count_y, count_width, count_height) = LOG_COUNT;
-        self.text_in_bounds(
-            (count_x, count_y, count_width, count_height),
-            FONT_TINY,
-            DIM,
-            DT_LEFT | DT_VCENTER,
-            &count,
-        );
-        for (filter, label, tab_x, tab_width) in LOG_TABS {
-            let control =
-                Control::rest(view.hover == Some(LogHit::Tab(filter))).lit(view.filter == filter);
-            self.text_button(
-                (tab_x, LOG_TAB_TOP, tab_width, LOG_TAB_HEIGHT),
-                control,
-                label,
-            );
-        }
-        let close = Control::rest(view.hover == Some(LogHit::Close));
-        self.glyph_button(LOG_CLOSE_BUTTON, close, GLYPH_CLOSE);
+const LOG_FILTER_TABS: [(Filter, &str); 3] = [
+    (Filter::All, "All"),
+    (Filter::Damage, "Damage"),
+    (Filter::Targets, "Targets"),
+];
 
-        let (body_x, body_y, body_width, body_height) = LOG_BODY;
-        if rows.is_empty() {
-            let message = "nothing logged yet";
-            self.text_in_bounds(
-                (body_x, body_y, body_width, body_height),
-                FONT_BODY,
-                DIM,
-                DT_CENTER | DT_VCENTER,
-                message,
+pub(super) fn render_log_html(
+    source: Option<timeline::Source<'_>>,
+    view: &LogView,
+    _logical_width: i32,
+    logical_height: i32,
+) -> String {
+    let rows = timeline::timeline(source, view.filter);
+    let event_count = rows
+        .iter()
+        .filter(|row| !matches!(row, Row::Fight(_)))
+        .count();
+    let count_label = match event_count {
+        0 => "nothing yet".to_string(),
+        1 => "1 event".to_string(),
+        events => format!("{events} events"),
+    };
+
+    let mut out = String::with_capacity(4096);
+    out.push_str("<div class=\"hud-shell\">");
+    append_log_titlebar(&mut out, view, &count_label);
+
+    let body_height = (logical_height - 56).max(120);
+    if rows.is_empty() {
+        out.push_str(
+            "<div class=\"log-main\" style=\"padding-top:8px;\"><div class=\"log-viewport\" style=\"display:flex;align-items:center;justify-content:center;\"><div class=\"t-body ink-dim\">nothing logged yet</div></div></div>",
+        );
+    } else {
+        append_log_body(&mut out, &rows, view, body_height);
+    }
+    out.push_str(
+        "<div class=\"resize-grip desktop-only\" aria-hidden=\"true\"><svg viewBox=\"0 0 10 10\" width=\"10\" height=\"10\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.2\" stroke-linecap=\"round\"><path d=\"M9 4L4 9M9 7.5L7.5 9\"/></svg></div></div>",
+    );
+    out
+}
+
+fn append_log_titlebar(out: &mut String, view: &LogView, count_label: &str) {
+    out.push_str("<div class=\"log-titlebar\"><div class=\"log-title-group\">");
+    out.push_str(
+        "<div id=\"hit-log-title\" data-hit=\"log-title\" class=\"titlebar-title\">EVENT LOG</div>",
+    );
+    let _ = write!(
+        out,
+        "<div id=\"hit-log-count\" data-hit=\"log-count\" class=\"t-tiny ink-dim ellipsis num\">{count_label}</div></div><div class=\"log-tabs\">"
+    );
+    for (filter, label) in LOG_FILTER_TABS {
+        let hit = LogHit::Tab(filter);
+        let attr = hit.attr_name();
+        let control_class = Control::rest(view.hover == Some(hit))
+            .lit(view.filter == filter)
+            .class_name();
+        let _ = write!(
+            out,
+            "<div id=\"hit-{attr}\" data-hit=\"{attr}\" class=\"btn btn-md {control_class}\">{label}</div>"
+        );
+    }
+    let close_class = Control::rest(view.hover == Some(LogHit::Close)).class_name();
+    let _ = write!(
+        out,
+        "<div id=\"hit-log-close\" data-hit=\"log-close\" class=\"btn btn-icon {close_class}\" style=\"margin-left:4px;\" aria-label=\"Close event log\">{ICON_CLOSE}</div></div></div>"
+    );
+}
+
+fn append_log_body(out: &mut String, rows: &[Row<'_>], view: &LogView, body_height: i32) {
+    let row_height = timeline::ROW_HEIGHT;
+    let first_visible = crate::numeric::to_usize(
+        (view.scroll / crate::numeric::to_f32(row_height))
+            .floor()
+            .max(0.0),
+    );
+    let start = first_visible.saturating_sub(2).min(rows.len());
+    let visible_count = crate::numeric::to_usize((body_height / row_height).max(1)) + 2;
+    let end = (first_visible + visible_count + 2).min(rows.len());
+    let offset_y = crate::numeric::to_f32(crate::numeric::to_i32(start) * row_height) - view.scroll
+        + view.slide;
+
+    let _ = write!(
+        out,
+        "<div class=\"log-main\" style=\"padding-top:8px;\"><div class=\"log-viewport\"><div class=\"log-rows\" style=\"position:absolute;left:0;right:0;top:{offset_y:.1}px;\">"
+    );
+    for row in rows.get(start..end).unwrap_or_default() {
+        append_log_row(out, row);
+    }
+    out.push_str("</div></div>");
+
+    let thumb = view
+        .thumb
+        .or_else(|| timeline::thumb(rows.len(), body_height, view.scroll));
+    if let Some((thumb_y, thumb_height)) = thumb {
+        let is_lit = view.is_dragging || view.hover == Some(LogHit::Thumb);
+        out.push_str("<div id=\"hit-log-track\" data-hit=\"log-track\" class=\"log-scrollbar\">");
+        if is_lit {
+            let _ = write!(
+                out,
+                "<div id=\"hit-log-thumb\" data-hit=\"log-thumb\" class=\"log-thumb active\" style=\"top:{thumb_y}px;height:{thumb_height}px;\"></div>"
             );
-            if let Some(hit) = view.tip {
-                self.tooltip(hit.bounds(view.thumb), hit.tip(), LOG_WIDTH, LOG_HEIGHT);
-            }
-            // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
-            unsafe { GdiFlush() };
-            return;
+        } else {
+            let thumb_color = css_hex(mix(EDGE, DIM, view.thumb_progress));
+            let _ = write!(
+                out,
+                "<div id=\"hit-log-thumb\" data-hit=\"log-thumb\" class=\"log-thumb\" style=\"top:{thumb_y}px;height:{thumb_height}px;background:{thumb_color};\"></div>"
+            );
         }
-        self.draw_rows(&rows, view);
-        let row_count = rows.len();
-        if let Some((thumb_y, thumb_height)) = timeline::thumb(row_count, body_height, view.scroll)
-        {
-            let (track_x, track_y, track_width, track_height) = LOG_TRACK;
-            self.fill_rounded(track_x, track_y, track_width, track_height, 3, CARD);
-            let is_lit = view.is_dragging || view.hover == Some(LogHit::Thumb);
-            let color = if is_lit {
-                ACCENT
+        out.push_str("</div>");
+    }
+    out.push_str("</div>");
+}
+
+fn append_log_row(out: &mut String, row: &Row<'_>) {
+    match row {
+        Row::Fight(fight) => {
+            let name = boss_name(base_name(&fight.name));
+            let clock = format_clock(fight.start_timestamp);
+            let short_clock = clock.get(..5).unwrap_or(&clock);
+            out.push_str("<div class=\"log-fight-sep\"><span class=\"log-fight-sep-label\">");
+            escape_html(&name, out);
+            let _ = write!(
+                out,
+                "  {short_clock}</span><span class=\"log-fight-sep-line\"></span></div>"
+            );
+        }
+        Row::Hit(hit) => {
+            let (who, attack) = describe_source(&hit.source);
+            let who_class = if is_generic_attacker(&who) {
+                "ink-dim"
             } else {
-                mix(EDGE, DIM, view.thumb_progress)
+                "ink-text"
             };
-            self.fill_rounded(
-                track_x,
-                track_y + thumb_y,
-                track_width,
-                thumb_height,
-                3,
-                color,
+            let amount = hit.amount.to_string();
+            append_event_row(
+                out,
+                &EventRow {
+                    mark_var: "--danger",
+                    timestamp: hit.timestamp,
+                    tag_class: "t-body ink-danger",
+                    tag_text: &amount,
+                    who_class,
+                    who_text: &who,
+                    what_text: Some(&attack),
+                },
             );
         }
-        if let Some(hit) = view.tip {
-            self.tooltip(hit.bounds(view.thumb), hit.tip(), LOG_WIDTH, LOG_HEIGHT);
-        }
-        // SAFETY: GdiFlush takes no arguments and only waits for pending drawing.
-        unsafe { GdiFlush() };
-    }
-
-    fn draw_rows(&self, rows: &[Row], view: &LogView) {
-        let (body_x, body_y, body_width, body_height) = LOG_BODY;
-        // SAFETY: `self.device_context` is this renderer's live DC, and the state saved here is restored before returning.
-        unsafe {
-            let saved = SaveDC(self.device_context);
-            IntersectClipRect(
-                self.device_context,
-                self.device_pixels(body_x),
-                self.device_pixels(body_y),
-                self.device_pixels(body_x + body_width),
-                self.device_pixels(body_y + body_height),
-            );
-            let first = crate::numeric::to_usize(
-                (view.scroll / crate::numeric::to_f32(timeline::ROW_HEIGHT))
-                    .floor()
-                    .max(0.0),
-            );
-            let mut row_y = body_y + (crate::numeric::to_i32(first) * timeline::ROW_HEIGHT)
-                - crate::numeric::to_i32(view.scroll)
-                + crate::numeric::to_i32(view.slide);
-            for row in rows.iter().skip(first) {
-                if row_y > body_y + body_height {
-                    break;
-                }
-                self.draw_log_row(body_x, row_y, body_width, row);
-                row_y += timeline::ROW_HEIGHT;
-            }
-            RestoreDC(self.device_context, saved);
-        }
-    }
-
-    fn draw_log_row(&self, left: i32, top: i32, width: i32, row: &Row) {
-        match row {
-            Row::Fight(fight) => {
-                self.fill(left, top + 12, width, 1, CARD_HIGHLIGHT);
-                let name = boss_name(base_name(&fight.name));
-                let label = format!("{name}  {}", &format_clock(fight.start_timestamp)[..5]);
-                let label_width = crate::numeric::to_i32(label.chars().count()) * 7 + 16;
-                self.fill(left, top, label_width, timeline::ROW_HEIGHT, BACKGROUND);
-                self.text_in_bounds(
-                    (left + 4, top, label_width, timeline::ROW_HEIGHT),
-                    FONT_LABEL,
-                    DIM,
-                    DT_LEFT | DT_VCENTER,
-                    &label,
-                );
-            }
-            Row::Hit(hit) => {
-                let (who, attack) = describe_source(&hit.source);
-                let who_color = if is_generic_attacker(&who) { DIM } else { TEXT };
-                self.log_row(
-                    left,
-                    top,
-                    width,
-                    &LogRow {
-                        mark: DANGER,
-                        timestamp: hit.timestamp,
-                        tag: (&hit.amount.to_string(), FONT_BODY, DANGER),
-                        who: (&who, who_color),
-                        what: Some(&attack),
-                    },
-                );
-            }
-            Row::Target(target) => self.log_row(
-                left,
-                top,
-                width,
-                &LogRow {
-                    mark: ACCENT,
+        Row::Target(target) => {
+            let boss = boss_name(base_name(&target.boss));
+            append_event_row(
+                out,
+                &EventRow {
+                    mark_var: "--accent",
                     timestamp: target.timestamp,
-                    tag: ("aggro", FONT_TINY, ACCENT),
-                    who: (&target.player, TEXT),
-                    what: Some(&boss_name(base_name(&target.boss))),
+                    tag_class: "t-tiny ink-accent",
+                    tag_text: "aggro",
+                    who_class: "ink-text",
+                    who_text: &target.player,
+                    what_text: Some(&boss),
                 },
-            ),
-            Row::Death { timestamp, .. } => self.log_row(
-                left,
-                top,
-                width,
-                &LogRow {
-                    mark: DANGER,
-                    timestamp: *timestamp,
-                    tag: ("death", FONT_TINY, DANGER),
-                    who: ("you died", DANGER),
-                    what: None,
-                },
-            ),
-        }
-    }
-
-    fn log_row(&self, left: i32, top: i32, width: i32, row: &LogRow) {
-        let middle_left = DT_LEFT | DT_VCENTER;
-        let height = timeline::ROW_HEIGHT;
-        self.fill_rounded(left, top + 5, 3, height - 10, 1, row.mark);
-        self.text_in_bounds(
-            (left + 12, top, 62, height),
-            FONT_TINY,
-            DIM,
-            middle_left,
-            &format_clock(row.timestamp),
-        );
-        let (tag, font, color) = row.tag;
-        self.text_in_bounds(
-            (left + 76, top, 44, height),
-            font,
-            color,
-            DT_RIGHT | DT_VCENTER,
-            tag,
-        );
-        let who_width = if row.what.is_some() { 120 } else { width - 130 };
-        self.text_in_bounds(
-            (left + 130, top, who_width, height),
-            FONT_BODY,
-            row.who.1,
-            middle_left,
-            row.who.0,
-        );
-        if let Some(what) = row.what {
-            self.text_in_bounds(
-                (left + 254, top, width - 254, height),
-                FONT_BODY,
-                DIM,
-                middle_left,
-                what,
             );
         }
+        Row::Death { timestamp, .. } => append_event_row(
+            out,
+            &EventRow {
+                mark_var: "--danger",
+                timestamp: *timestamp,
+                tag_class: "t-tiny ink-danger",
+                tag_text: "death",
+                who_class: "ink-danger",
+                who_text: "you died",
+                what_text: None,
+            },
+        ),
     }
+}
+
+fn append_event_row(out: &mut String, row: &EventRow<'_>) {
+    let clock = format_clock(row.timestamp);
+    let _ = write!(
+        out,
+        "<div class=\"log-row\"><span class=\"log-mark\" style=\"background:var({});\"></span><span class=\"log-time\">{clock}</span><span class=\"log-tag {}\">",
+        row.mark_var, row.tag_class
+    );
+    escape_html(row.tag_text, out);
+    let _ = write!(out, "</span><span class=\"log-who {}\">", row.who_class);
+    escape_html(row.who_text, out);
+    out.push_str("</span>");
+    if let Some(what) = row.what_text {
+        out.push_str("<span class=\"log-what\">");
+        escape_html(what, out);
+        out.push_str("</span>");
+    }
+    out.push_str("</div>");
 }

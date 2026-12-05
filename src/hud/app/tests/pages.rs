@@ -324,27 +324,42 @@ fn log_scroll_filter_and_fade() {
     assert!(!app.log.is_visible);
 }
 
+fn hit_center(app: &App, hit: Hit) -> (i32, i32) {
+    app.renderer
+        .hit_center_px(hit.attr_name())
+        .expect("hit center")
+}
+
 #[test]
 fn update_prompt_is_modal_and_waits_for_boss_fights() {
     let mut app = headless();
-    let center = |bounds: (i32, i32, i32, i32)| (bounds.0 + bounds.2 / 2, bounds.1 + bounds.3 / 2);
-    let (now_x, now_y) = center(UPDATE_NOW_HIT);
-    let (mute_x, mute_y) = center(MUTE_HIT);
     assert!(!app.is_prompt_shown());
-    assert_ne!(app.enabled_hit(now_x, now_y), Some(Hit::UpdateNow));
+    app.render();
+    assert!(
+        app.renderer
+            .hit_center_px(Hit::UpdateNow.attr_name())
+            .is_none()
+    );
     app.badge = Badge::Ready("v2026.10.29.0".into());
     assert!(!app.is_prompt_shown());
+    app.render();
+    let (update_x, update_y) = hit_center(&app, Hit::Update);
     assert!(app.activate(Hit::Update));
     assert!(app.is_prompt_shown());
+    app.render();
+    let (now_x, now_y) = hit_center(&app, Hit::UpdateNow);
+    let (skip_x, skip_y) = hit_center(&app, Hit::UpdateSkip);
+    let (later_x, later_y) = hit_center(&app, Hit::UpdateLater);
+    let (close_x, close_y) = hit_center(&app, Hit::Close);
+    let (settings_x, settings_y) = hit_center(&app, Hit::Settings);
+    let (party_x, party_y) = hit_center(&app, Hit::Party);
     assert_eq!(app.enabled_hit(now_x, now_y), Some(Hit::UpdateNow));
-    let (skip_x, skip_y) = center(UPDATE_SKIP_HIT);
     assert_eq!(app.enabled_hit(skip_x, skip_y), Some(Hit::UpdateSkip));
-    let (later_x, later_y) = center(UPDATE_LATER_HIT);
     assert_eq!(app.enabled_hit(later_x, later_y), Some(Hit::UpdateLater));
-    assert_eq!(app.enabled_hit(LOGICAL_WIDTH - 1, 0), Some(Hit::Close));
-    assert_eq!(app.enabled_hit(240, 10), None);
-    assert_eq!(app.enabled_hit(210, 10), Some(Hit::Party));
-    assert_eq!(app.enabled_hit(300, app.logical_height() - 20), None);
+    assert_eq!(app.enabled_hit(close_x, close_y), Some(Hit::Close));
+    assert_eq!(app.enabled_hit(settings_x, settings_y), None);
+    assert_eq!(app.enabled_hit(party_x, party_y), Some(Hit::Party));
+    assert_eq!(app.enabled_hit(update_x, update_y), None);
     for hit in [
         Hit::Settings,
         Hit::Mute,
@@ -355,19 +370,20 @@ fn update_prompt_is_modal_and_waits_for_boss_fights() {
     }
     assert!(app.activate(Hit::UpdateLater));
     assert!(!app.is_prompt_shown());
-    assert_eq!(
-        app.enabled_hit(300, app.logical_height() - 20),
-        Some(Hit::Update)
-    );
+    app.render();
+    assert_eq!(app.enabled_hit(update_x, update_y), Some(Hit::Update));
     app.activate(Hit::Update);
     app.game_state.feed(&format!(
         "{LINE_PREFIX}ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.1"
     ));
     assert!(!app.is_prompt_shown());
+    app.render();
     assert_ne!(app.enabled_hit(now_x, now_y), Some(Hit::UpdateNow));
     app.game_state.feed(&format!(
         "{LINE_PREFIX}ownership of Kakarot transferred to Alice"
     ));
+    app.render();
+    let (mute_x, mute_y) = hit_center(&app, Hit::Mute);
     assert_eq!(app.enabled_hit(mute_x, mute_y), Some(Hit::Mute));
     app.game_state.feed(&format!(
         "{LINE_PREFIX}Boss Kakarot dead, personal damage dealt: "
@@ -375,21 +391,33 @@ fn update_prompt_is_modal_and_waits_for_boss_fights() {
     assert!(app.is_prompt_shown());
     app.badge = Badge::Installing("v2026.10.29.0".into());
     assert!(app.is_prompt_shown());
+    app.render();
     assert_eq!(app.enabled_hit(now_x, now_y), None);
     assert_eq!(app.enabled_hit(skip_x, skip_y), None);
+    let (later_x, later_y) = hit_center(&app, Hit::UpdateLater);
     assert_eq!(app.enabled_hit(later_x, later_y), Some(Hit::UpdateLater));
     assert!(app.activate(Hit::UpdateLater));
     assert!(!app.is_prompt_shown());
     assert!(app.is_hit_enabled(Hit::Settings));
-    assert_eq!(
-        app.enabled_hit(300, app.logical_height() - 20),
-        Some(Hit::Update)
-    );
+    app.render();
+    let (update_x, update_y) = hit_center(&app, Hit::Update);
+    assert_eq!(app.enabled_hit(update_x, update_y), Some(Hit::Update));
     assert!(app.activate(Hit::Update));
     assert!(app.is_prompt_shown());
     app.badge = Badge::Failed("v2026.10.29.0".into());
+    app.render();
+    let (now_x, now_y) = hit_center(&app, Hit::UpdateNow);
     assert_eq!(app.enabled_hit(now_x, now_y), Some(Hit::UpdateNow));
     assert_eq!(app.enabled_hit(skip_x, skip_y), None);
+    let (later_x, later_y) = hit_center(&app, Hit::UpdateLater);
+    assert_eq!(app.enabled_hit(later_x, later_y), Some(Hit::UpdateLater));
+    assert!(app.activate(Hit::UpdateLater));
+    assert!(!app.is_prompt_shown());
+    app.render();
+    let (update_x, update_y) = hit_center(&app, Hit::Update);
+    assert_eq!(app.enabled_hit(update_x, update_y), Some(Hit::Update));
+    assert!(app.activate(Hit::Update));
+    assert!(app.is_prompt_shown());
 }
 
 #[test]
@@ -408,19 +436,27 @@ fn update_restart_waits_for_boss_fights() {
 
 #[test]
 fn usage_question_waits_its_turn_and_saves_the_answer() {
-    let center = |bounds: (i32, i32, i32, i32)| (bounds.0 + bounds.2 / 2, bounds.1 + bounds.3 / 2);
-    let (yes_x, yes_y) = center(USAGE_YES_HIT);
-    let (refuse_x, refuse_y) = center(USAGE_NO_HIT);
     let mut app = headless();
     assert!(!app.is_usage_prompt_shown());
-    assert_ne!(app.enabled_hit(yes_x, yes_y), Some(Hit::UsageYes));
+    app.render();
+    assert!(
+        app.renderer
+            .hit_center_px(Hit::UsageYes.attr_name())
+            .is_none()
+    );
     app.flags.set(Flag::UsageAsk, true);
     assert!(app.is_usage_prompt_shown());
+    app.render();
+    let (yes_x, yes_y) = hit_center(&app, Hit::UsageYes);
+    let (refuse_x, refuse_y) = hit_center(&app, Hit::UsageNo);
+    let (close_x, close_y) = hit_center(&app, Hit::Close);
+    let (party_x, party_y) = hit_center(&app, Hit::Party);
+    let (settings_x, settings_y) = hit_center(&app, Hit::Settings);
     assert_eq!(app.enabled_hit(yes_x, yes_y), Some(Hit::UsageYes));
     assert_eq!(app.enabled_hit(refuse_x, refuse_y), Some(Hit::UsageNo));
-    assert_eq!(app.enabled_hit(LOGICAL_WIDTH - 1, 0), Some(Hit::Close));
-    assert_eq!(app.enabled_hit(210, 10), Some(Hit::Party));
-    assert_eq!(app.enabled_hit(240, 10), None);
+    assert_eq!(app.enabled_hit(close_x, close_y), Some(Hit::Close));
+    assert_eq!(app.enabled_hit(party_x, party_y), Some(Hit::Party));
+    assert_eq!(app.enabled_hit(settings_x, settings_y), None);
     for hit in [
         Hit::Settings,
         Hit::Usage,
@@ -440,6 +476,7 @@ fn usage_question_waits_its_turn_and_saves_the_answer() {
         "{LINE_PREFIX}ECLIPTICA - now fighting boss: Kakarot(Clone) on phase: 0.1"
     ));
     assert!(!app.is_usage_prompt_shown());
+    app.render();
     assert_ne!(app.enabled_hit(yes_x, yes_y), Some(Hit::UsageYes));
     app.game_state.feed(&format!(
         "{LINE_PREFIX}Boss Kakarot dead, personal damage dealt: "
@@ -457,128 +494,4 @@ fn usage_question_waits_its_turn_and_saves_the_answer() {
     assert!(!app.flags.has(Flag::UsageAsk));
     assert!(!crate::usage::IS_ENABLED.load(std::sync::atomic::Ordering::Relaxed));
     assert!(app.is_hit_enabled(Hit::Settings));
-}
-
-#[test]
-fn boss_music_follows_the_fight_and_respects_the_switch() {
-    let mut app = headless();
-    app.watch.path = Some(std::path::PathBuf::from("output_log.txt"));
-    assert!(!app.flags.has(Flag::Music));
-    assert_eq!(app.music_volume, crate::music::DEFAULT_VOLUME);
-    app.game_state.feed(&format!(
-        "{LINE_PREFIX}ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade"
-    ));
-    app.game_state.feed(&format!(
-        "{LINE_PREFIX}ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"
-    ));
-    app.drive_music();
-    assert_eq!(app.music_track(), None);
-    app.set_music(true);
-    assert!(app.flags.has(Flag::Music));
-    assert_eq!(app.music_track(), Some("_ysPpT7-f4o"));
-    app.game_state.feed(&format!(
-        "{LINE_PREFIX}Local controller dead, switching off."
-    ));
-    app.drive_music();
-    assert_eq!(app.music_track(), Some("_ysPpT7-f4o"));
-    app.game_state.feed(&format!(
-        "{LINE_PREFIX}Boss Corus dead, personal damage dealt: "
-    ));
-    app.game_state.feed(&format!(
-        "{LINE_PREFIX}ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4"
-    ));
-    app.drive_music();
-    assert_eq!(app.music_track(), Some("_ysPpT7-f4o"));
-    app.set_music(false);
-    assert_eq!(app.music_track(), None);
-    app.set_music(true);
-    assert_eq!(app.music_track(), Some("_ysPpT7-f4o"));
-    assert!(app.set_music_volume(140));
-    assert_eq!(app.music_volume, 100);
-    assert!(!app.music_volume_wheel(WHEEL_DELTA));
-    assert!(app.music_volume_wheel(-WHEEL_DELTA));
-    assert_eq!(app.music_volume, 95);
-    app.flags.set(Flag::VrcRunning, false);
-    app.drive_music();
-    assert_eq!(app.music_track(), None);
-    assert!(!app.flags.has(Flag::MusicFailing));
-}
-
-#[test]
-fn sound_volume_clamps_steps_and_tracks_slider() {
-    let mut app = headless();
-    assert_eq!(app.sound_volume, crate::hud::app::DEFAULT_SOUND_VOLUME);
-    assert_eq!(app.sound_volume, 100);
-    assert!(!app.is_hit_enabled(Hit::SoundVolume));
-    app.activate(Hit::Settings);
-    assert!(app.is_hit_enabled(Hit::SoundVolume));
-    let (track_left, track_width) = app.renderer.sound_slider();
-    let center = crate::hud::render::SOUND_VOLUME_HIT;
-    assert_eq!(
-        app.enabled_hit(
-            center.0 + center.2 / 2,
-            center.1 + BODY_OFFSET_Y + center.3 / 2
-        ),
-        Some(Hit::SoundVolume)
-    );
-    assert!(!app.activate(Hit::SoundVolume));
-    assert!(app.sound_volume_at(track_left + track_width / 2));
-    assert_eq!(app.sound_volume, 50);
-    assert!(app.sound_volume_wheel(WHEEL_DELTA));
-    assert_eq!(app.sound_volume, 55);
-    assert!(app.sound_volume_wheel(-WHEEL_DELTA));
-    assert_eq!(app.sound_volume, 50);
-    assert!(app.set_sound_volume(140));
-    assert_eq!(app.sound_volume, 100);
-    assert!(!app.sound_volume_wheel(WHEEL_DELTA));
-    assert!(app.set_sound_volume(0));
-    assert!(!app.sound_volume_wheel(-WHEEL_DELTA));
-}
-
-#[test]
-fn music_strip_resizes_window_and_rerolls_on_skip_click() {
-    let mut app = headless();
-    app.watch.path = Some(std::path::PathBuf::from("output_log.txt"));
-    assert!(!app.flags.has(Flag::Music));
-    assert_eq!(app.logical_height(), LOGICAL_HEIGHT);
-    assert_eq!(app.renderer.height, LOGICAL_HEIGHT);
-    assert!(!app.is_hit_enabled(Hit::MusicSkip));
-    assert!(!app.is_hit_enabled(Hit::Info(Info::MusicTrack)));
-
-    app.set_music(true);
-    assert_eq!(app.logical_height(), main_logical_height(true));
-    assert_eq!(app.renderer.height, main_logical_height(true));
-
-    app.set_music(false);
-    assert_eq!(app.logical_height(), LOGICAL_HEIGHT);
-    assert_eq!(app.renderer.height, LOGICAL_HEIGHT);
-    assert!(!app.is_hit_enabled(Hit::MusicSkip));
-    assert!(!app.is_hit_enabled(Hit::Info(Info::MusicTrack)));
-
-    app.set_music(true);
-    assert_eq!(app.logical_height(), main_logical_height(true));
-    assert_eq!(app.renderer.height, main_logical_height(true));
-    assert!(!app.drive_music());
-    assert!(!app.can_reroll_music());
-    assert!(!app.is_hit_enabled(Hit::MusicSkip));
-    assert_eq!(
-        app.hover_hit(MUSIC_SKIP_HIT.0 + 4, MUSIC_SKIP_HIT.1 + 4),
-        Some(Hit::MusicSkip)
-    );
-    assert!(!app.activate(Hit::MusicSkip));
-
-    app.game_state
-        .feed(&format!("{LINE_PREFIX}ECLIPTICA - now in intermission"));
-    assert!(app.drive_music());
-    assert!(app.can_reroll_music());
-    assert!(app.is_hit_enabled(Hit::MusicSkip));
-    app.flags.set(Flag::SettingsOpen, true);
-    assert!(app.is_hit_enabled(Hit::MusicSkip));
-    assert!(app.is_hit_enabled(Hit::Info(Info::MusicTrack)));
-
-    let before = app.music_track().expect("intermission track");
-    assert!(app.activate(Hit::MusicSkip));
-    let after = app.music_track().expect("rerolled track");
-    assert_ne!(before, after);
-    assert!(!app.drive_music());
 }

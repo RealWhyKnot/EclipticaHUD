@@ -139,12 +139,9 @@ pub(super) fn save(renderer: &Renderer, name: &str) {
         renderer.width.cast_unsigned(),
         renderer.height.cast_unsigned(),
     );
-    // SAFETY: `bits` points at the DIB section's width * height * 4 bytes, which live as long as the renderer.
-    let pixels = unsafe {
-        std::slice::from_raw_parts(renderer.bits, crate::numeric::to_usize(width * height * 4))
-    };
+    let pixels = renderer.bgra_bytes();
     let mut rgb = Vec::with_capacity(crate::numeric::to_usize(width * height * 3));
-    for pixel in pixels.chunks(4) {
+    for pixel in pixels.as_chunks::<4>().0 {
         rgb.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
     }
     std::fs::write(
