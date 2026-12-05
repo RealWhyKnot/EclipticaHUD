@@ -1042,6 +1042,41 @@ mod tests {
     }
 
     #[test]
+    fn phase_one_teleporter_bounce_holds_silence_across_long_intro_until_unlock() {
+        let mut feed = Feed::new();
+        assert!(
+            feed.cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade")
+                .is_some()
+        );
+        assert_eq!(
+            feed.cue("fading out music 6"),
+            Some(stop(CUTSCENE_FADE_OUT_MS))
+        );
+        assert_eq!(
+            feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: True"),
+            None
+        );
+        assert_eq!(
+            feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
+            Some(warm_stop(corus_phase_one(), CUTSCENE_FADE_OUT_MS))
+        );
+        assert_eq!(
+            feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: False"),
+            None
+        );
+        assert_eq!(
+            feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: True"),
+            None
+        );
+        let locked_at = feed.state.last_timestamp();
+        assert_eq!(feed.tick_at(true, locked_at + 70), None);
+        assert_eq!(
+            feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: False"),
+            Some(play(corus_phase_one(), FADE_IN_MS))
+        );
+    }
+
+    #[test]
     fn stray_fading_out_music_six_expires_after_timeout_or_combat_damage() {
         let mut feed = Feed::new();
         let stage_track = feed

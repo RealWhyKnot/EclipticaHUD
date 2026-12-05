@@ -53,6 +53,9 @@ pub(crate) const DEFAULT_WINDOW: u64 = 10;
 pub(crate) const TOKEN_ALERT_SECS: u64 = 8;
 pub(super) const FADE_OUT_TIMEOUT_SECS: u64 = 15;
 pub(super) const BOSS_DEATH_TIMEOUT_SECS: u64 = 30;
+pub(super) const BOSS_INTRO_UNLOCKED_TIMEOUT_SECS: u64 = 2;
+pub(super) const BOSS_INTRO_LOCKED_TIMEOUT_SECS: u64 = 150;
+pub(super) const BOSS_INTRO_RELEASE_GRACE_SECS: u64 = 1;
 
 #[derive(Default)]
 struct Seen {
@@ -75,13 +78,26 @@ enum WorldMetaTiming {
     Incoming,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IntroLock {
+    Pending,
+    Inherited,
+    Confirmed,
+}
+
+impl IntroLock {
+    pub(crate) const fn is_locked(self) -> bool {
+        !matches!(self, Self::Pending)
+    }
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BossCutscene {
     #[default]
     None,
     Intro {
         since: u64,
-        has_locked: bool,
+        lock: IntroLock,
     },
     Death {
         since: u64,
@@ -317,8 +333,13 @@ impl GameState {
 
     pub(crate) fn is_boss_intro_at(&self, now: u64) -> bool {
         match self.music_cues.boss_cutscene {
-            BossCutscene::Intro { since, has_locked } => {
-                now <= since.saturating_add(if has_locked { 45 } else { 2 })
+            BossCutscene::Intro { since, lock } => {
+                let timeout = if lock.is_locked() {
+                    BOSS_INTRO_LOCKED_TIMEOUT_SECS
+                } else {
+                    BOSS_INTRO_UNLOCKED_TIMEOUT_SECS
+                };
+                now <= since.saturating_add(timeout)
             }
             BossCutscene::None | BossCutscene::Death { .. } => false,
         }

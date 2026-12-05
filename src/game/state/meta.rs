@@ -1,4 +1,7 @@
-use super::{BossCutscene, GameState, Mode, SessionOrigin, WorldMetaTiming};
+use super::{
+    BOSS_INTRO_RELEASE_GRACE_SECS, BossCutscene, GameState, IntroLock, Mode, SessionOrigin,
+    WorldMetaTiming,
+};
 use crate::game::names::{class_id, has_next_phase};
 use crate::game::run::{Run, RunEnd, TargetEntry};
 use crate::relay::proto::{
@@ -249,14 +252,25 @@ impl GameState {
 
     pub(super) fn immobile(&mut self, timestamp: u64, is_immobile: bool) {
         self.music_cues.is_immobile = is_immobile;
-        if let BossCutscene::Intro { since, has_locked } = self.music_cues.boss_cutscene {
+        if let BossCutscene::Intro { since, lock } = self.music_cues.boss_cutscene {
             if is_immobile {
+                self.music_cues.boss_cutscene = if self.is_boss_intro_at(timestamp) {
+                    BossCutscene::Intro {
+                        since,
+                        lock: IntroLock::Confirmed,
+                    }
+                } else {
+                    BossCutscene::None
+                };
+            } else if lock == IntroLock::Confirmed
+                || timestamp > since.saturating_add(BOSS_INTRO_RELEASE_GRACE_SECS)
+            {
+                self.music_cues.boss_cutscene = BossCutscene::None;
+            } else if lock == IntroLock::Inherited {
                 self.music_cues.boss_cutscene = BossCutscene::Intro {
                     since,
-                    has_locked: true,
+                    lock: IntroLock::Pending,
                 };
-            } else if has_locked || timestamp > since.saturating_add(1) {
-                self.music_cues.boss_cutscene = BossCutscene::None;
             }
         }
     }
@@ -268,22 +282,30 @@ impl GameState {
                 self.music_cues.boss_cutscene = BossCutscene::Death { since: timestamp };
             }
             3 | 7 if self.boss.is_some() => match self.music_cues.boss_cutscene {
-                BossCutscene::None => {
+                BossCutscene::Death { .. } => {}
+                BossCutscene::Intro {
+                    since,
+                    lock: IntroLock::Inherited,
+                } if self.is_boss_intro_at(timestamp) && self.music_cues.is_immobile => {
                     self.music_cues.boss_cutscene = BossCutscene::Intro {
-                        since: timestamp,
-                        has_locked: self.music_cues.is_immobile,
+                        since,
+                        lock: IntroLock::Confirmed,
                     };
                 }
                 BossCutscene::Intro {
-                    since,
-                    has_locked: false,
-                } if self.music_cues.is_immobile => {
+                    lock: IntroLock::Confirmed,
+                    ..
+                } if self.is_boss_intro_at(timestamp) => {}
+                BossCutscene::None | BossCutscene::Intro { .. } => {
                     self.music_cues.boss_cutscene = BossCutscene::Intro {
-                        since,
-                        has_locked: true,
+                        since: timestamp,
+                        lock: if self.music_cues.is_immobile {
+                            IntroLock::Confirmed
+                        } else {
+                            IntroLock::Pending
+                        },
                     };
                 }
-                BossCutscene::Intro { .. } | BossCutscene::Death { .. } => {}
             },
             _ => {}
         }
@@ -295,7 +317,11 @@ impl GameState {
         self.music_cues.boss_cutscene = if has_intro_cue {
             BossCutscene::Intro {
                 since: timestamp,
-                has_locked: self.music_cues.is_immobile,
+                lock: if self.music_cues.is_immobile {
+                    IntroLock::Inherited
+                } else {
+                    IntroLock::Pending
+                },
             }
         } else {
             BossCutscene::None
