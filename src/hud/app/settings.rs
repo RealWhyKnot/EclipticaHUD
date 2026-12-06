@@ -204,7 +204,8 @@ impl App {
     pub(super) fn drive_music(&mut self) -> bool {
         let is_on = self.flags.has(Flag::Music);
         let is_wanted = is_on && self.flags.has(Flag::VrcRunning) && self.watch.path.is_some();
-        let scene = crate::music::Scene::of_at(&self.game_state, is_wanted, self.now());
+        let scene =
+            crate::music::Scene::of_at_ms(&self.game_state, is_wanted, self.now(), self.now_ms());
         self.music.drive(&scene, self.music_volume);
         let active_track = self.music.active_track().map(|track| track.id);
         let can_reroll = self.music.can_reroll();

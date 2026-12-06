@@ -9,16 +9,18 @@ mod output;
 mod pcm;
 mod pipe;
 mod resolve;
+mod scene;
 mod status;
+mod timing;
 mod titles;
 mod tracks;
 
 pub(crate) use check::check;
 use director::Director;
-pub(crate) use director::Scene;
 use library::Job;
 use output::Command;
 pub(crate) use pcm::DEFAULT_VOLUME;
+pub(crate) use scene::Scene;
 use status::Status;
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
@@ -140,17 +142,26 @@ impl Player {
 
     pub(crate) fn drive(&mut self, scene: &Scene, volume: u8) {
         let mut cue = self.director.update(scene);
+        let mut follow_up_command = None;
         if cue.is_some() {
             self.status.set_follow_up_track(None);
             self.status.set_track_failing(false);
             self.status.set_failed_track(None);
-        } else if !self.is_muted
-            && let Some(failed_id) = self.status.take_failed_track_id()
-            && let Some(reroll_cue) = self.director.skip_failed(failed_id)
-        {
-            self.status.set_follow_up_track(None);
-            self.status.set_track_failing(false);
-            cue = Some(reroll_cue);
+        } else if !self.is_muted {
+            if let Some(started_id) = self.status.follow_up_track_id()
+                && let Some((current, next)) = self.director.accept_follow_up(started_id)
+            {
+                self.status.set_follow_up_track(None);
+                follow_up_command = Some((current, next));
+            }
+            if let Some(failed_id) = self.status.take_failed_track_id()
+                && let Some(reroll_cue) = self.director.skip_failed(failed_id)
+            {
+                self.status.set_follow_up_track(None);
+                self.status.set_track_failing(false);
+                follow_up_command = None;
+                cue = Some(reroll_cue);
+            }
         }
         if !scene.is_wanted && !self.has_started {
             return;
@@ -164,6 +175,8 @@ impl Player {
         }
         if let Some(cue) = cue {
             let _ = audio.send(Command::Want(cue));
+        } else if let Some((current, next)) = follow_up_command {
+            let _ = audio.send(Command::FollowUp(current, next));
         }
     }
 
@@ -542,5 +555,18 @@ mod tests {
         player.clear_cache();
         assert_eq!(player.cache_bytes(), 0);
         assert!(matches!(library_rx.try_recv(), Ok(Job::ClearCache)));
+
+        let next_in_pool = player
+            .director
+            .follow_up()
+            .expect("pool track queues next follow-up");
+        player.status.set_follow_up_track(Some(next_in_pool));
+        player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
+        assert_eq!(player.active_track(), Some(next_in_pool));
+        assert_eq!(player.status.follow_up_track_id(), None);
+        assert!(matches!(
+            audio_rx.try_recv(),
+            Ok(Command::FollowUp(current, after)) if current == next_in_pool && after != next_in_pool
+        ));
     }
 }

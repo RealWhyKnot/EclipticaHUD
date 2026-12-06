@@ -349,3 +349,81 @@ fn music_strip_titles_fit() {
         }
     }
 }
+
+#[test]
+fn music_strip_visible_in_vr_mode_without_desktop_buttons() {
+    let (game_state, now) = fight_log(20, false);
+    let music_frame = Frame {
+        now,
+        flags: frame().flags.with(Flag::Music, true),
+        music_track: Some("Okh-AFhiMaY"),
+        ..frame()
+    };
+    let mut renderer = Renderer::new(96, 360, 680);
+    renderer.draw_main_vr(&game_state, &music_frame);
+    let viewport = viewport_rect(&renderer);
+    let strip = selector_rect(&renderer, ".music-strip").expect("vr music strip");
+    let track = id_rect(&renderer, "hit-info-music-track").expect("vr music track");
+    assert!(
+        strip.width() > 0.5 && strip.height() >= 30.0,
+        "vr .music-strip collapsed {strip:?}"
+    );
+    assert!(strip.inside(viewport), "vr {strip:?} vs {viewport:?}");
+    assert!(has_visible_box(&renderer, "hit-info-music-track"));
+    assert!(track.inside(strip), "vr track {track:?} vs {strip:?}");
+    assert!(!has_visible_box(&renderer, "hit-music-mute"));
+    assert!(!has_visible_box(&renderer, "hit-music-skip"));
+}
+
+#[test]
+fn music_strip_not_covered_by_prompts() {
+    let (game_state, now) = fight_log(25, true);
+    let update_base = prompt_frame(Badge::Ready("v2026.12.05.1".to_string()));
+    let update_music = Frame {
+        now,
+        flags: update_base.flags.with(Flag::Music, true),
+        music_track: Some("Okh-AFhiMaY"),
+        ..update_base
+    };
+    let usage_music = Frame {
+        now,
+        flags: frame()
+            .flags
+            .with(Flag::UsageAsk, true)
+            .with(Flag::Music, true),
+        music_track: Some("Okh-AFhiMaY"),
+        ..frame()
+    };
+    for (prompt_kind, test_frame) in [
+        ("update-prompt-music", &update_music),
+        ("usage-prompt-music", &usage_music),
+    ] {
+        for (width, height) in [(300, 520), (360, 580), (360, 680)] {
+            let tag = format!("{prompt_kind}-{width}x{height}");
+            let mut renderer = Renderer::new(96, width, height);
+            renderer.draw_main(&game_state, test_frame);
+            let viewport = viewport_rect(&renderer);
+            let strip = selector_rect(&renderer, ".music-strip").expect("music strip");
+            let footer = selector_rect(&renderer, ".footer").expect("footer");
+            let overlay = selector_rect(&renderer, ".prompt-overlay").expect("prompt overlay");
+            let card = selector_rect(&renderer, ".prompt-card").expect("prompt card");
+            assert!(
+                strip.width() > 0.5 && strip.height() >= 30.0,
+                "{tag}: .music-strip collapsed {strip:?}"
+            );
+            assert!(strip.inside(viewport), "{tag}: {strip:?} vs {viewport:?}");
+            assert!(
+                strip.bottom <= footer.top + 0.5,
+                "{tag}: .music-strip {strip:?} overlaps .footer {footer:?}"
+            );
+            assert!(
+                overlay.bottom <= strip.top + 0.5,
+                "{tag}: overlay {overlay:?} covers music strip {strip:?}"
+            );
+            assert!(
+                card.inside(overlay),
+                "{tag}: prompt card {card:?} overflows overlay {overlay:?}"
+            );
+        }
+    }
+}

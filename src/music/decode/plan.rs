@@ -1,4 +1,4 @@
-use super::super::pcm::{Clip, ClipSplicer, Playback, RATE_HZ, SEAM_FRAMES, SpliceOutcome};
+use super::super::pcm::{Clip, ClipSplicer, Playback, RATE_HZ, SPLICE_FRAMES, SpliceOutcome};
 use super::super::tracks::Track;
 use super::DecodeOutcome;
 
@@ -40,7 +40,7 @@ pub(super) fn loop_frame_offset(track: Track) -> usize {
 }
 
 pub(super) fn post_skip_start_frame(skip_end_ms: u32, pre_frames: usize) -> usize {
-    ms_to_frames(skip_end_ms).saturating_sub(pre_frames.min(SEAM_FRAMES))
+    ms_to_frames(skip_end_ms).saturating_sub(pre_frames.min(SPLICE_FRAMES))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +168,7 @@ mod tests {
 
         assert_eq!(
             post_skip_start_frame(16_440, ms_to_frames(11_500)),
-            ms_to_frames(16_440) - SEAM_FRAMES
+            ms_to_frames(16_440) - SPLICE_FRAMES
         );
         assert_eq!(post_skip_start_frame(16_440, 0), ms_to_frames(16_440));
         assert_eq!(post_skip_start_frame(5, 5_000), 0);
@@ -180,7 +180,7 @@ mod tests {
         let end = ms_to_frames(synth.loop_end_ms);
         let lead_in_len = skip_start - pre_start;
         let post_start = post_skip_start_frame(synth.skip_end_ms, lead_in_len);
-        assert_eq!(post_start, skip_end - SEAM_FRAMES);
+        assert_eq!(post_start, skip_end - SPLICE_FRAMES);
 
         let source_sample = |frame: usize| -> [i16; CHANNELS] {
             let sample = crate::numeric::to_i16((frame % 10_000) + 100);
@@ -317,7 +317,7 @@ mod tests {
     fn finish_splicer_skips_full_fallback_once_frames_are_committed() {
         let committed_clip = Clip::default();
         let mut splicer = ClipSplicer::new(&committed_clip, false, MIN_FRAMES, || {});
-        let samples = vec![500i16; (MIN_FRAMES + SEAM_FRAMES) * CHANNELS];
+        let samples = vec![500i16; (MIN_FRAMES + SPLICE_FRAMES) * CHANNELS];
         splicer.push(&samples);
         assert!(committed_clip.read().has_audio());
         splicer.begin_splice();
@@ -332,7 +332,7 @@ mod tests {
             ),
             Some(DecodeOutcome::Done)
         );
-        assert_eq!(committed_clip.read().frames(), MIN_FRAMES + SEAM_FRAMES);
+        assert_eq!(committed_clip.read().frames(), MIN_FRAMES + SPLICE_FRAMES);
 
         let empty_clip = Clip::default();
         let mut empty_splicer = ClipSplicer::new(&empty_clip, false, MIN_FRAMES, || {});

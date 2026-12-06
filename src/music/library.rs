@@ -567,9 +567,11 @@ mod tests {
     use super::*;
     use std::sync::mpsc::{TryRecvError, channel};
 
-    const FIRST: Track = Track::looped("_ysPpT7-f4o", 6_920, 6_920, 234_590);
-    const SECOND: Track = Track::looped("_ysPpT7-f4o", 254_500, 234_590, 411_530);
-    const OTHER: Track = Track::looped("-3rqQ2FshHE", 4_390, 60, 189_870);
+    const FIRST: Track =
+        Track::looped("_ysPpT7-f4o", 6_920, 6_920, 207_200).with_entry(2_000, 2_500);
+    const SECOND: Track =
+        Track::looped("_ysPpT7-f4o", 254_500, 234_590, 402_200).with_entry(2_000, 2_500);
+    const OTHER: Track = Track::looped("-3rqQ2FshHE", 4_390, 60, 187_600).with_entry(1_800, 2_000);
 
     struct TestDirectory(PathBuf);
 

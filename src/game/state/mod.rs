@@ -52,10 +52,14 @@ pub(crate) enum Mode {
 pub(crate) const DEFAULT_WINDOW: u64 = 10;
 pub(crate) const TOKEN_ALERT_SECS: u64 = 8;
 pub(super) const FADE_OUT_TIMEOUT_SECS: u64 = 15;
-pub(super) const BOSS_DEATH_TIMEOUT_SECS: u64 = 30;
+pub(super) const ENDING_FADE_OUT_TIMEOUT_SECS: u64 = 15;
+pub(super) const BOSS_DEATH_TIMEOUT_SECS: u64 = 65;
+pub(super) const BOSS_DEATH_LOCKED_TIMEOUT_SECS: u64 = 150;
 pub(super) const BOSS_INTRO_UNLOCKED_TIMEOUT_SECS: u64 = 2;
-pub(super) const BOSS_INTRO_LOCKED_TIMEOUT_SECS: u64 = 150;
+pub(super) const BOSS_INTRO_LOCKED_TIMEOUT_SECS: u64 = 260;
+pub(super) const BOSS_PHASE_TRANSITION_UNLOCKED_TIMEOUT_SECS: u64 = 30;
 pub(super) const BOSS_INTRO_RELEASE_GRACE_SECS: u64 = 1;
+pub(super) const PENDING_INTRO_FADE_WINDOW_SECS: u64 = 2;
 
 #[derive(Default)]
 struct Seen {
@@ -99,8 +103,13 @@ pub(crate) enum BossCutscene {
         since: u64,
         lock: IntroLock,
     },
+    PhaseTransition {
+        since: u64,
+        lock: IntroLock,
+    },
     Death {
         since: u64,
+        is_locked: bool,
     },
 }
 
@@ -108,6 +117,10 @@ pub(crate) enum BossCutscene {
 pub(crate) struct MusicCues {
     pub is_immobile: bool,
     pub fading_out_since: Option<u64>,
+    pub ending_fading_out_since: Option<u64>,
+    pub pending_intro_fade_since: Option<u64>,
+    pub midfight_immobile_since: Option<u64>,
+    pub boss_subphase: u8,
     pub boss_cutscene: BossCutscene,
 }
 
@@ -331,7 +344,13 @@ impl GameState {
             .is_some_and(|since| now <= since.saturating_add(FADE_OUT_TIMEOUT_SECS))
     }
 
-    pub(crate) fn is_boss_intro_at(&self, now: u64) -> bool {
+    pub(crate) fn is_ending_fading_out_at(&self, now: u64) -> bool {
+        self.music_cues
+            .ending_fading_out_since
+            .is_some_and(|since| now <= since.saturating_add(ENDING_FADE_OUT_TIMEOUT_SECS))
+    }
+
+    pub(crate) fn boss_intro_since_at(&self, now: u64) -> Option<u64> {
         match self.music_cues.boss_cutscene {
             BossCutscene::Intro { since, lock } => {
                 let timeout = if lock.is_locked() {
@@ -339,19 +358,53 @@ impl GameState {
                 } else {
                     BOSS_INTRO_UNLOCKED_TIMEOUT_SECS
                 };
-                now <= since.saturating_add(timeout)
+                (now <= since.saturating_add(timeout)).then_some(since)
             }
-            BossCutscene::None | BossCutscene::Death { .. } => false,
+            BossCutscene::None
+            | BossCutscene::PhaseTransition { .. }
+            | BossCutscene::Death { .. } => None,
         }
     }
 
-    pub(crate) fn is_boss_death_cutscene_at(&self, now: u64) -> bool {
-        matches!(
-            self.music_cues.boss_cutscene,
-            BossCutscene::Death { since } if now <= since.saturating_add(BOSS_DEATH_TIMEOUT_SECS)
-        )
+    pub(crate) fn is_boss_intro_at(&self, now: u64) -> bool {
+        self.boss_intro_since_at(now).is_some()
     }
 
+    pub(crate) fn boss_phase_transition_since_at(&self, now: u64) -> Option<u64> {
+        match self.music_cues.boss_cutscene {
+            BossCutscene::PhaseTransition { since, lock } => {
+                let timeout = if lock.is_locked() {
+                    BOSS_INTRO_LOCKED_TIMEOUT_SECS
+                } else {
+                    BOSS_PHASE_TRANSITION_UNLOCKED_TIMEOUT_SECS
+                };
+                (now <= since.saturating_add(timeout)).then_some(since)
+            }
+            BossCutscene::None | BossCutscene::Intro { .. } | BossCutscene::Death { .. } => None,
+        }
+    }
+
+    pub(crate) fn boss_subphase(&self) -> u8 {
+        self.music_cues.boss_subphase
+    }
+
+    pub(crate) fn is_boss_death_cutscene_at(&self, now: u64) -> bool {
+        match self.music_cues.boss_cutscene {
+            BossCutscene::Death { since, is_locked } => {
+                let timeout = if is_locked {
+                    BOSS_DEATH_LOCKED_TIMEOUT_SECS
+                } else {
+                    BOSS_DEATH_TIMEOUT_SECS
+                };
+                now <= since.saturating_add(timeout)
+            }
+            BossCutscene::None
+            | BossCutscene::Intro { .. }
+            | BossCutscene::PhaseTransition { .. } => false,
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn is_boss_death_cutscene(&self) -> bool {
         self.is_boss_death_cutscene_at(self.last_timestamp)
     }

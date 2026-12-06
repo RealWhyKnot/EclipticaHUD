@@ -516,3 +516,66 @@ fn live_fight_strike_and_non_strike_damage_track_across_phases_and_reset() {
     assert_eq!(game_state.fight_strike, 0);
     assert_eq!(game_state.fight_non_strike, 0);
 }
+
+#[test]
+fn gilgamesh_phase_three_death_heartbeats_duplicate_invalid_and_ending_fade() {
+    let mut game_state = GameState::default();
+    feed_at(
+        &mut game_state,
+        "18:00:00",
+        "ECLIPTICA - now in stage: Stage_Gilgamesh on phase: 1.0 as class: Spellhammer",
+    );
+    feed_at(
+        &mut game_state,
+        "18:01:00",
+        "ECLIPTICA - now fighting boss: GilgameshPhase3(Clone) on phase: 1.0",
+    );
+    let death_start = feed_at(&mut game_state, "18:10:00", "fading out music 1");
+    feed_at(
+        &mut game_state,
+        "18:10:00",
+        "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True",
+    );
+    for step in 1u64..=21 {
+        let secs = step * 3;
+        let clock = format!("18:{:02}:{:02}", 10 + secs / 60, secs % 60);
+        feed_at(&mut game_state, &clock, "fading out music 4");
+        assert!(game_state.is_boss_death_cutscene());
+    }
+    feed_at(&mut game_state, "18:11:10", "fading out music 6");
+    assert!(game_state.is_boss_death_cutscene_at(death_start + 76));
+
+    feed_at(
+        &mut game_state,
+        "18:11:16",
+        "Boss GilgameshPhase3(Clone) dead, personal damage dealt: ",
+    );
+    feed_at(&mut game_state, "18:11:16", "STRIKE DMG: 42000");
+    feed_at(&mut game_state, "18:11:16", "NON-STRIKE DMG: 500");
+    assert!(!game_state.is_boss_death_cutscene());
+    assert!(game_state.boss.is_none());
+
+    feed_at(
+        &mut game_state,
+        "18:11:17",
+        "Boss GilgameshPhase3 INVALID! REINITIALIZING!! dead, personal damage dealt: ",
+    );
+    feed_at(&mut game_state, "18:11:17", "STRIKE DMG: 0");
+    feed_at(&mut game_state, "18:11:17", "NON-STRIKE DMG: 0");
+    assert_eq!(
+        game_state.last_kill.as_ref().map(|kill| (
+            kill.boss.as_str(),
+            kill.strike,
+            kill.non_strike
+        )),
+        Some(("GilgameshPhase3", 42000, 500))
+    );
+
+    let ending_fade = feed_at(&mut game_state, "18:11:20", "fading out music 5");
+    assert!(game_state.is_ending_fading_out_at(ending_fade));
+    assert!(game_state.is_ending_fading_out_at(ending_fade + 15));
+    assert!(!game_state.is_ending_fading_out_at(ending_fade + 16));
+
+    feed_at(&mut game_state, "18:11:27", LOBBY);
+    assert!(!game_state.is_ending_fading_out_at(ending_fade + 7));
+}
