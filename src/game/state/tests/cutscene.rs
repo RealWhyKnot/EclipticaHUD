@@ -1,8 +1,21 @@
 use super::{DEAD, GameState, HALL, Mode, feed_at};
 use crate::game::state::{BossCutscene, IntroLock};
 
-const IMMOBILE_TRUE: &str = "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True";
-const IMMOBILE_FALSE: &str = "[VRCVrIkController] [IK Debug Log] Immobile status changed to: False";
+pub(super) const IMMOBILE_TRUE: &str =
+    "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True";
+pub(super) const IMMOBILE_FALSE: &str =
+    "[VRCVrIkController] [IK Debug Log] Immobile status changed to: False";
+
+pub(super) fn start_fight(boss: &str) -> GameState {
+    let mut game_state = GameState::default();
+    feed_at(&mut game_state, "09:10:00", HALL);
+    feed_at(
+        &mut game_state,
+        "09:10:10",
+        &format!("ECLIPTICA - now fighting boss: {boss}(Clone) on phase: 0.6"),
+    );
+    game_state
+}
 
 #[test]
 fn immobile_lines_are_never_kept_even_after_death() {
@@ -89,8 +102,8 @@ fn boss_cutscene_intro_and_death_transitions() {
             lock: IntroLock::Confirmed,
         }
     );
-    assert!(game_state.is_boss_intro_at(spawn + 150));
-    assert!(!game_state.is_boss_intro_at(spawn + 151));
+    assert!(game_state.is_boss_intro_at(spawn + 260));
+    assert!(!game_state.is_boss_intro_at(spawn + 261));
 
     feed_at(&mut game_state, "09:11:20", IMMOBILE_FALSE);
     assert_eq!(game_state.music_cues.boss_cutscene, BossCutscene::None);
@@ -217,31 +230,42 @@ fn start_boss_cutscene_locks_when_already_immobile() {
 }
 
 #[test]
-fn boss_death_cutscene_times_out_and_clears_on_damage() {
-    let mut game_state = GameState::default();
-    feed_at(&mut game_state, "09:10:00", HALL);
-    feed_at(
-        &mut game_state,
-        "09:10:10",
-        "ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4",
-    );
-    let fade_at = feed_at(&mut game_state, "09:11:00", "fading out music 1");
-    assert!(game_state.is_boss_death_cutscene());
-    assert!(game_state.is_boss_death_cutscene_at(fade_at + 30));
-    assert!(!game_state.is_boss_death_cutscene_at(fade_at + 31));
+fn boss_death_survives_lingering_damage_covers_grouch_and_wipes() {
+    let mut grouch = start_fight("GoldenGrouch");
+    let fade_at = feed_at(&mut grouch, "09:11:00", "fading out music 1");
+    assert!(grouch.is_boss_death_cutscene_at(fade_at + 54));
+    assert!(grouch.is_boss_death_cutscene_at(fade_at + 65));
+    assert!(!grouch.is_boss_death_cutscene_at(fade_at + 66));
 
-    feed_at(&mut game_state, "09:11:05", "Dealing 50 STRIKE damage");
-    assert!(!game_state.is_boss_death_cutscene());
-    assert_eq!(game_state.music_cues.boss_cutscene, BossCutscene::None);
-
-    feed_at(&mut game_state, "09:11:10", "fading out music 1");
-    assert!(game_state.is_boss_death_cutscene());
+    feed_at(&mut grouch, "09:11:05", "Dealing 50 STRIKE damage");
     feed_at(
-        &mut game_state,
-        "09:11:12",
-        "damage has been taken: 80, from source: (Corus) hit",
+        &mut grouch,
+        "09:11:06",
+        "damage has been taken: 80, from source: (GoldenGrouch) hit",
     );
-    assert!(!game_state.is_boss_death_cutscene());
+    assert!(grouch.is_boss_death_cutscene());
+    feed_at(&mut grouch, "09:11:07", IMMOBILE_TRUE);
+    feed_at(&mut grouch, "09:11:50", IMMOBILE_FALSE);
+    assert!(grouch.is_boss_death_cutscene_at(fade_at + 150));
+    assert!(!grouch.is_boss_death_cutscene_at(fade_at + 151));
+
+    let mut wipe = start_fight("Corus");
+    let wipe_fade = feed_at(&mut wipe, "09:21:00", "fading out music 6");
+    assert_eq!(
+        wipe.music_cues.boss_cutscene,
+        BossCutscene::Death {
+            since: wipe_fade,
+            is_locked: false,
+        }
+    );
+    assert!(wipe.is_boss_death_cutscene_at(wipe_fade + 6));
+    feed_at(
+        &mut wipe,
+        "09:21:06",
+        "Boss Corus dead, personal damage dealt: ",
+    );
+    feed_at(&mut wipe, "09:21:06", "ECLIPTICA - now in lobby");
+    assert!(!wipe.is_boss_death_cutscene());
 }
 
 #[test]

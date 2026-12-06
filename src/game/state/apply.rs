@@ -1,6 +1,6 @@
 use super::{GameState, Mode, SessionOrigin, TOKEN_ALERT_SECS, WorldMetaTiming};
 use crate::game::event::Event;
-use crate::game::names::is_player_summon;
+use crate::game::names::{clean_boss_name, is_player_summon};
 use crate::game::run::{
     BossFight, FightJoin, KillSummary, RunEnd, StageStats, TakenEntry, base_name, is_final_phase,
     is_next_phase, phase_number, tally,
@@ -201,20 +201,21 @@ impl GameState {
     }
 
     fn boss_dead(&mut self, timestamp: u64, name: &str) {
+        let clean_name = clean_boss_name(name);
         if let Some(pending) = self.pending_kill.take() {
             self.record_kill(pending);
         }
         self.pending_kill = Some(KillSummary {
             timestamp,
-            boss: name.to_string(),
+            boss: clean_name.to_string(),
             strike: 0,
             non_strike: 0,
         });
-        if self.boss.as_deref() == Some(name) {
+        if self.boss.as_deref() == Some(clean_name) {
             self.boss = None;
             self.target = None;
             self.reset_music_cues();
-            if let Some(fight) = self.open_fight().filter(|fight| fight.name == name) {
+            if let Some(fight) = self.open_fight().filter(|fight| fight.name == clean_name) {
                 fight.end_timestamp = Some(timestamp);
             }
         }
@@ -222,7 +223,7 @@ impl GameState {
 
     fn dealt(&mut self, timestamp: u64, amount: u64, is_strike: bool) {
         self.hits.push_back((timestamp, amount));
-        self.clear_boss_intro();
+        self.clear_boss_intro(timestamp);
         if self.boss.is_some() {
             let hit = crate::numeric::to_u32(amount);
             self.fight_damage += amount;
@@ -252,7 +253,7 @@ impl GameState {
             return;
         }
         self.taken_hits.push_back((timestamp, amount));
-        self.clear_boss_intro();
+        self.clear_boss_intro(timestamp);
         if self.is_pre_boss() {
             let stats = &mut self.stage_stats;
             stats.taken += amount;

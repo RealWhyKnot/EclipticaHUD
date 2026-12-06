@@ -26,6 +26,7 @@ pub(crate) struct Tick {
 }
 
 const VRC_CHECK_SECS: u64 = 2;
+const LIVE_MUSIC_POLL_MS: u32 = 150;
 
 impl App {
     pub(super) fn now(&self) -> u64 {
@@ -33,6 +34,17 @@ impl App {
             self.last_timestamp + self.last_timestamp_at.elapsed().as_secs()
         } else {
             self.last_timestamp
+        }
+    }
+
+    pub(super) fn now_ms(&self) -> u64 {
+        let base_ms = self.last_timestamp.saturating_mul(1000);
+        if self.environment() == Environment::InWorld {
+            let elapsed_ms =
+                u64::try_from(self.last_timestamp_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+            base_ms.saturating_add(elapsed_ms)
+        } else {
+            base_ms
         }
     }
 
@@ -193,6 +205,7 @@ impl App {
         }
         let environment = self.environment();
         let frame = self.build_frame(environment);
+        self.last_rendered_now = frame.now;
         self.renderer.draw_main(&self.game_state, &frame);
         self.render_vr(environment, frame);
     }
@@ -228,7 +241,9 @@ impl App {
             || has_sync_changed
             || self.game_state.has_changed
             || is_animating
-            || (environment == Environment::InWorld && self.game_state.live_run().is_some())
+            || (environment == Environment::InWorld
+                && self.game_state.live_run().is_some()
+                && (!self.flags.has(Flag::Music) || now != self.last_rendered_now))
             || have_services_changed
             || has_music_changed
             || has_environment_changed
@@ -263,6 +278,8 @@ impl App {
         }
         let want: u32 = if is_animating || is_log_animating || is_party_animating {
             ANIMATION_MS
+        } else if environment == Environment::InWorld && self.flags.has(Flag::Music) {
+            LIVE_MUSIC_POLL_MS
         } else {
             1000
         };

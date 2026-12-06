@@ -36,6 +36,24 @@ fn assert_hit_elements_in_bounds(renderer: &Renderer, label: &str) {
     assert!(visible_count > 0, "{label}: no visible hit elements");
 }
 
+fn assert_music_strip_visible(renderer: &Renderer, label: &str) {
+    let viewport = viewport_rect(renderer);
+    let strip = selector_rect(renderer, ".music-strip").expect("music strip");
+    let footer = selector_rect(renderer, ".footer").expect("footer");
+    assert!(
+        strip.width() > 0.5 && strip.height() >= 30.0,
+        "{label}: .music-strip collapsed {strip:?}"
+    );
+    assert!(
+        strip.inside(viewport),
+        "{label}: .music-strip {strip:?} outside {viewport:?}"
+    );
+    assert!(
+        strip.bottom <= footer.top + 0.5,
+        "{label}: .music-strip {strip:?} overlaps .footer {footer:?}"
+    );
+}
+
 fn populated_log_state() -> GameState {
     let mut game_state = GameState::default();
     for index in 0..35 {
@@ -146,10 +164,16 @@ fn main_hud_responsive_states_stay_in_bounds() {
         music_track: Some("Okh-AFhiMaY"),
         ..frame()
     };
-    for (width, height, tag) in [(300, 520, "main-narrow-music"), (360, 680, "main-music")] {
+    for (width, height, tag) in [
+        (300, 520, "main-narrow-music"),
+        (360, 580, "main-compact-music"),
+        (360, 680, "main-music"),
+        (560, 680, "main-wide-music"),
+    ] {
         let mut music = Renderer::new(96, width, height);
         music.draw_main(&game_state, &music_frame);
         assert_hit_elements_in_bounds(&music, tag);
+        assert_music_strip_visible(&music, tag);
     }
 
     let mut wide = Renderer::new(96, 600, 760);
@@ -220,6 +244,21 @@ fn main_splits_and_prompts_stay_in_bounds() {
         let mut renderer = Renderer::new(96, width, height);
         renderer.draw_main(&caught, &splits_frame);
         assert_hit_elements_in_bounds(&renderer, tag);
+    }
+
+    let splits_music_frame = Frame {
+        flags: splits_frame.flags.with(Flag::Music, true),
+        music_track: Some("Okh-AFhiMaY"),
+        ..splits_frame
+    };
+    for (width, height, tag) in [
+        (300, 520, "splits-narrow-music"),
+        (360, 680, "splits-default-music"),
+    ] {
+        let mut renderer = Renderer::new(96, width, height);
+        renderer.draw_main(&caught, &splits_music_frame);
+        assert_hit_elements_in_bounds(&renderer, tag);
+        assert_music_strip_visible(&renderer, tag);
     }
 
     let mut prompt_renderer = Renderer::new(96, 360, 640);

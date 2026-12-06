@@ -1,6 +1,7 @@
 mod boss;
 mod catchup;
 mod cutscene;
+mod cutscene_phases;
 mod deaths;
 mod enemies;
 mod kills;

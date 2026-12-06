@@ -279,6 +279,13 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
         },
     ),
     (
+        "fmuyHQHXlxA",
+        TrackInfo {
+            title: "God-Shattering Star (Rain)",
+            artist: "Takeru Kanazaki",
+        },
+    ),
+    (
         "eICijnr1k_I",
         TrackInfo {
             title: "Devil Trigger",
@@ -461,10 +468,10 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
         },
     ),
     (
-        "T928kJvqTlo",
+        "RycVMzNnt0c",
         TrackInfo {
-            title: "The Only Thing I Know For Real",
-            artist: "Jamie Christopherson",
+            title: "Bipolar Nightmare",
+            artist: "Keigo Hoashi",
         },
     ),
     (
@@ -531,10 +538,10 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
         },
     ),
     (
-        "SYUHaf0BxFo",
+        "xRHVX2A8L5s",
         TrackInfo {
-            title: "The Stains of Time",
-            artist: "Jamie Christopherson",
+            title: "eScape",
+            artist: "Masayoshi Soken",
         },
     ),
 ];

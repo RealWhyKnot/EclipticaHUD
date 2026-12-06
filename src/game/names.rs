@@ -23,11 +23,14 @@ pub(crate) fn is_player_summon(name: &str) -> bool {
     })
 }
 
-pub(crate) fn has_next_phase(raw_name: &str) -> bool {
+pub(crate) fn clean_boss_name(raw_name: &str) -> &str {
     let name = raw_name.trim();
-    let name = name.strip_suffix("(Clone)").unwrap_or(name).trim_end();
+    name.strip_suffix("(Clone)").unwrap_or(name).trim_end()
+}
+
+pub(crate) fn has_next_phase(raw_name: &str) -> bool {
     matches!(
-        name,
+        clean_boss_name(raw_name),
         "Yuki"
             | "Corus"
             | "ConeHead"
@@ -43,6 +46,21 @@ pub(crate) fn has_next_phase(raw_name: &str) -> bool {
             | "GilgameshPhase2"
             | "JimBringer"
             | "JimBringerPhase2"
+    )
+}
+
+pub(crate) fn midfight_subphase_min_immobile_secs(raw_name: &str) -> Option<u64> {
+    match clean_boss_name(raw_name) {
+        "Oone" => Some(10),
+        "M41D" | "Pandora" | "OnyxPilot" => Some(5),
+        _ => None,
+    }
+}
+
+pub(crate) fn has_subphase_track(raw_name: &str) -> bool {
+    matches!(
+        clean_boss_name(raw_name),
+        "Oone" | "M41D" | "Pandora" | "OnyxPilot" | "GilgameshPhase3"
     )
 }
 
@@ -127,8 +145,7 @@ fn known_boss(id: &str) -> Option<&'static str> {
 }
 
 fn boss_id(internal: &str) -> &str {
-    let id = internal.trim();
-    base_name(id.strip_suffix("(Clone)").unwrap_or(id).trim_end())
+    base_name(clean_boss_name(internal))
 }
 
 fn readable(id: &str) -> String {
@@ -364,6 +381,37 @@ mod tests {
             "",
         ] {
             assert!(!has_next_phase(boss), "{boss}");
+        }
+    }
+
+    #[test]
+    fn subphase_boss_helpers() {
+        assert_eq!(midfight_subphase_min_immobile_secs("Oone"), Some(10));
+        assert_eq!(midfight_subphase_min_immobile_secs("Oone(Clone)"), Some(10));
+        assert_eq!(midfight_subphase_min_immobile_secs("M41D"), Some(5));
+        assert_eq!(midfight_subphase_min_immobile_secs("Pandora"), Some(5));
+        assert_eq!(midfight_subphase_min_immobile_secs("OnyxPilot"), Some(5));
+        assert_eq!(
+            midfight_subphase_min_immobile_secs("OnyxPilot(Clone)"),
+            Some(5)
+        );
+        assert_eq!(midfight_subphase_min_immobile_secs("ConeHead"), None);
+        assert_eq!(midfight_subphase_min_immobile_secs("GilgameshPhase3"), None);
+
+        for boss in [
+            "Oone",
+            "Oone(Clone)",
+            "M41D",
+            "Pandora",
+            "OnyxPilot",
+            "OnyxPilot(Clone)",
+            "GilgameshPhase3",
+            "GilgameshPhase3(Clone)",
+        ] {
+            assert!(has_subphase_track(boss), "{boss}");
+        }
+        for boss in ["Gilgamesh", "GilgameshPhase2", "Corus", "QueenVolt", ""] {
+            assert!(!has_subphase_track(boss), "{boss}");
         }
     }
 }

@@ -4,6 +4,27 @@ use std::sync::Arc;
 
 const MAX_VOICES: usize = 3;
 const GAIN_STEP: f32 = 1.0 / 2400.0;
+const AUDIBLE_LEVEL: f32 = 0.05;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FadeCurve {
+    Swell,
+    EqualPower,
+}
+
+impl FadeCurve {
+    fn amplitude(self, level: f32) -> f32 {
+        match self {
+            FadeCurve::Swell => 0.5 - 0.5 * (level * std::f32::consts::PI).cos(),
+            FadeCurve::EqualPower => (level * std::f32::consts::FRAC_PI_2).sin(),
+        }
+    }
+}
+
+struct RenderOutcome {
+    has_played: bool,
+    signaled_early: bool,
+}
 
 struct Voice {
     track: Track,
@@ -11,12 +32,20 @@ struct Voice {
     position: usize,
     level: f32,
     step: f32,
+    curve: FadeCurve,
+    early_finish_frames: usize,
+    has_signaled_finish: bool,
     is_failed: bool,
     is_finished: bool,
 }
 
 impl Voice {
     fn ramp(&mut self, is_rising: bool, fade_ms: u32) {
+        if !is_rising && self.curve == FadeCurve::Swell {
+            let current_amplitude = self.curve.amplitude(self.level).clamp(0.0, 1.0);
+            self.level = current_amplitude.asin() / std::f32::consts::FRAC_PI_2;
+            self.curve = FadeCurve::EqualPower;
+        }
         let frames =
             crate::numeric::to_f32(u64::from(fade_ms) * u64::from(super::pcm::RATE_HZ) / 1000)
                 .max(1.0);
@@ -31,30 +60,52 @@ impl Voice {
         self.is_failed || self.is_finished || (self.step < 0.0 && self.level <= 0.0)
     }
 
-    fn render(&mut self, mix: &mut [f32]) -> bool {
+    fn render(&mut self, mix: &mut [f32]) -> RenderOutcome {
         let body = self.clip.read();
         if body.fill() == Fill::Failed {
             self.is_failed = true;
-            return false;
+            return RenderOutcome {
+                has_played: false,
+                signaled_early: false,
+            };
         }
+        let tail_reserve = body
+            .loop_crossfade_frames()
+            .saturating_add(self.early_finish_frames);
+        let early_trigger = (!self.has_signaled_finish
+            && self.early_finish_frames > 0
+            && body.fill() == Fill::Done
+            && body.frames() > tail_reserve)
+            .then(|| body.frames() - tail_reserve);
         let mut has_played = false;
+        let mut signaled_early = false;
         for slot in mix.as_chunks_mut::<CHANNELS>().0 {
-            let Some((samples, next)) = body.frame(self.position) else {
+            let current = self.position;
+            let Some((samples, next)) = body.frame(current) else {
                 break;
             };
             self.level = (self.level + self.step).clamp(0.0, 1.0);
-            let amplitude = (self.level * std::f32::consts::FRAC_PI_2).sin();
+            let amplitude = self.curve.amplitude(self.level);
             for (value, sample) in slot.iter_mut().zip(samples) {
                 *value += f32::from(sample) * amplitude;
             }
             self.position = next;
             has_played = true;
+            if let Some(trigger) = early_trigger
+                && !signaled_early
+                && (current >= trigger || next >= trigger)
+            {
+                signaled_early = true;
+            }
         }
         if !body.is_looping() && body.fill() == Fill::Done && self.position >= body.frames() {
             self.is_finished = true;
         }
         drop(body);
-        has_played
+        RenderOutcome {
+            has_played,
+            signaled_early,
+        }
     }
 }
 
@@ -77,7 +128,11 @@ impl Mixer {
             return false;
         }
         for voice in &mut self.voices {
-            voice.ramp(voice.track == track, fade_ms);
+            let is_resumed = voice.track == track;
+            voice.ramp(is_resumed, fade_ms);
+            if is_resumed {
+                voice.has_signaled_finish = false;
+            }
         }
         true
     }
@@ -96,6 +151,10 @@ impl Mixer {
         if self.resume(track, fade_ms) {
             return;
         }
+        let has_audible_voice = self
+            .voices
+            .iter()
+            .any(|voice| !voice.is_done() && voice.level > AUDIBLE_LEVEL);
         self.fade_all(fade_ms);
         if self.voices.len() >= MAX_VOICES
             && let Some(quietest) = self
@@ -107,17 +166,36 @@ impl Mixer {
         {
             self.voices.swap_remove(quietest);
         }
+        let curve = if has_audible_voice {
+            FadeCurve::EqualPower
+        } else {
+            FadeCurve::Swell
+        };
         let mut voice = Voice {
             track,
             clip,
             position: 0,
             level: 0.0,
             step: 0.0,
+            curve,
+            early_finish_frames: 0,
+            has_signaled_finish: false,
             is_failed: false,
             is_finished: false,
         };
         voice.ramp(true, fade_ms);
         self.voices.push(voice);
+    }
+
+    pub(crate) fn set_early_finish(&mut self, track: Track, lead_ms: u32) {
+        let lead_frames =
+            crate::numeric::to_usize(u64::from(lead_ms) * u64::from(super::pcm::RATE_HZ) / 1000);
+        for voice in &mut self.voices {
+            if voice.track == track && voice.step >= 0.0 && !voice.is_failed && !voice.is_finished {
+                voice.early_finish_frames = lead_frames;
+                voice.has_signaled_finish = false;
+            }
+        }
     }
 
     pub(crate) fn fade_all(&mut self, fade_ms: u32) {
@@ -152,8 +230,13 @@ impl Mixer {
         self.mix.resize(out.len(), 0.0);
         let mut finished = None;
         for voice in &mut self.voices {
-            self.has_played |= voice.render(&mut self.mix);
-            if (voice.is_finished || voice.is_failed) && voice.step >= 0.0 {
+            let outcome = voice.render(&mut self.mix);
+            self.has_played |= outcome.has_played;
+            let should_signal = outcome.signaled_early
+                || voice.is_finished
+                || (!voice.track.is_looping && voice.is_failed);
+            if should_signal && voice.step >= 0.0 && !voice.has_signaled_finish {
+                voice.has_signaled_finish = true;
                 finished = Some(voice.track);
             }
         }
@@ -390,5 +473,87 @@ mod tests {
         fading_clip.fail();
         assert_eq!(mixer.render(&mut out), None);
         assert!(mixer.is_silent());
+    }
+
+    #[test]
+    fn fade_in_from_silence_uses_hann_swell_curve_and_crossfade_uses_equal_power() {
+        let constant_samples = vec![10_000i16; 48_000 * CHANNELS];
+        let clip_one = Arc::new(Clip::default());
+        clip_one.set_trim_start(false);
+        clip_one.append(&constant_samples);
+        assert!(clip_one.finish_at(0, false, super::super::pcm::Playback::Loop));
+
+        let clip_two = Arc::new(Clip::default());
+        clip_two.set_trim_start(false);
+        clip_two.append(&constant_samples);
+        assert!(clip_two.finish_at(0, false, super::super::pcm::Playback::Loop));
+
+        let mut mixer = full_volume();
+        mixer.play(test_track("a"), clip_one, 100);
+        assert_eq!(mixer.voices[0].curve, FadeCurve::Swell);
+
+        let quarter = rendered(&mut mixer, 1_200);
+        let swell_sample = quarter[quarter.len() - 1];
+        let expected_swell = to_sample(10_000.0 * FadeCurve::Swell.amplitude(0.25));
+        let equal_power_quarter = to_sample(10_000.0 * FadeCurve::EqualPower.amplitude(0.25));
+        assert!((swell_sample - expected_swell).abs() <= 5);
+        assert!(swell_sample < equal_power_quarter / 2);
+
+        rendered(&mut mixer, 3_600);
+        assert!((mixer.voices[0].level - 1.0).abs() < 1e-4);
+
+        mixer.play(test_track("b"), clip_two, 100);
+        assert_eq!(mixer.voices[0].curve, FadeCurve::EqualPower);
+        assert_eq!(mixer.voices[1].curve, FadeCurve::EqualPower);
+
+        let mid = rendered(&mut mixer, 2_400);
+        let mid_sample = mid[mid.len() - 1];
+        let expected_mid = to_sample(20_000.0 * std::f32::consts::FRAC_1_SQRT_2);
+        assert!((mid_sample - expected_mid).abs() <= 10);
+    }
+
+    #[test]
+    fn early_finish_signals_once_before_eof_for_one_shot_and_loop_clips() {
+        let one_shot_track = Track::one_shot("6lCwwTUl2d0", 0, 500);
+        let one_shot_clip = Arc::new(Clip::default());
+        one_shot_clip.set_trim_start(false);
+        one_shot_clip.append(&ramp(24_000));
+        assert!(one_shot_clip.finish_at(0, false, super::super::pcm::Playback::OneShot));
+
+        let mut mixer = full_volume();
+        mixer.play(one_shot_track, one_shot_clip, 0);
+        mixer.set_early_finish(one_shot_track, 100);
+
+        let mut head = vec![0i16; 18_000 * CHANNELS];
+        assert_eq!(mixer.render(&mut head), None);
+        assert!(!mixer.is_silent());
+
+        let mut trigger_window = vec![0i16; 2_000 * CHANNELS];
+        assert_eq!(mixer.render(&mut trigger_window), Some(one_shot_track));
+        assert!(!mixer.is_silent());
+
+        let mut tail = vec![0i16; 2_000 * CHANNELS];
+        assert_eq!(mixer.render(&mut tail), None);
+        assert!(!mixer.is_silent());
+
+        let mut end = vec![0i16; 3_000 * CHANNELS];
+        assert_eq!(mixer.render(&mut end), None);
+        assert!(mixer.is_silent());
+
+        let loop_track = test_track("pool_a");
+        let loop_clip = ramp_clip(24_000);
+        assert_eq!(loop_clip.read().loop_crossfade_frames(), 6_000);
+        mixer.play(loop_track, loop_clip, 0);
+        mixer.set_early_finish(loop_track, 100);
+
+        let mut loop_head = vec![0i16; 12_000 * CHANNELS];
+        assert_eq!(mixer.render(&mut loop_head), None);
+        assert_eq!(mixer.render(&mut trigger_window), Some(loop_track));
+        assert!(mixer.voices[0].position < 24_000 - 6_000);
+        assert!(!mixer.is_silent());
+
+        let mut second_pass = vec![0i16; 30_000 * CHANNELS];
+        assert_eq!(mixer.render(&mut second_pass), None);
+        assert!(!mixer.is_silent());
     }
 }

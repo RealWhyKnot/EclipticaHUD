@@ -272,4 +272,33 @@ mod tests {
             assert!(to_physical(out_h, scaled) <= work_px);
         }
     }
+
+    #[test]
+    fn tight_work_area_with_music_fits_without_clipping() {
+        let bounds = main_size_bounds(true);
+        let default_size = (
+            crate::hud::render::LOGICAL_WIDTH,
+            crate::hud::render::main_logical_height(true),
+        );
+        for (dpi, work) in [
+            (96_u32, (1280_i32, 680_i32)),
+            (144, (1280, 680)),
+            (144, (1366, 728)),
+            (168, (1920, 1040)),
+        ] {
+            let scale = crate::hud::app::fit_scale(dpi, default_size, work);
+            let factor = effective_scale(dpi, scale);
+            let ((min_w, min_h), (max_w, max_h)) = physical_bounds(bounds, dpi, scale, work);
+            assert!(min_w <= max_w && min_h <= max_h);
+            assert!(max_w <= work.0 && max_h <= work.1);
+
+            let (out_min_w, out_min_h) = logical_from_physical(min_w, min_h, dpi, scale, bounds);
+            assert!(to_physical(out_min_w, factor) <= work.0);
+            assert!(to_physical(out_min_h, factor) <= work.1);
+
+            let (out_max_w, out_max_h) = logical_from_physical(max_w, max_h, dpi, scale, bounds);
+            assert!(to_physical(out_max_w, factor) <= max_w);
+            assert!(to_physical(out_max_h, factor) <= work.1);
+        }
+    }
 }

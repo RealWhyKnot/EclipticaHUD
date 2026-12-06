@@ -89,6 +89,7 @@ struct SessionVt {
 
 pub(super) enum Command {
     Want(Cue),
+    FollowUp(Track, Track),
     Gain(f32),
     Loaded(Track, Arc<Clip>),
     Failed(Track),
@@ -303,8 +304,16 @@ impl Output {
         self.pending_follow_up = follow_up.map(|next_track| (id, next_track));
         if self.mixer.resume(id, fade_ms) {
             self.set_pending(None, status);
+            status.set_track_failing(false);
+            self.mixer.set_early_finish(
+                id,
+                if follow_up.is_some() {
+                    super::director::POOL_CROSSFADE_MS
+                } else {
+                    0
+                },
+            );
         } else {
-            self.mixer.fade_all(fade_ms);
             self.set_pending(Some((id, fade_ms)), status);
             let _ = library.send(Job::Need(id));
         }
@@ -321,7 +330,7 @@ impl Output {
             status.set_follow_up_track(Some(next_track));
             self.start_track(
                 next_track,
-                super::director::FADE_IN_MS,
+                super::director::POOL_CROSSFADE_MS,
                 None,
                 library,
                 status,
@@ -332,6 +341,18 @@ impl Output {
     fn handle(&mut self, command: Command, library: &Sender<Job>, status: &Status) {
         match command {
             Command::Gain(gain) => self.mixer.set_gain(gain),
+            Command::FollowUp(current, next) => {
+                if self.mixer.is_active(current)
+                    || self.pending.is_some_and(|(track, _)| track == current)
+                {
+                    self.pending_follow_up = Some((current, next));
+                    if self.mixer.is_active(current) {
+                        self.mixer
+                            .set_early_finish(current, super::director::POOL_CROSSFADE_MS);
+                    }
+                    let _ = library.send(Job::Warm(next));
+                }
+            }
             Command::Want(cue) => {
                 status.set_track_failing(false);
                 status.set_failed_track(None);
@@ -358,26 +379,34 @@ impl Output {
             Command::Loaded(id, clip) => {
                 if let Some((want, fade_ms)) = self.pending.filter(|pending| pending.0 == id) {
                     self.set_pending(None, status);
-                    self.mixer
-                        .play(want, clip, fade_ms.max(super::director::FADE_IN_MS));
+                    self.mixer.play(want, clip, fade_ms);
+                    if self
+                        .pending_follow_up
+                        .is_some_and(|(expected, _)| expected == want)
+                    {
+                        self.mixer
+                            .set_early_finish(want, super::director::POOL_CROSSFADE_MS);
+                    }
                     status.set_track_failing(false);
                     status.set_failed_track(None);
                 }
             }
             Command::Failed(track) => {
-                let is_chaining = self
-                    .pending_follow_up
-                    .is_some_and(|(expected, _)| expected == track);
-                if self.pending.is_some_and(|pending| pending.0 == track) {
+                let is_pending = self.pending.is_some_and(|pending| pending.0 == track);
+                let is_active = self.mixer.is_active(track);
+                let is_chaining = !track.is_looping
+                    && self
+                        .pending_follow_up
+                        .is_some_and(|(expected, _)| expected == track);
+                if is_pending {
                     self.set_pending(None, status);
+                }
+                if is_pending || is_active {
                     status.set_track_failing(true);
                     if !is_chaining {
+                        self.pending_follow_up = None;
                         status.set_failed_track(Some(track));
-                    }
-                } else if self.mixer.is_active(track) {
-                    status.set_track_failing(true);
-                    if !is_chaining {
-                        status.set_failed_track(Some(track));
+                        self.mixer.fade_all(super::director::LEAVE_FADE_MS);
                     }
                 }
                 if is_chaining {
@@ -758,5 +787,122 @@ mod tests {
         assert!(status.is_track_failing());
         assert_eq!(status.take_failed_track_id(), Some("M3S5hhvpDDg"));
         assert_eq!(status.take_failed_track_id(), None);
+    }
+
+    #[test]
+    fn zero_dead_air_crossfade_keeps_outgoing_active_until_loaded_and_fades_on_failure() {
+        let (library, jobs) = channel();
+        let status = Status::default();
+        let mut output = offline();
+        let first = Track::from("so2jp2gtVnk");
+        let second = Track::from("M3S5hhvpDDg");
+        let third = Track::from("0-jvmh_lMXI");
+
+        output.handle(
+            want(Some(first), super::super::director::FADE_IN_MS, None),
+            &library,
+            &status,
+        );
+        output.handle(Command::Loaded(first, clip()), &library, &status);
+        let _ = jobs.try_iter().count();
+        assert!(output.mixer.is_active(first));
+
+        output.handle(
+            want(Some(second), super::super::director::CROSSFADE_MS, None),
+            &library,
+            &status,
+        );
+        assert!(output.mixer.is_active(first));
+        assert!(status.is_loading());
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == second));
+
+        output.handle(Command::Loaded(second, clip()), &library, &status);
+        assert!(!status.is_loading());
+        assert!(!output.mixer.is_active(first));
+        assert!(output.mixer.is_active(second));
+        assert_eq!(output.mixer.playing(), Some(second));
+
+        output.handle(
+            want(Some(third), super::super::director::CROSSFADE_MS, None),
+            &library,
+            &status,
+        );
+        assert!(output.mixer.is_active(second));
+        output.handle(Command::Failed(third), &library, &status);
+        assert!(!output.mixer.is_active(second));
+        assert!(status.is_track_failing());
+    }
+
+    #[test]
+    fn follow_up_command_warms_next_track_and_triggers_early_crossfade() {
+        let (library, jobs) = channel();
+        let status = Status::default();
+        let mut output = offline();
+        let first = Track::from("so2jp2gtVnk");
+        let second = Track::from("M3S5hhvpDDg");
+
+        let long_clip = Arc::new(Clip::new(&vec![2000; 240_000 * CHANNELS]).expect("5s loud clip"));
+        output.handle(
+            want(Some(first), super::super::director::FADE_IN_MS, None),
+            &library,
+            &status,
+        );
+        output.handle(Command::Loaded(first, long_clip), &library, &status);
+        let _ = jobs.try_iter().count();
+
+        output.handle(Command::FollowUp(first, second), &library, &status);
+        assert!(matches!(jobs.try_recv(), Ok(Job::Warm(warm)) if warm == second));
+
+        let mut buffer = vec![0i16; 65_000 * CHANNELS];
+        let finished = output.mixer.render(&mut buffer);
+        assert_eq!(finished, Some(first));
+        assert!(output.mixer.is_active(first));
+
+        output.on_track_finished(first, &library, &status);
+        assert_eq!(status.follow_up_track_id(), Some(second.id));
+        assert!(output.mixer.is_active(first));
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == second));
+
+        output.handle(Command::Loaded(second, clip()), &library, &status);
+        assert_eq!(output.mixer.playing(), Some(second));
+        assert!(!output.mixer.is_active(first));
+    }
+
+    #[test]
+    fn failed_looping_pool_track_with_follow_up_reports_failure_and_fades_stale_audio() {
+        let (library, jobs) = channel();
+        let status = Status::default();
+        let mut output = offline();
+        let stale = Track::from("so2jp2gtVnk");
+        let failed = Track::from("M3S5hhvpDDg");
+        let follow_up = Track::from("0-jvmh_lMXI");
+
+        output.handle(
+            want(Some(stale), super::super::director::FADE_IN_MS, None),
+            &library,
+            &status,
+        );
+        output.handle(Command::Loaded(stale, clip()), &library, &status);
+        let _ = jobs.try_iter().count();
+        assert!(output.mixer.is_active(stale));
+
+        output.handle(
+            want(
+                Some(failed),
+                super::super::director::CROSSFADE_MS,
+                Some(follow_up),
+            ),
+            &library,
+            &status,
+        );
+        let _ = jobs.try_iter().count();
+
+        output.handle(Command::Failed(failed), &library, &status);
+        assert_eq!(status.follow_up_track_id(), None);
+        assert!(output.pending_follow_up.is_none());
+        assert!(status.is_track_failing());
+        assert_eq!(status.take_failed_track_id(), Some(failed.id));
+        assert!(!output.mixer.is_active(stale));
+        assert!(jobs.try_recv().is_err());
     }
 }

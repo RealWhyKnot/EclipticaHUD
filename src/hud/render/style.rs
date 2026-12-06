@@ -260,6 +260,7 @@ body.vr-mode .hud-shell { border-radius: var(--radius-vr); border: 1px solid rgb
     justify-content: center;
     z-index: 30;
 }
+.prompt-overlay.has-music, .hud-shell.has-music .prompt-overlay { bottom: 72px; }
 .prompt-card { width: 100%; max-width: 340px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
 .prompt-actions { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 6px; }
 
@@ -415,6 +416,9 @@ body.vr-mode .hud-shell { border-radius: var(--radius-vr); border: 1px solid rgb
     .attack-row { height: 18px; }
     .settings-overlay { top: 32px; bottom: 28px; padding: 4px var(--gutter); }
     .settings-overlay.has-music, .hud-shell.has-music .settings-overlay { bottom: 68px; }
+    .prompt-overlay { top: 32px; bottom: 28px; padding: 8px var(--gutter); }
+    .prompt-overlay.has-music, .hud-shell.has-music .prompt-overlay { bottom: 68px; }
+    .prompt-card { gap: 6px; }
     .settings-card { gap: 3px; padding: 6px 10px; }
     .setting-row { min-height: 20px; }
     .settings-card .btn-md { height: 20px; }
