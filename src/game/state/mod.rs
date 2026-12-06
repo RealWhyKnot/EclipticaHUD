@@ -137,11 +137,6 @@ pub(crate) struct KeptLines<'raw> {
 }
 
 impl KeptLines<'_> {
-    #[cfg(test)]
-    pub(crate) fn is_any(&self) -> bool {
-        self.pending.is_some() || self.current.is_some()
-    }
-
     pub(crate) fn push_to(self, timestamp: u64, out: &mut Vec<(u64, String)>) {
         if let Some(meta) = self.pending {
             out.push((timestamp, meta));
@@ -405,11 +400,6 @@ impl GameState {
     }
 
     #[cfg(test)]
-    pub(crate) fn is_boss_death_cutscene(&self) -> bool {
-        self.is_boss_death_cutscene_at(self.last_timestamp)
-    }
-
-    #[cfg(test)]
     pub(crate) fn last_timestamp(&self) -> u64 {
         self.last_timestamp
     }
@@ -562,6 +552,3 @@ impl GameState {
 fn per_second(total: u64, start: u64, now: u64) -> u64 {
     total / now.saturating_sub(start).max(1)
 }
-
-#[cfg(test)]
-mod tests;

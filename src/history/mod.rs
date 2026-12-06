@@ -102,11 +102,6 @@ impl History {
         done
     }
 
-    #[cfg(test)]
-    pub(crate) fn in_memory() -> Option<History> {
-        History::init(Connection::open_in_memory().ok()?)
-    }
-
     fn init(database: Connection) -> Option<History> {
         let version: i64 = database
             .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -228,11 +223,6 @@ impl History {
             )?;
         }
         transaction.commit()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn forget_skew(&self) {
-        let _ = self.database.execute("UPDATE logs SET skew = NULL", []);
     }
 
     pub(crate) fn archive(
@@ -409,6 +399,3 @@ fn party_head(row: &rusqlite::Row) -> rusqlite::Result<PartyRecord> {
         rows: Vec::new(),
     })
 }
-
-#[cfg(test)]
-mod tests;

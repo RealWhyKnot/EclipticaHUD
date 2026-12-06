@@ -8,8 +8,6 @@ pub(super) const DANGER: u32 = rgb(0xff, 0x5c, 0x7c);
 pub(super) const AMBER: u32 = rgb(0xff, 0xc8, 0x57);
 pub(super) const GOOD: u32 = rgb(0x57, 0xd9, 0x9a);
 pub(super) const EDGE: u32 = rgb(0x74, 0x74, 0x8f);
-#[cfg(test)]
-pub(super) const CONTROL_HOVER: u32 = rgb(0x3a, 0x3a, 0x52);
 pub(super) const INK_OFF: u32 = rgb(0x55, 0x55, 0x6b);
 
 pub(super) const fn rgb(red: u32, green: u32, blue: u32) -> u32 {
@@ -37,12 +35,3 @@ pub(super) fn mix(start: u32, end: u32, progress: f32) -> u32 {
     };
     channel(0) | channel(8) | channel(16)
 }
-
-#[cfg(test)]
-pub(super) const FONT_TINY: usize = 0;
-#[cfg(test)]
-pub(super) const FONT_BODY: usize = 1;
-#[cfg(test)]
-pub(super) const FONT_LABEL: usize = 2;
-#[cfg(test)]
-pub(super) const FONT_BOSS: usize = 3;

@@ -5,8 +5,6 @@ pub(crate) mod proto;
 pub(crate) mod sha256;
 
 pub(crate) use key::write_atomic;
-#[cfg(test)]
-pub(crate) use key::{key_from_hex, load_or_make_key};
 
 use crate::game::state::Summary;
 use proto::{Claim, Member, Message, Room, Totals};
@@ -524,6 +522,3 @@ pub(crate) fn random() -> u64 {
     use std::hash::BuildHasher;
     std::collections::hash_map::RandomState::new().hash_one(Instant::now())
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

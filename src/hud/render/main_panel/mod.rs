@@ -7,8 +7,6 @@ use super::format::{compact, format_animated, group_digits};
 use super::frame::{Frame, RunSync};
 use super::hit::{Hit, TooltipContext};
 use super::icons::{ICON_CLOSE, ICON_LOG, ICON_PARTY, ICON_PIN, ICON_SETTINGS, ICON_UNPIN};
-#[cfg(test)]
-use super::layout::CONTENT_WIDTH;
 use super::layout::MUSIC_STRIP_EXTRA;
 use super::prompt::{write_update_prompt_html, write_usage_prompt_html};
 use super::theme::{ACCENT, AMBER, BACKGROUND, GOOD, TEXT, ease_out_cubic, interpolate, mix};
@@ -260,8 +258,6 @@ pub(super) fn format_split(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-#[cfg(test)]
-pub(super) const STRIP_WIDTH: i32 = CONTENT_WIDTH - 24;
 const STRIP_GAP: i32 = 4;
 pub(super) const STRIP_MIN: i32 = 26;
 
@@ -279,11 +275,6 @@ pub(super) fn strip_layout_for(
     let slots = crate::numeric::to_i32(shown);
     let slot_width = ((width - STRIP_GAP * (slots - 1)) / slots).min(40);
     (start..(start + shown).min(count), slot_width)
-}
-
-#[cfg(test)]
-pub(super) fn strip_layout(count: usize, current: usize) -> (std::ops::Range<usize>, i32) {
-    strip_layout_for(count, current, STRIP_WIDTH)
 }
 
 pub(super) fn render_main_html(

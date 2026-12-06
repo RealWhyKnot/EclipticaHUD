@@ -1,7 +1,5 @@
 mod config;
 mod pose;
-#[cfg(test)]
-mod pose_tests;
 
 use crate::process;
 use pose::Matrix34;

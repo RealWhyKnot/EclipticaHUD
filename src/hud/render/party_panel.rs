@@ -5,8 +5,6 @@ use super::frame::{DamageMode, PartyPane, PartyView};
 use super::hit::PartyHit;
 use super::icons::{ICON_CLOSE, ICON_NEXT, ICON_PREV};
 use super::layout::PARTY_ROW_HEIGHT;
-#[cfg(test)]
-use super::layout::PARTY_ROWS;
 use super::party_board::{BoardLook, NumberFormat, append_party_row};
 use super::theme::{AMBER, DANGER, DIM, GOOD, mix};
 use crate::game::event::{format_clock, format_date};
@@ -91,11 +89,6 @@ impl PartyPane {
         format!("{}/{}", total - self.page.min(self.pages), total)
     }
 
-    #[cfg(test)]
-    pub(crate) fn tip(&self, hit: PartyHit) -> Cow<'static, str> {
-        self.tip_for(hit, PARTY_ROWS)
-    }
-
     pub(crate) fn tip_for(&self, hit: PartyHit, max_rows: usize) -> Cow<'static, str> {
         match (hit, self.is_enabled, self.is_ready, self.link) {
             (PartyHit::Status, true, true, Link::Full) => {
@@ -148,11 +141,6 @@ impl PartyPane {
             out.push((index, ordered[index]));
         }
         out
-    }
-
-    #[cfg(test)]
-    pub(crate) fn board(&self) -> Vec<BoardRow<'_>> {
-        self.board_for(PARTY_ROWS)
     }
 
     pub(super) fn gap_line(&self) -> Option<String> {

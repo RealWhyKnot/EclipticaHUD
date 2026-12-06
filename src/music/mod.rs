@@ -257,11 +257,6 @@ impl Player {
         true
     }
 
-    #[cfg(test)]
-    pub(crate) fn track(&self) -> Option<&'static str> {
-        self.active_track().map(|track| track.id)
-    }
-
     pub(crate) fn is_failing(&self) -> bool {
         self.is_device_failing() || self.is_track_unavailable()
     }

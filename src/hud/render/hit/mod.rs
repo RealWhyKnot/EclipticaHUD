@@ -286,11 +286,6 @@ impl Renderer {
         self.slider_track("music-slider-track")
     }
 
-    #[cfg(test)]
-    pub(crate) fn hit_test(&self, point_x: i32, point_y: i32) -> Option<Hit> {
-        self.hit_test_where(point_x, point_y, |_| true)
-    }
-
     pub(crate) fn hit_test_where(
         &self,
         point_x: i32,

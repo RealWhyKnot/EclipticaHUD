@@ -70,11 +70,6 @@ impl PartyState {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn pane(&self) -> &PartyPane {
-        &self.pane
-    }
-
     fn elapsed_millis(&self, at: Instant) -> u64 {
         crate::numeric::to_u64(at.saturating_duration_since(self.epoch).as_millis())
     }
@@ -227,17 +222,6 @@ impl App {
             self.party.table.others(),
             self.game_state.should_load_history(),
         )
-    }
-
-    #[cfg(test)]
-    pub(super) fn party_step(
-        &mut self,
-        at: Instant,
-        want: Option<&Want>,
-        poll: Option<Poll>,
-    ) -> bool {
-        let end_totals = self.game_state.take_pending_end_totals();
-        self.party_step_with_end(at, want, poll, end_totals)
     }
 
     pub(super) fn party_step_with_end(

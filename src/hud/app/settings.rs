@@ -165,11 +165,6 @@ impl App {
         has_changed
     }
 
-    #[cfg(test)]
-    pub(crate) fn music_track(&self) -> Option<&'static str> {
-        self.music.track()
-    }
-
     pub(crate) fn music_volume_at(&mut self, left: i32) -> bool {
         self.set_music_volume(volume_at(self.renderer.music_slider(), left))
     }
