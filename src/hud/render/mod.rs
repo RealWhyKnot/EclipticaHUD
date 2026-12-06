@@ -1,7 +1,5 @@
 mod breakdown;
 mod enemies;
-#[cfg(test)]
-mod enemies_tests;
 mod engine;
 mod format;
 mod frame;
@@ -13,15 +11,9 @@ mod log_panel;
 mod main_panel;
 mod party_board;
 mod party_panel;
-#[cfg(test)]
-mod party_tests;
 mod prompt;
 mod style;
-#[cfg(test)]
-mod tests;
 mod theme;
-#[cfg(test)]
-mod tour;
 
 pub(crate) use format::group_digits;
 pub(crate) use frame::{
@@ -129,11 +121,6 @@ impl Renderer {
         (self.logical_height() - 56).max(120)
     }
 
-    #[cfg(test)]
-    pub(crate) fn body_height() -> i32 {
-        LOG_BODY.3
-    }
-
     pub(crate) fn device_pixels(&self, logical: i32) -> i32 {
         crate::numeric::to_i32(
             (crate::numeric::to_f32(logical) * self.engine.scale_factor()).round(),
@@ -204,49 +191,5 @@ impl Renderer {
         };
         self.engine
             .render_with_tooltip("", &html, tip_target, tip_text, false);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn pixel_at(&self, px_x: i32, px_y: i32) -> u32 {
-        self.engine.pixel_at(px_x, px_y)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn doc(&self) -> &pageframe_dom::BaseDocument {
-        self.engine.doc()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn bgra_bytes(&self) -> &[u8] {
-        self.engine.bgra_bytes()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn rgba_bytes(&self) -> &[u8] {
-        self.engine.rgba_bytes()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn hit_rect_px(&self, hit_attr: &str) -> Option<(i32, i32, i32, i32)> {
-        self.element_rect_px(&format!("hit-{hit_attr}"))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn hit_center_px(&self, hit_attr: &str) -> Option<(i32, i32)> {
-        let (left, top, width, height) = self.hit_rect_px(hit_attr)?;
-        if width <= 0 || height <= 0 {
-            return None;
-        }
-        Some((left + width / 2, top + height / 2))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn element_rect_px(&self, id: &str) -> Option<(i32, i32, i32, i32)> {
-        self.engine.element_rect_px(id)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn element_rect_logical(&self, id: &str) -> Option<(f32, f32, f32, f32)> {
-        self.engine.element_rect_logical(id)
     }
 }

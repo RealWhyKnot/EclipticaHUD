@@ -64,30 +64,8 @@ pub(super) fn add(left: Vector3, right: Vector3) -> Vector3 {
     [left[0] + right[0], left[1] + right[1], left[2] + right[2]]
 }
 
-#[cfg(test)]
-pub(super) fn subtract(left: Vector3, right: Vector3) -> Vector3 {
-    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
-}
-
 pub(super) fn scale(vector: Vector3, factor: f32) -> Vector3 {
     [vector[0] * factor, vector[1] * factor, vector[2] * factor]
-}
-
-#[cfg(test)]
-pub(super) fn normalized(vector: Vector3) -> Vector3 {
-    let length = dot(vector, vector).sqrt();
-    if length <= f32::EPSILON {
-        return vector;
-    }
-    scale(vector, 1.0 / length)
-}
-
-#[cfg(test)]
-pub(super) fn angle_degrees(left: Vector3, right: Vector3) -> f32 {
-    dot(normalized(left), normalized(right))
-        .clamp(-1.0, 1.0)
-        .acos()
-        .to_degrees()
 }
 
 pub(super) fn from_axes(
@@ -125,40 +103,6 @@ pub(super) fn multiply(left: &Matrix34, right: &Matrix34) -> Matrix34 {
         }
     }
     out
-}
-
-#[cfg(test)]
-pub(super) fn invert(matrix: &Matrix34) -> Matrix34 {
-    let mut out = [[0.0; 4]; 3];
-    for (row_index, row) in out.iter_mut().enumerate() {
-        for (column_index, cell) in row.iter_mut().take(3).enumerate() {
-            *cell = matrix[column_index][row_index];
-        }
-    }
-    let translation = origin(matrix);
-    for row in &mut out {
-        row[3] = -(row[0] * translation[0] + row[1] * translation[1] + row[2] * translation[2]);
-    }
-    out
-}
-
-#[cfg(test)]
-pub(super) fn point(matrix: &Matrix34, position: Vector3) -> Vector3 {
-    let rotated = transform_direction(matrix, position);
-    [
-        rotated[0] + matrix[0][3],
-        rotated[1] + matrix[1][3],
-        rotated[2] + matrix[2][3],
-    ]
-}
-
-#[cfg(test)]
-pub(super) fn transform_direction(matrix: &Matrix34, vector: Vector3) -> Vector3 {
-    [
-        matrix[0][0] * vector[0] + matrix[0][1] * vector[1] + matrix[0][2] * vector[2],
-        matrix[1][0] * vector[0] + matrix[1][1] * vector[1] + matrix[1][2] * vector[2],
-        matrix[2][0] * vector[0] + matrix[2][1] * vector[1] + matrix[2][2] * vector[2],
-    ]
 }
 
 pub(super) fn component(origin: Vector3, rotation_degrees: Vector3) -> Matrix34 {

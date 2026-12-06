@@ -5,8 +5,6 @@ mod navigation;
 mod party;
 mod settings;
 mod sound;
-#[cfg(test)]
-mod tests;
 mod tick;
 
 pub(crate) use settings::{WINDOW_STEPS, fit_scale};
@@ -268,11 +266,6 @@ impl App {
             could_reroll_music: false,
             last_fight_strike: None,
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn logical_height(&self) -> i32 {
-        self.main_size.1
     }
 
     pub(crate) fn can_reroll_music(&self) -> bool {

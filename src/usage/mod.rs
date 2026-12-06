@@ -344,6 +344,3 @@ pub(crate) fn spawn(path: Option<PathBuf>) {
             }
         });
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,8 +1,6 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-#[cfg(test)]
-use pageframe_dom::BaseDocument;
 use pageframe_dom::{DocumentConfig, LocalName, Namespace, NodeId, QualName};
 use pageframe_html::{HtmlDocument, HtmlProvider};
 use pageframe_render::{ImageRenderer as _, VelloCpuImageRenderer};
@@ -12,8 +10,6 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 
 use super::style::HUD_CSS;
-#[cfg(test)]
-use super::theme::rgb;
 
 fn physical_extent(logical: i32, scale: f32) -> i32 {
     crate::numeric::to_i32((crate::numeric::to_f32(logical.max(1)) * scale).round()).max(1)
@@ -408,40 +404,6 @@ impl PageEngine {
             crate::numeric::to_i32((width * scale).round()),
             crate::numeric::to_i32((height * scale).round()),
         ))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn pixel_at(&self, px_x: i32, px_y: i32) -> u32 {
-        if px_x < 0 || px_y < 0 || px_x >= self.width || px_y >= self.height {
-            return 0;
-        }
-        let offset = crate::numeric::to_usize(px_y)
-            .saturating_mul(crate::numeric::to_usize(self.width))
-            .saturating_add(crate::numeric::to_usize(px_x))
-            .saturating_mul(4);
-        let Some(end) = offset.checked_add(4) else {
-            return 0;
-        };
-        if let Some(&[red, green, blue, _]) = self.rgba.get(offset..end) {
-            rgb(u32::from(red), u32::from(green), u32::from(blue))
-        } else {
-            0
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn doc(&self) -> &BaseDocument {
-        &self.doc
-    }
-
-    #[cfg(test)]
-    pub(crate) fn bgra_bytes(&self) -> &[u8] {
-        &self.bgra
-    }
-
-    #[cfg(test)]
-    pub(crate) fn rgba_bytes(&self) -> &[u8] {
-        &self.rgba
     }
 }
 

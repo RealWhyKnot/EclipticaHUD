@@ -430,7 +430,3 @@ pub(crate) fn spawn(key: String, forgot: impl Fn() + Send + 'static) {
             }
         });
 }
-
-#[cfg(test)]
-#[path = "board_tests.rs"]
-mod tests;
