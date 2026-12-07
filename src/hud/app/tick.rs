@@ -112,6 +112,7 @@ impl App {
             update: self.badge.clone(),
             discord: self.link,
             board_status: self.board_status,
+            board_name: self.game_state.me.clone(),
             board_delete: if self.flags.has(Flag::BoardDeleting) {
                 crate::hud::render::DELETE_BUSY
             } else if self.board_armed.is_some() {
@@ -308,6 +309,9 @@ impl App {
                     crate::usage::hash(&["eboard room", location], 2)
                 }),
             should_share_name: self.flags.has(Flag::Board),
+            world_version: (game_state.world_version != 0).then_some(game_state.world_version),
+            world_label: game_state.world_label.clone(),
+            world_updated: game_state.world_updated.clone(),
         }
     }
 

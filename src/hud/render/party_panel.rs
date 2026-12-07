@@ -219,16 +219,16 @@ fn append_titlebar(out: &mut String, view: &PartyView<'_>) {
     let word = if view.pane.is_enabled { "On" } else { "Off" };
     let _ = write!(
         out,
-        "<div class=\"titlebar\"><div class=\"titlebar-title\">SHARED DAMAGE</div><div class=\"titlebar-actions desktop-only\"><span class=\"t-tiny ink-dim\">sharing</span><div id=\"hit-party-toggle\" data-hit=\"party-toggle\" class=\"btn btn-md {toggle_class}\" style=\"min-width:56px;\" aria-label=\"Toggle damage sharing\">{word}</div><div id=\"hit-party-close\" data-hit=\"party-close\" class=\"btn btn-icon {close_class}\" aria-label=\"Close shared damage\">{ICON_CLOSE}</div></div></div>"
+        "<div class=\"titlebar\"><div class=\"titlebar-title\">SHARED DAMAGE</div><div class=\"titlebar-actions desktop-only\"><span class=\"t-tiny ink-dim\">sharing</span><div id=\"hit-party-toggle\" data-hit=\"party-toggle\" class=\"btn btn-md party-toggle-btn {toggle_class}\" aria-label=\"Toggle damage sharing\">{word}</div><div id=\"hit-party-close\" data-hit=\"party-close\" class=\"btn btn-icon {close_class}\" aria-label=\"Close shared damage\">{ICON_CLOSE}</div></div></div>"
     );
 }
 
 fn append_summary_card(out: &mut String, pane: &PartyPane) {
-    out.push_str("<div class=\"card party-summary\" style=\"padding:6px var(--card-pad-x);gap:2px;\"><div class=\"party-summary-head\"><div class=\"t-label ink-dim ellipsis\">");
+    out.push_str("<div class=\"card party-summary\"><div class=\"party-summary-head\"><div class=\"t-label ink-dim ellipsis\">");
     let title = pane.fight_title();
     escape_html(&title, out);
     out.push_str(
-        "</div><div id=\"hit-party-status\" data-hit=\"party-status\" class=\"status-pill t-tiny ink-dim\" style=\"flex-shrink:0;\">",
+        "</div><div id=\"hit-party-status\" data-hit=\"party-status\" class=\"status-pill t-tiny ink-dim no-shrink\">",
     );
     if let Some(when) = pane.saved_when() {
         escape_html(&when, out);
@@ -254,7 +254,7 @@ fn append_summary_card(out: &mut String, pane: &PartyPane) {
                 .unwrap_or_else(|| "no one else here has sent damage yet".to_string());
             let _ = write!(
                 out,
-                "<div id=\"hit-party-rank\" data-hit=\"party-rank\" class=\"party-rank-row\" style=\"min-height:34px;\"><div class=\"t-hero ink-text\">{rank}</div><div style=\"display:flex;flex-direction:column;min-width:0;flex:1;\"><div class=\"t-body ink-text ellipsis\">{sharing_of}</div><div class=\"t-tiny ink-dim ellipsis\">"
+                "<div id=\"hit-party-rank\" data-hit=\"party-rank\" class=\"party-rank-row\"><div class=\"t-hero ink-text\">{rank}</div><div class=\"party-rank-detail\"><div class=\"t-body ink-text ellipsis\">{sharing_of}</div><div class=\"t-tiny ink-dim ellipsis\">"
             );
             escape_html(&gap, out);
             out.push_str("</div></div></div>");
@@ -277,7 +277,7 @@ fn append_summary_card(out: &mut String, pane: &PartyPane) {
             };
             let _ = write!(
                 out,
-                "<div id=\"hit-party-rank\" data-hit=\"party-rank\" style=\"display:flex;flex-direction:column;justify-content:center;min-height:34px;\"><div class=\"t-body ink-text ellipsis\">{head}</div><div class=\"t-tiny ink-dim ellipsis\">{sub}</div></div>"
+                "<div id=\"hit-party-rank\" data-hit=\"party-rank\" class=\"party-rank-text\"><div class=\"t-body ink-text ellipsis\">{head}</div><div class=\"t-tiny ink-dim ellipsis\">{sub}</div></div>"
             );
         }
     }
@@ -286,11 +286,11 @@ fn append_summary_card(out: &mut String, pane: &PartyPane) {
 
 fn append_board_card(out: &mut String, pane: &PartyPane, logical_width: i32, logical_height: i32) {
     out.push_str(
-        "<div id=\"hit-party-board\" data-hit=\"party-board\" class=\"card party-board\" style=\"padding:6px 6px;gap:2px;\">",
+        "<div id=\"hit-party-board\" data-hit=\"party-board\" class=\"card party-board\">",
     );
     if !pane.is_enabled && pane.saved.is_none() {
         out.push_str(
-            "<div class=\"t-label ink-dim\" style=\"padding:0 6px;\">WHAT GETS SHARED</div><div class=\"party-off\" style=\"padding:4px 6px 0 6px;\">",
+            "<div class=\"t-label ink-dim party-section-label\">WHAT GETS SHARED</div><div class=\"party-off\">",
         );
         for line in OFF_LINES {
             out.push_str("<p>");
@@ -305,7 +305,7 @@ fn append_board_card(out: &mut String, pane: &PartyPane, logical_width: i32, log
         let head = pane.board_head();
         let _ = write!(
             out,
-            "<div class=\"t-label ink-dim\" style=\"padding:0 6px;\">{head}</div><div class=\"t-body ink-dim\" style=\"flex:1;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 12px;\">"
+            "<div class=\"t-label ink-dim party-section-label\">{head}</div><div class=\"t-body ink-dim party-empty\">"
         );
         escape_html(message, out);
         out.push_str("</div></div>");
@@ -324,7 +324,7 @@ fn append_board_card(out: &mut String, pane: &PartyPane, logical_width: i32, log
     let taken_head_color = css_hex(mix(DIM, DANGER, 0.5));
     let _ = write!(
         out,
-        "<div class=\"party-board-head\"><div style=\"grid-column:1 / 4;display:flex;align-items:center;gap:8px;min-width:0;\"><span class=\"t-label ink-dim\" style=\"flex-shrink:0;\">{head}</span><span class=\"t-tiny ink-dim ellipsis\">{count}</span></div><span class=\"t-label ink-dim\" style=\"text-align:right;\">{damage_head}</span><span class=\"t-label\" style=\"text-align:right;color:{taken_head_color};\">TAKEN</span></div>"
+        "<div class=\"party-board-head\"><div class=\"party-board-title\"><span class=\"t-label ink-dim no-shrink\">{head}</span><span class=\"t-tiny ink-dim ellipsis\">{count}</span></div><span class=\"t-label ink-dim t-right\">{damage_head}</span><span class=\"t-label t-right\" style=\"color:{taken_head_color};\">TAKEN</span></div>"
     );
 
     let max_rows = visible_rows(logical_height);
@@ -383,34 +383,26 @@ fn append_footer(out: &mut String, view: &PartyView<'_>) {
     let pane = view.pane;
     out.push_str("<div class=\"party-footer\">");
 
-    out.push_str("<div style=\"justify-self:start;\">");
+    out.push_str("<div class=\"party-footer-start\">");
     if pane.has_boss_totals() {
         let is_boss = pane.is_boss_mode();
         let is_hovered = view.hover == Some(PartyHit::Mode);
         let is_pressed = view.pressed == Some(PartyHit::Mode);
-        let switch_style = if is_hovered {
-            " style=\"background:var(--hover);\""
+        let switch_state = if is_hovered { " is-hover" } else { "" };
+        let active_state = if is_hovered && !is_pressed {
+            " is-hover"
         } else {
             ""
         };
-        let active_style = if is_hovered && !is_pressed {
-            " style=\"background:var(--accent-hover);\""
+        let inactive_state = if is_hovered { " is-lit" } else { "" };
+        let (boss_class, boss_state, total_class, total_state) = if is_boss {
+            (" active", active_state, "", inactive_state)
         } else {
-            ""
-        };
-        let inactive_style = if is_hovered {
-            " style=\"color:var(--text);\""
-        } else {
-            ""
-        };
-        let (boss_class, boss_style, total_class, total_style) = if is_boss {
-            (" active", active_style, "", inactive_style)
-        } else {
-            ("", inactive_style, " active", active_style)
+            ("", inactive_state, " active", active_state)
         };
         let _ = write!(
             out,
-            "<div id=\"hit-party-mode\" data-hit=\"party-mode\" class=\"party-mode-switch desktop-only\"{switch_style} aria-label=\"Switch damage mode\"><span class=\"party-mode-opt{boss_class}\"{boss_style}>Boss</span><span class=\"party-mode-opt{total_class}\"{total_style}>Total</span></div>"
+            "<div id=\"hit-party-mode\" data-hit=\"party-mode\" class=\"party-mode-switch desktop-only{switch_state}\" aria-label=\"Switch damage mode\"><span class=\"party-mode-opt{boss_class}{boss_state}\">Boss</span><span class=\"party-mode-opt{total_class}{total_state}\">Total</span></div>"
         );
     }
     out.push_str("</div>");
@@ -429,7 +421,7 @@ fn append_footer(out: &mut String, view: &PartyView<'_>) {
     }
     out.push_str("</div>");
 
-    out.push_str("<div style=\"justify-self:end;\">");
+    out.push_str("<div class=\"party-footer-end\">");
     if !pane.rows.is_empty() {
         if view.is_copied {
             out.push_str(

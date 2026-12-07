@@ -464,6 +464,7 @@ fn build_tooltip(frame: &Frame, is_music_on: bool) -> Option<(String, String)> {
             .with(Flag::MusicLoading, frame.flags.has(Flag::MusicLoading))
             .with(Flag::MusicReroll, frame.flags.has(Flag::MusicReroll)),
         board_status: frame.board_status,
+        board_name: frame.board_name.as_deref(),
         board_delete: frame.board_delete,
         music_track: frame.music_track,
         music_cache_bytes: frame.music_cache_bytes,

@@ -132,7 +132,10 @@ VR mode applies to Main and Party textures rendered for SteamVR wrist overlays. 
 
 ## Copy, states, and verification
 
+- Leaderboard: while it is on and the VRChat name is known, the setting tooltip reads `On the leaderboard as <name>`; the row itself keeps its height.
+- Discord status art: boss, class and map images come from the wiki art list at `ecliptica.whyknot.dev/wiki-data/art.tsv`, checked in the background every 6 hours (every 15 minutes after a failed fetch) and cached on disk, with a built-in list for first runs and the older Discord asset keys as the last fallback.
+- Styling: static styles live as classes in `HUD_CSS`; inline `style` stays only for values computed per frame (bar widths, tints, animated colors).
 - Keep UI labels short and literal (1 to 4 words) and start action buttons with verbs (`Copy`, `Clear`, `Update now`).
 - Render empty, connecting, retrying, full, taken, and error states in place (such as "Nothing logged yet" or "Can't reach the server"). Omit drill-downs or chrome when there is no backing data.
 - Keep all tracked files free of em dashes and en dashes (`style_check.py`).
-- Verify every screen and overlay state (Main default, Splits, Settings, Party, Log, `.vr-mode`) at min, default, and wide/tall sizes via the headless Pageframe DOM layout tests (`src/hud/render/tests/responsive.rs`) with zero clipped text, zero overlaps, and consistent control heights.
+- Verify every screen and overlay state (Main default, Splits, Settings, Party, Log, `.vr-mode`) at min, default, and wide/tall sizes via headless Pageframe DOM layout checks with zero clipped text, zero overlaps, and consistent control heights.

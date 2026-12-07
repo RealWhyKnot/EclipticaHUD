@@ -105,7 +105,7 @@ pub(super) fn write_splits_html(
             .class_name();
         let _ = write!(
             out,
-            "<div id=\"hit-stages\" data-hit=\"stages\" class=\"btn btn-sm {stages_class}\" style=\"width:26px;padding:0;\" aria-label=\"Toggle stage splits\">{ICON_TABLE}</div>"
+            "<div id=\"hit-stages\" data-hit=\"stages\" class=\"btn btn-sm btn-square {stages_class}\" aria-label=\"Toggle stage splits\">{ICON_TABLE}</div>"
         );
     }
     out.push_str("</div>");
@@ -150,7 +150,7 @@ pub(super) fn write_splits_html(
     if count > visible_rows {
         let _ = write!(
             out,
-            "<div class=\"t-tiny ink-dim\" style=\"text-align:center;flex-shrink:0;\">{} to {} of {count} stages, scroll for the rest</div>",
+            "<div class=\"t-tiny ink-dim splits-note\">{} to {} of {count} stages, scroll for the rest</div>",
             shown.start + 1,
             shown.end
         );
@@ -173,7 +173,7 @@ fn write_split_table_html(
     let taken_head_hex = css_hex(mix(DANGER, DIM, 0.4));
     let _ = write!(
         out,
-        "<div class=\"splits-cols t-tiny ink-dim\" style=\"flex-shrink:0;\"><span>STAGE</span><span style=\"text-align:right;\">TIME</span><span style=\"text-align:right;\">DEALT</span><span style=\"text-align:right;color:{taken_head_hex};\">TAKEN</span><span style=\"text-align:right;\">MAX</span></div><div class=\"splits-table\">"
+        "<div class=\"splits-cols t-tiny ink-dim no-shrink\"><span>STAGE</span><span class=\"col-num\">TIME</span><span class=\"col-num\">DEALT</span><span class=\"col-num\" style=\"color:{taken_head_hex};\">TAKEN</span><span class=\"col-num\">MAX</span></div><div class=\"splits-table\">"
     );
     for index in shown.clone() {
         let row = &rows[index];
@@ -188,7 +188,7 @@ fn write_split_table_html(
         let stage = stage_name(&row.stage);
         let _ = write!(
             out,
-            "<div class=\"{row_class}\"><span class=\"ellipsis ink-text\" style=\"white-space:pre;\">{}  ",
+            "<div class=\"{row_class}\"><span class=\"ellipsis ink-text ws-pre\">{}  ",
             index + 1
         );
         escape_html(stage, out);
@@ -201,14 +201,11 @@ fn write_split_table_html(
 
 fn write_split_cells(out: &mut String, row: &Split, max_dealt: u32, columns: SplitColumns) {
     let time = format_split(row.secs);
-    let _ = write!(
-        out,
-        "<span class=\"col-num ink-text\" style=\"text-align:right;\">{time}</span>"
-    );
+    let _ = write!(out, "<span class=\"col-num ink-text\">{time}</span>");
     if row.is_missed {
         let _ = write!(
             out,
-            "<span class=\"col-num ink-dim\" style=\"text-align:right;\">{DASH}</span><span class=\"col-num ink-dim\" style=\"text-align:right;\">{DASH}</span><span class=\"col-num ink-dim\" style=\"text-align:right;\">{DASH}</span>"
+            "<span class=\"col-num ink-dim\">{DASH}</span><span class=\"col-num ink-dim\">{DASH}</span><span class=\"col-num ink-dim\">{DASH}</span>"
         );
         return;
     }
@@ -216,18 +213,12 @@ fn write_split_cells(out: &mut String, row: &Split, max_dealt: u32, columns: Spl
     let taken = format_column(columns.is_full_taken, row.taken);
     let _ = write!(
         out,
-        "<span class=\"col-num ink-amber\" style=\"text-align:right;\">{dealt}</span><span class=\"col-num ink-danger\" style=\"text-align:right;\">{taken}</span>"
+        "<span class=\"col-num ink-amber\">{dealt}</span><span class=\"col-num ink-danger\">{taken}</span>"
     );
     if max_dealt > 0 {
         let max_text = format_column(columns.is_full_max, u64::from(max_dealt));
-        let _ = write!(
-            out,
-            "<span class=\"col-num ink-text\" style=\"text-align:right;\">{max_text}</span>"
-        );
+        let _ = write!(out, "<span class=\"col-num ink-text\">{max_text}</span>");
     } else {
-        let _ = write!(
-            out,
-            "<span class=\"col-num ink-dim\" style=\"text-align:right;\">{DASH}</span>"
-        );
+        let _ = write!(out, "<span class=\"col-num ink-dim\">{DASH}</span>");
     }
 }

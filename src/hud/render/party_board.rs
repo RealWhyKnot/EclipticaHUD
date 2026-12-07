@@ -60,7 +60,7 @@ pub(super) fn append_party_row(
     let rank = index + 1;
     let _ = write!(
         out,
-        "<div id=\"hit-{attr}\" data-hit=\"{attr}\" class=\"{row_class}\"{row_style}><span class=\"t-tiny ink-dim num\" style=\"text-align:right;\">{rank}</span>"
+        "<div id=\"hit-{attr}\" data-hit=\"{attr}\" class=\"{row_class}\"{row_style}><span class=\"t-tiny ink-dim num t-right\">{rank}</span>"
     );
 
     append_row_name(out, row, dead, base, look);
@@ -81,12 +81,10 @@ fn append_row_name(
             let fill = css_hex(mix(base, DANGER, 0.7));
             let _ = write!(
                 out,
-                "<span class=\"party-badge\" style=\"background:{fill};color:var(--text);\">DEAD</span>"
+                "<span class=\"party-badge badge-out\" style=\"background:{fill};\">DEAD</span>"
             );
         } else {
-            out.push_str(
-                "<span class=\"party-badge\" style=\"border:1px solid var(--amber);color:var(--amber);\">DEAD</span>",
-            );
+            out.push_str("<span class=\"party-badge badge-down\">DEAD</span>");
         }
     }
 
@@ -97,10 +95,7 @@ fn append_row_name(
     } else {
         "ink-text"
     };
-    let _ = write!(
-        out,
-        "<span class=\"ellipsis {name_class}\" style=\"flex:1;\">"
-    );
+    let _ = write!(out, "<span class=\"ellipsis party-name {name_class}\">");
     escape_html(&row.name, out);
     out.push_str("</span>");
 
@@ -117,7 +112,7 @@ fn append_row_name(
             let fill = css_hex(mix(base, EDGE, 0.16));
             let _ = write!(
                 out,
-                "<span class=\"party-badge\" style=\"background:{fill};color:var(--dim);\">{short}</span>"
+                "<span class=\"party-badge badge-dim\" style=\"background:{fill};\">{short}</span>"
             );
         }
     }
@@ -175,7 +170,7 @@ fn append_row_numbers(out: &mut String, row: &PartyRow, look: BoardLook) {
     };
     let _ = write!(
         out,
-        "<span class=\"num {damage_class}\" style=\"text-align:right;\">{damage_text}</span>"
+        "<span class=\"num t-right {damage_class}\">{damage_text}</span>"
     );
 
     let taken_text = match look.taken_format {
@@ -185,13 +180,13 @@ fn append_row_numbers(out: &mut String, row: &PartyRow, look: BoardLook) {
     if is_dimmed {
         let _ = write!(
             out,
-            "<span class=\"num ink-dim\" style=\"text-align:right;\">{taken_text}</span>"
+            "<span class=\"num ink-dim t-right\">{taken_text}</span>"
         );
     } else {
         let taken_color = css_hex(mix(TEXT, DANGER, 0.6));
         let _ = write!(
             out,
-            "<span class=\"num\" style=\"text-align:right;color:{taken_color};\">{taken_text}</span>"
+            "<span class=\"num t-right\" style=\"color:{taken_color};\">{taken_text}</span>"
         );
     }
 }

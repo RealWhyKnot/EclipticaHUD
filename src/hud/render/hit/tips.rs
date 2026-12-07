@@ -2,10 +2,13 @@ use super::{DELETE_ARMED, DELETE_BUSY, Hit, Info};
 use crate::hud::flags::{Flag, Flags};
 use std::borrow::Cow;
 
+const BOARD_NAME_MAX: usize = 32;
+
 #[derive(Clone, Copy)]
-pub(crate) struct TooltipContext {
+pub(crate) struct TooltipContext<'name> {
     pub flags: Flags,
     pub board_status: u8,
+    pub board_name: Option<&'name str>,
     pub board_delete: u8,
     pub music_track: Option<&'static str>,
     pub music_cache_bytes: u64,
@@ -86,7 +89,7 @@ impl Info {
 }
 
 impl Hit {
-    fn music_tip(self, context: TooltipContext) -> Option<Cow<'static, str>> {
+    fn music_tip(self, context: TooltipContext<'_>) -> Option<Cow<'static, str>> {
         match self {
             Hit::Music if context.flags.has(Flag::MusicDeviceFailing) => {
                 Some(Cow::Borrowed("Audio device error; the HUD keeps trying"))
@@ -166,8 +169,43 @@ impl Hit {
         }))
     }
 
-    pub(crate) fn tip(self, context: TooltipContext) -> Cow<'static, str> {
-        if let Some(tip) = self.music_tip(context).or_else(|| self.settings_tip()) {
+    fn board_tip(self, context: TooltipContext<'_>) -> Option<Cow<'static, str>> {
+        Some(match self {
+            Hit::Board if !context.flags.has(Flag::Board) => {
+                Cow::Borrowed("Put your boss kills on ecliptica.whyknot.dev under your VRChat name")
+            }
+            Hit::Board => match context.board_status {
+                crate::board::TAKEN => {
+                    Cow::Borrowed("Another PC already put this VRChat name on the leaderboard")
+                }
+                crate::board::FAILING => {
+                    Cow::Borrowed("Can't reach the leaderboard right now; the HUD will try again")
+                }
+                _ => context.board_name.map_or(
+                    Cow::Borrowed("Sending your boss kills to the leaderboard; click to stop"),
+                    |name| {
+                        let shown: String = name.chars().take(BOARD_NAME_MAX).collect();
+                        Cow::Owned(format!("On the leaderboard as {shown}; click to stop"))
+                    },
+                ),
+            },
+            Hit::BoardDelete => match context.board_delete {
+                DELETE_ARMED => {
+                    Cow::Borrowed("Click again to delete your kills from the leaderboard")
+                }
+                DELETE_BUSY => Cow::Borrowed("Deleting your kills from the leaderboard"),
+                _ => Cow::Borrowed("Remove all your kills from ecliptica.whyknot.dev"),
+            },
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn tip(self, context: TooltipContext<'_>) -> Cow<'static, str> {
+        if let Some(tip) = self
+            .music_tip(context)
+            .or_else(|| self.settings_tip())
+            .or_else(|| self.board_tip(context))
+        {
             return tip;
         }
         match self {
@@ -192,25 +230,6 @@ impl Hit {
             Hit::Usage => Cow::Borrowed(
                 "Send boss and damage data to improve the HUD; player names are removed",
             ),
-            Hit::Board if context.flags.has(Flag::Board) => match context.board_status {
-                crate::board::TAKEN => {
-                    Cow::Borrowed("Another PC already put this VRChat name on the leaderboard")
-                }
-                crate::board::FAILING => {
-                    Cow::Borrowed("Can't reach the leaderboard right now; the HUD will try again")
-                }
-                _ => Cow::Borrowed("Sending your boss kills to the leaderboard; click to stop"),
-            },
-            Hit::Board => {
-                Cow::Borrowed("Put your boss kills on ecliptica.whyknot.dev under your VRChat name")
-            }
-            Hit::BoardDelete => match context.board_delete {
-                DELETE_ARMED => {
-                    Cow::Borrowed("Click again to delete your kills from the leaderboard")
-                }
-                DELETE_BUSY => Cow::Borrowed("Deleting your kills from the leaderboard"),
-                _ => Cow::Borrowed("Remove all your kills from ecliptica.whyknot.dev"),
-            },
             Hit::Log if context.flags.has(Flag::LogOpen) => {
                 Cow::Borrowed("Close the event log window")
             }
@@ -260,7 +279,9 @@ impl Hit {
             | Hit::MusicVolume
             | Hit::MusicCacheClear
             | Hit::MusicMute
-            | Hit::MusicSkip => Cow::Borrowed(""),
+            | Hit::MusicSkip
+            | Hit::Board
+            | Hit::BoardDelete => Cow::Borrowed(""),
         }
     }
 }

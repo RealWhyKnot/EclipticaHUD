@@ -59,6 +59,9 @@ body.vr-mode { background: transparent; }
 .ink-good { color: var(--good); }
 .ink-off { color: var(--ink-off); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ws-pre { white-space: pre; }
+.no-shrink { flex-shrink: 0; }
+.t-right { text-align: right; }
 
 .hud-shell {
     position: relative;
@@ -95,6 +98,8 @@ body.vr-mode .hud-shell { border-radius: var(--radius-vr); border: 1px solid rgb
 .btn-icon { width: 24px; height: 24px; padding: 0; }
 .btn-sm { height: 20px; padding: 0 6px; }
 .btn-md { height: 24px; padding: 0 10px; }
+.btn-square { width: 26px; padding: 0; }
+.btn-square-sm { width: 24px; padding: 0; }
 .btn-lg { height: 36px; padding: 0 16px; border-radius: var(--radius-md); font-size: 13px; font-weight: 600; }
 
 .ctrl-off { color: var(--ink-off); background: transparent; border-color: transparent; }
@@ -143,6 +148,7 @@ body.vr-mode .hud-shell { border-radius: var(--radius-vr); border: 1px solid rgb
 
 .fight-pager { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .fight-pager-index { min-width: 34px; text-align: center; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.boss-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .boss-sub-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
 .boss-target-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 30px; }
 .boss-target-name { font-size: var(--hero-size); font-weight: 700; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -214,7 +220,8 @@ body.vr-mode .hud-shell { border-radius: var(--radius-vr); border: 1px solid rgb
 .splits-row { height: 22px; border-radius: 5px; font-size: 13px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .splits-row.alt { background: rgba(42, 42, 60, 0.5); }
 .splits-row.current { background: var(--accent-tint); }
-.splits-row .col-num { text-align: right; font-variant-numeric: tabular-nums; }
+.splits-cols .col-num { text-align: right; font-variant-numeric: tabular-nums; }
+.splits-note { text-align: center; flex-shrink: 0; }
 .splits-total { border-top: 1px solid var(--edge); margin-top: 4px; padding-top: 4px; height: 26px; font-size: 13px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 
 .settings-overlay {
@@ -307,26 +314,43 @@ body.vr-mode .hud-shell { border-radius: var(--radius-vr); border: 1px solid rgb
 .dot-accent { background: var(--accent); }
 .footer-link { text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 
-.party-summary { gap: 4px; flex-shrink: 0; }
+.party-summary { gap: 2px; flex-shrink: 0; }
+.card.party-summary { padding: 6px var(--card-pad-x); }
+.party-toggle-btn { min-width: 56px; }
 .party-summary-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; }
-.party-rank-row { display: flex; align-items: center; gap: 10px; min-height: 36px; }
-.party-board { flex: 1; min-height: 0; gap: 4px; overflow: hidden; }
+.party-rank-row { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+.party-rank-detail { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.party-rank-text { display: flex; flex-direction: column; justify-content: center; min-height: 34px; }
+.party-board { flex: 1; min-height: 0; gap: 2px; overflow: hidden; }
+.card.party-board { padding: 6px; }
+.party-section-label { padding: 0 6px; }
+.party-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 12px; }
+.party-board-title { grid-column: 1 / 4; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .party-board-head { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px 64px 52px; gap: 6px; align-items: center; padding: 0 6px; min-height: 18px; flex-shrink: 0; }
 .party-rows { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
 .party-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px 64px 52px; gap: 6px; align-items: center; height: 22px; padding: 0 6px; border-radius: 5px; font-size: 13px; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .party-row.is-me { background: var(--card-hi); }
 .party-row.is-down { background: rgba(255, 200, 87, 0.16); }
 .party-row.is-out { background: rgba(255, 92, 124, 0.18); }
+.party-name { flex: 1; }
 .party-name-cell { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .party-bar-track { width: 100%; height: 4px; border-radius: 2px; background: var(--bg); overflow: hidden; }
 .party-bar-fill { height: 100%; border-radius: 2px; background: linear-gradient(90deg, rgba(116, 116, 143, 0.6), var(--edge)); }
 .party-bar-fill.is-me { background: linear-gradient(90deg, rgba(138, 108, 255, 0.65), var(--accent)); }
 .party-badge { display: inline-flex; align-items: center; justify-content: center; height: 15px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 600; flex-shrink: 0; }
-.party-off { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; font-size: 13px; color: var(--dim); line-height: 1.45; }
+.party-badge.badge-out { color: var(--text); }
+.party-badge.badge-down { border: 1px solid var(--amber); color: var(--amber); }
+.party-badge.badge-dim { color: var(--dim); }
+.party-off { display: flex; flex-direction: column; gap: 10px; padding: 4px 6px 0 6px; font-size: 13px; color: var(--dim); line-height: 1.45; }
+.party-footer-start { justify-self: start; }
+.party-footer-end { justify-self: end; }
 .party-footer { height: 34px; flex-shrink: 0; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
 .party-mode-switch { display: inline-flex; height: 20px; border-radius: var(--radius-sm); border: 1px solid var(--edge); overflow: hidden; flex-shrink: 0; }
 .party-mode-opt { width: 42px; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--dim); }
 .party-mode-opt.active { background: var(--accent); color: var(--bg); font-weight: 600; }
+.party-mode-switch.is-hover { background: var(--hover); }
+.party-mode-opt.is-lit { color: var(--text); }
+.party-mode-opt.active.is-hover { background: var(--accent-hover); }
 .party-pager { justify-self: center; display: flex; align-items: center; gap: 4px; }
 .party-pager-btn { width: 26px; padding: 0; }
 .party-page-label { min-width: 48px; text-align: center; }

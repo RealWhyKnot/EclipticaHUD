@@ -211,7 +211,7 @@ fn write_boss_head_html(
         let total_pages = frame.group_pages;
         let _ = write!(
             out,
-            "<div class=\"fight-pager\"><div id=\"hit-fight-prev\" data-hit=\"fight-prev\" class=\"btn btn-sm {prev_class}\" style=\"width:24px;padding:0;\" aria-label=\"Previous fight\">{ICON_PREV}</div><span class=\"fight-pager-index\">{page_num}/{total_pages}</span><div id=\"hit-fight-next\" data-hit=\"fight-next\" class=\"btn btn-sm {next_class}\" style=\"width:24px;padding:0;\" aria-label=\"Next fight\">{ICON_NEXT}</div></div>"
+            "<div class=\"fight-pager\"><div id=\"hit-fight-prev\" data-hit=\"fight-prev\" class=\"btn btn-sm btn-square-sm {prev_class}\" aria-label=\"Previous fight\">{ICON_PREV}</div><span class=\"fight-pager-index\">{page_num}/{total_pages}</span><div id=\"hit-fight-next\" data-hit=\"fight-next\" class=\"btn btn-sm btn-square-sm {next_class}\" aria-label=\"Next fight\">{ICON_NEXT}</div></div>"
         );
     }
     out.push_str("</div>");
@@ -269,7 +269,7 @@ fn write_boss_fight_html(
     let phase = phase_number(boss);
     let _ = write!(
         out,
-        "<div class=\"boss-sub-row\"><span class=\"t-label {label_class}\">{label_text}</span><div style=\"display:flex;align-items:center;gap:8px;flex-shrink:0;\">"
+        "<div class=\"boss-sub-row\"><span class=\"t-label {label_class}\">{label_text}</span><div class=\"boss-actions\">"
     );
     if phase > 1 {
         let _ = write!(
@@ -279,7 +279,7 @@ fn write_boss_fight_html(
     }
     let _ = write!(
         out,
-        "<div id=\"hit-mute\" data-hit=\"mute\" class=\"btn btn-sm {mute_class}\" style=\"width:26px;padding:0;\" aria-label=\"Toggle aggro alert sound\">{mute_icon}</div></div></div>"
+        "<div id=\"hit-mute\" data-hit=\"mute\" class=\"btn btn-sm btn-square {mute_class}\" aria-label=\"Toggle aggro alert sound\">{mute_icon}</div></div></div>"
     );
     let target_color = if is_mine {
         mix(TEXT, DANGER, ease_out_cubic(frame.flash_progress))
@@ -298,7 +298,7 @@ fn write_boss_fight_html(
             escape_html(started, out);
             let _ = write!(
                 out,
-                "</span><span class=\"t-tiny ink-dim num\" style=\"flex-shrink:0;\">{held}s</span>"
+                "</span><span class=\"t-tiny ink-dim num no-shrink\">{held}s</span>"
             );
         }
         None => {
@@ -309,7 +309,7 @@ fn write_boss_fight_html(
 }
 
 fn write_boss_intermission_html(out: &mut String, game_state: &GameState, now: u64) {
-    out.push_str("<div class=\"boss-sub-row\"><span class=\"t-label ink-dim\">INTERMISSION</span></div><div class=\"boss-result-row\"><span class=\"t-boss ink-text ellipsis\" style=\"white-space:pre;\">");
+    out.push_str("<div class=\"boss-sub-row\"><span class=\"t-label ink-dim\">INTERMISSION</span></div><div class=\"boss-result-row\"><span class=\"t-boss ink-text ellipsis ws-pre\">");
     match game_state.live_run() {
         Some(shown) => {
             let kills = format_count(shown.kills(), "boss", "bosses");
@@ -348,7 +348,7 @@ fn write_boss_history_html(
         let duration = format_duration(group.duration(frame.now));
         let _ = write!(
             out,
-            "<div id=\"hit-info-result\" data-hit=\"info-result\" class=\"boss-result-row\"><span class=\"t-boss {color_class}\">{result}</span><span class=\"t-tiny ink-dim num\" style=\"white-space:pre;\">"
+            "<div id=\"hit-info-result\" data-hit=\"info-result\" class=\"boss-result-row\"><span class=\"t-boss {color_class}\">{result}</span><span class=\"t-tiny ink-dim num ws-pre\">"
         );
         if deaths > 0 {
             let _ = write!(out, "died {deaths}x   {duration}");

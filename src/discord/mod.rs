@@ -1,4 +1,6 @@
 mod activity;
+mod art;
+mod catalog;
 mod ipc;
 mod log;
 mod redact;
@@ -93,6 +95,7 @@ pub(crate) struct Presence {
 
 impl Presence {
     pub(crate) fn new() -> Presence {
+        catalog::spawn_refresh();
         let (sender, receiver) = channel();
         std::thread::spawn(move || worker(&receiver));
         Presence {
