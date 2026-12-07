@@ -56,8 +56,9 @@ use placement::{
     default_log_position, default_party_position, default_position, keep_on_screen, load_position,
     save_log_position, save_party_position, save_position, saved_position, work_of,
 };
+pub(crate) use store::data_file;
 use store::{
-    alpha_from, board_forgotten, board_from, board_key, data_file, is_usage_answered, load_board,
+    alpha_from, board_forgotten, board_from, board_key, is_usage_answered, load_board,
     load_discord, load_log_size, load_main_size, load_music, load_music_volume, load_party,
     load_party_size, load_skipped, load_sound, load_sound_volume, load_text, load_topmost,
     load_usage, save_alpha, save_board, save_discord, save_log_size, save_main_size, save_music,

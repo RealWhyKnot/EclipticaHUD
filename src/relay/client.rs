@@ -32,7 +32,7 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-struct Handle(*mut c_void);
+pub(crate) struct Handle(pub(crate) *mut c_void);
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -139,7 +139,7 @@ pub(crate) struct Connection {
     _session: Handle,
 }
 
-fn open_session() -> Option<Handle> {
+pub(crate) fn open_session() -> Option<Handle> {
     let agent = wide(&format!("EclipticaHUD/{}", crate::update::VERSION));
     // SAFETY: `agent` is NUL-terminated UTF-16 and outlives the calls; handles are checked before use.
     unsafe {
@@ -160,7 +160,7 @@ fn open_session() -> Option<Handle> {
     }
 }
 
-fn status(request: &Handle) -> Option<u32> {
+pub(crate) fn status(request: &Handle) -> Option<u32> {
     let mut code = 0u32;
     let mut len = 4u32;
     // SAFETY: the request handle is live, and the buffer and its length describe `code`.
@@ -177,7 +177,7 @@ fn status(request: &Handle) -> Option<u32> {
     is_ok.then_some(code)
 }
 
-fn send_http(
+pub(crate) fn send_http(
     session: &Handle,
     url: &Url,
     verb: &str,

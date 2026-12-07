@@ -135,7 +135,7 @@ fn known_boss(id: &str) -> Option<&'static str> {
         "AntKing" => "Khepri",
         "Oone" => "O-One",
         "NeoPilot" => "Neo Pilot",
-        "JimBringer" => "Jim C. Bringer",
+        "JimBringer" | "JimCBringer" => "Jim C. Bringer",
         "Obisidus" => "Irides",
         "ManalyteAncient" => "Abaddon",
         "Hakli" => "Ha'Kli",
@@ -194,20 +194,25 @@ pub(crate) fn boss_name(internal: &str) -> Cow<'_, str> {
 
 pub(crate) fn stage_name(internal: &str) -> &str {
     match internal {
+        "AltarOfDestruction" => "Altar of Destruction",
         "BalboaRuins" => "Balboa Ruins",
         "Bringer" => "Bringer's Desert",
         "BringerMothership" => "Bringer Mothership",
         "CalamityPalaceV2" => "Calamity Palace 2",
         "CopiedCity" => "Copied City",
+        "EndOfTime" => "End of Time",
         "CrystalMines" => "Crystal Mines",
         "GMBigcity" => "GM_BigCity",
         "GMCarcon" | "GMCarCon" => "GM_CarCon",
         "GMFuncFlat" => "GM_Func_Flat",
         "GMFuncFlat3" => "GM_Func_Flat_3",
         "GeometricCitadel" => "Geometric Citadel",
+        "GroundZero" => "Ground Zero",
+        "HalramMines" => "Halram Mines",
         "LostElysia" => "Lost Elysia",
         "OuterHeven" => "Outer Heven",
         "ProtoColony" => "Proto Colony",
+        "TheInbetween" => "The Inbetween",
         "VRCHub" => "VRChat Hub",
         _ => internal,
     }
@@ -249,6 +254,13 @@ mod tests {
         assert_eq!(stage_name("CrystalMines"), "Crystal Mines");
         assert_eq!(stage_name("GMFuncFlat3"), "GM_Func_Flat_3");
         assert_eq!(stage_name("Hall of Beginnings"), "Hall of Beginnings");
+        assert_eq!(stage_name("HalramMines"), "Halram Mines");
+        assert_eq!(stage_name("GroundZero"), "Ground Zero");
+        assert_eq!(stage_name("AltarOfDestruction"), "Altar of Destruction");
+        assert_eq!(stage_name("EndOfTime"), "End of Time");
+        assert_eq!(stage_name("TheInbetween"), "The Inbetween");
+        assert_eq!(boss_name("JimCBringer"), "Jim C. Bringer");
+        assert_eq!(boss_name("JimCBringerPhase2(Clone)"), "Jim C. Bringer");
     }
 
     #[test]

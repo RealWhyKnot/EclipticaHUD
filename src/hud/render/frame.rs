@@ -50,6 +50,7 @@ pub(crate) struct Frame {
     pub update: Badge,
     pub discord: Link,
     pub board_status: u8,
+    pub board_name: Option<String>,
     pub board_delete: u8,
     pub view_run: Option<usize>,
     pub view_group: Option<usize>,

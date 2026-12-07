@@ -1,7 +1,7 @@
 use super::{MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE, PathBuf, WINDOW_STEPS};
 use crate::hud::render::{LOG_SIZE_BOUNDS, PARTY_SIZE_BOUNDS, SizeBounds, main_size_bounds};
 
-pub(super) fn data_file(name: &str) -> Option<PathBuf> {
+pub(crate) fn data_file(name: &str) -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA")?;
     Some(PathBuf::from(base).join("EclipticaHUD").join(name))
 }

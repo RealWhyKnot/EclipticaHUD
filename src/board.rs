@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 const MAGIC: &str = "eboard 2";
 const MAX_TEXT: usize = 40;
+const MAX_WORLD_LABEL: usize = 32;
 const MAX_MESSAGE: usize = 1000;
 const MAX_LINES: usize = 4000;
 const MAX_BYTES: usize = 200 * 1024;
@@ -67,10 +68,23 @@ fn clean(message: &str) -> String {
 }
 
 fn short(text: &str) -> String {
+    clip(text, MAX_TEXT)
+}
+
+fn world_label(text: &str) -> String {
+    let label = clip(text, MAX_WORLD_LABEL);
+    if label.to_ascii_lowercase().contains("usr_") {
+        String::new()
+    } else {
+        label
+    }
+}
+
+fn clip(text: &str, max: usize) -> String {
     text.trim()
         .chars()
         .filter(|character| !character.is_control())
-        .take(MAX_TEXT)
+        .take(max)
         .collect::<String>()
         .trim()
         .to_string()
@@ -96,6 +110,9 @@ pub(crate) struct Header {
     pub party: u32,
     pub room: String,
     pub should_share_name: bool,
+    pub world_version: Option<u32>,
+    pub world_label: String,
+    pub world_updated: String,
 }
 
 impl Header {
@@ -120,6 +137,16 @@ pub(crate) fn body(
     );
     if header.should_share_name {
         out.push_str("share name\n");
+    }
+    let world_label = world_label(&header.world_label);
+    if header.world_version.is_some() || !world_label.is_empty() {
+        let _ = writeln!(
+            out,
+            "world {}\t{}\t{}",
+            header.world_version.unwrap_or(0),
+            world_label,
+            short(&header.world_updated)
+        );
     }
     let labels: BTreeMap<String, String> = lines
         .iter()
