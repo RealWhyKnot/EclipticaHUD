@@ -10,15 +10,11 @@ Link the issue where we settled the approach in the PR description.
 
 ### Setting up
 
-See [Build](README.md#build) for the toolchain. Turn on the repository's hooks after cloning:
-
-```powershell
-git config core.hooksPath .githooks
-```
+See [Build](README.md#build) for the toolchain.
 
 ### Checks
 
-CI runs these on Windows, plus the style and shell checks on Linux:
+Run these before you open a PR:
 
 ```powershell
 cargo fmt --check
@@ -27,8 +23,6 @@ cargo test --workspace --all-targets --locked
 cargo build --release --locked
 ```
 
-The style rules run with `python -B .github/lint/style_check.py`, the shell checks with `bash .github/lint/check-shell`, and the full gate with `bash .githooks/pre-push`.
-
 ### Commits
 
-Subjects look like `type(scope): summary`. The commit-msg hook checks the format.
+Subjects look like `type(scope): summary`.

@@ -3,7 +3,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RealWhyKnot/EclipticaHUD/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/RealWhyKnot/EclipticaHUD/ci.yml?branch=main&label=ci&style=flat-square&labelColor=1a1226&color=7c4dff"></a>
   <a href="https://github.com/RealWhyKnot/EclipticaHUD/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/RealWhyKnot/EclipticaHUD?label=release&style=flat-square&labelColor=1a1226&color=b04ad8"></a>
   <a href="https://github.com/RealWhyKnot/EclipticaHUD/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/RealWhyKnot/EclipticaHUD/total?label=downloads&style=flat-square&labelColor=1a1226&color=7c4dff"></a>
   <img alt="Windows x64" src="https://img.shields.io/badge/windows-x64-7c4dff?style=flat-square&labelColor=1a1226">

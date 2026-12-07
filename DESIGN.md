@@ -137,5 +137,5 @@ VR mode applies to Main and Party textures rendered for SteamVR wrist overlays. 
 - Styling: static styles live as classes in `HUD_CSS`; inline `style` stays only for values computed per frame (bar widths, tints, animated colors).
 - Keep UI labels short and literal (1 to 4 words) and start action buttons with verbs (`Copy`, `Clear`, `Update now`).
 - Render empty, connecting, retrying, full, taken, and error states in place (such as "Nothing logged yet" or "Can't reach the server"). Omit drill-downs or chrome when there is no backing data.
-- Keep all tracked files free of em dashes and en dashes (`style_check.py`).
+- Keep all tracked files free of em dashes and en dashes.
 - Verify every screen and overlay state (Main default, Splits, Settings, Party, Log, `.vr-mode`) at min, default, and wide/tall sizes via headless Pageframe DOM layout checks with zero clipped text, zero overlaps, and consistent control heights.
