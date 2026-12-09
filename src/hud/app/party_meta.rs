@@ -159,7 +159,7 @@ impl FightMeta {
                 .unwrap_or_else(|| game_state.stage.clone()),
             adds: group_adds(game_state),
             outcome: last.map_or(0, fight_outcome),
-            world_version: last.map_or(game_state.world_version, |fight| fight.world_version),
+            world_version: fight_world_version(last, game_state),
             session_id: last
                 .and_then(|fight| fight.session_id)
                 .or(game_state.session_id)
@@ -177,7 +177,7 @@ impl FightMeta {
         {
             self.session_id = session_id;
         }
-        let world_version = last.map_or(0, |fight| fight.world_version);
+        let world_version = fight_world_version(last, game_state);
         if world_version != 0 {
             self.world_version = world_version;
         }
@@ -196,6 +196,10 @@ impl FightMeta {
             self.adds = group_adds(game_state);
             if let Some(session_id) = last.session_id {
                 self.session_id = session_id;
+            }
+            let world_version = fight_world_version(Some(last), game_state);
+            if world_version != 0 {
+                self.world_version = world_version;
             }
             fight.is_down = outcome == 1;
             fight.is_lost = outcome == 2;
@@ -244,6 +248,12 @@ impl FightMeta {
                 .collect(),
         })
     }
+}
+
+fn fight_world_version(last: Option<&BossFight>, game_state: &GameState) -> u32 {
+    last.map(|fight| fight.world_version)
+        .filter(|&version| version != 0)
+        .unwrap_or(game_state.world_version)
 }
 
 pub(super) fn fight_outcome(fight: &BossFight) -> u8 {

@@ -177,6 +177,7 @@ pub(crate) struct GameState {
     pub world_updated: String,
     pub world_label: String,
     world_meta_timing: WorldMetaTiming,
+    last_ecliptica_meta: Option<crate::game::world_meta::WorldMeta>,
     pending_world_meta: Option<String>,
     pub history: VecDeque<TargetEntry>,
     pub targets_total: u64,
