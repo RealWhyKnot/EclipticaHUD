@@ -146,6 +146,7 @@ fn build_from(database: &History, version: &str, limit: usize, salt: &str) -> Op
         retire: None,
     };
     let mut moved = Vec::new();
+    let mut world_meta: Option<Option<String>> = None;
     for (name, end) in ends {
         let is_closed = newest.as_ref() != Some(&name);
         let end = end + u64::from(is_closed);
@@ -155,6 +156,7 @@ fn build_from(database: &History, version: &str, limit: usize, salt: &str) -> Op
             None => 0,
         };
         if from >= end {
+            world_meta = None;
             if !cursors.contains_key(&name) {
                 moved.push((name, end));
             }
@@ -163,13 +165,14 @@ fn build_from(database: &History, version: &str, limit: usize, salt: &str) -> Op
         if out.is_full() {
             break;
         }
+        let seed = world_meta.get_or_insert_with(|| database.last_world_meta_before(&name));
         let floor = floors.get(&name).copied().unwrap_or(0);
         let to = log_lines(
             database,
             &name,
             (from, floor),
             is_closed,
-            salt,
+            seed,
             &mut out,
             &mut scrub,
         );

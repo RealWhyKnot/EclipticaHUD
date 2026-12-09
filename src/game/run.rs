@@ -22,6 +22,7 @@ pub(crate) struct KillSummary {
     pub boss: String,
     pub strike: u64,
     pub non_strike: u64,
+    pub has_strike: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -354,7 +355,7 @@ impl Run {
     pub(crate) fn last_group_kill(&self) -> Option<(u64, u64)> {
         let range = self.groups().into_iter().last()?;
         let last = self.fights.get(range.end.checked_sub(1)?)?;
-        if crate::game::names::has_next_phase(&last.name) {
+        if !last.is_lost && crate::game::names::has_next_phase(&last.name) {
             return None;
         }
         last.kill?;

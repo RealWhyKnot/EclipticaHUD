@@ -98,7 +98,7 @@ pub(super) fn party_line(sequence: u64, record: &PartyRecord, scrub: &mut Scrub)
         return None;
     }
     scrub.reset();
-    let unix_at = unix(record.at);
+    let unix_at = crate::usage::utc_unix(record.at);
     let boss = scrub.clean(&record.boss);
     let progress = float(record.progress).unwrap_or_default();
     let mut who_labels = Vec::with_capacity(record.rows.len().min(MAX_ROWS));
@@ -440,7 +440,7 @@ pub(super) fn log_lines(
     name: &str,
     (from, floor): (u64, u64),
     is_closed: bool,
-    salt: &str,
+    world_meta: &mut Option<String>,
     out: &mut Out,
     scrub: &mut Scrub,
 ) -> u64 {
@@ -451,6 +451,10 @@ pub(super) fn log_lines(
     scrub.reset();
     let mut skip = sink();
     let mut derived = Derived::new();
+    if let Some(meta) = world_meta.as_deref() {
+        derived.game_state.feed_message(0, meta);
+        derived.game_state.log_rotated();
+    }
     let mut tracker = LogTracker::new(from);
     let mut is_marked = false;
     for (line_index, (timestamp, message)) in lines.iter().enumerate() {
@@ -466,7 +470,7 @@ pub(super) fn log_lines(
             out.push(
                 timestamp,
                 "log",
-                &format!("{}\t{from}", hash(&[salt, name], 1)),
+                &format!("{}\t{from}", hash(&[&scrub.salt, name], 1)),
             );
         }
         skip.text.clear();
@@ -486,7 +490,7 @@ pub(super) fn log_lines(
                 out.push(
                     timestamp,
                     "log",
-                    &format!("{}\t{from}", hash(&[salt, name], 1)),
+                    &format!("{}\t{from}", hash(&[&scrub.salt, name], 1)),
                 );
             }
             derived.open();
@@ -494,11 +498,23 @@ pub(super) fn log_lines(
             derived.emit(timestamp, out, scrub);
             out.push(timestamp, "log_end", &end.to_string());
             out.flush();
+            *world_meta = derived
+                .game_state
+                .last_world_meta()
+                .map(crate::game::world_meta::WorldMeta::format_message);
             return end + 1;
         }
         out.flush();
+        *world_meta = derived
+            .game_state
+            .last_world_meta()
+            .map(crate::game::world_meta::WorldMeta::format_message);
         return end;
     }
     out.flush();
+    *world_meta = derived
+        .game_state
+        .last_world_meta()
+        .map(crate::game::world_meta::WorldMeta::format_message);
     end
 }

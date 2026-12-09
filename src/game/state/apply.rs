@@ -24,6 +24,7 @@ impl GameState {
             Event::StrikeTotal(amount) => {
                 if let Some(pending) = self.pending_kill.as_mut() {
                     pending.strike = amount;
+                    pending.has_strike = true;
                 }
             }
             Event::NonStrikeTotal(amount) => {
@@ -42,6 +43,7 @@ impl GameState {
             } => self.stage(timestamp, name, progress, class),
             Event::Intermission => self.intermission(timestamp),
             Event::Lobby => {
+                self.restore_ecliptica_meta();
                 self.world_meta_timing = WorldMetaTiming::Settled;
                 self.end_run(timestamp, RunEnd::Lobby);
                 self.mode = Mode::Lobby;
@@ -50,10 +52,14 @@ impl GameState {
             Event::RoomEnter(name) => {
                 self.is_spectating = false;
                 self.world_meta_timing = WorldMetaTiming::Settled;
-                if !name.starts_with("Ecliptica") {
+                let is_ecliptica = name.starts_with("Ecliptica");
+                if !is_ecliptica {
                     self.leave_world(timestamp);
                 }
                 self.world = Some(name);
+                if is_ecliptica {
+                    self.restore_ecliptica_meta();
+                }
             }
             Event::TokenSpawn {
                 is_rune: rune,
@@ -121,6 +127,7 @@ impl GameState {
             return;
         }
         self.world_meta_timing = WorldMetaTiming::Settled;
+        self.restore_ecliptica_meta();
         let boss_progress = phase
             .trim()
             .parse::<f32>()
@@ -210,6 +217,7 @@ impl GameState {
             boss: clean_name.to_string(),
             strike: 0,
             non_strike: 0,
+            has_strike: false,
         });
         if self.boss.as_deref() == Some(clean_name) {
             self.boss = None;
@@ -291,6 +299,7 @@ impl GameState {
         self.mode = Mode::Stage;
         self.is_spectating = false;
         self.world_meta_timing = WorldMetaTiming::Settled;
+        self.restore_ecliptica_meta();
         self.reset_music_cues();
         if !self.pending_tokens.is_empty() {
             self.level_tokens = std::mem::take(&mut self.pending_tokens);
@@ -350,6 +359,7 @@ impl GameState {
         self.mode = Mode::Intermission;
         self.is_spectating = false;
         self.world_meta_timing = WorldMetaTiming::Settled;
+        self.restore_ecliptica_meta();
         self.boss = None;
         self.target = None;
         self.reset_music_cues();
@@ -365,7 +375,10 @@ impl GameState {
             .filter(|run| run.end_timestamp.is_none())
             .and_then(|run| {
                 run.fights.iter_mut().rev().find(|fight| {
-                    fight.name == kill.boss && fight.kill.is_none() && !fight.is_missed
+                    fight.name == kill.boss
+                        && fight.kill.is_none()
+                        && !fight.is_missed
+                        && kill.timestamp >= fight.start_timestamp
                 })
             })
         else {
@@ -397,6 +410,13 @@ impl GameState {
     }
 
     pub(super) fn end_run(&mut self, timestamp: u64, how: RunEnd) {
+        if let Some(pending) = self
+            .pending_kill
+            .take()
+            .filter(|pending| pending.has_strike)
+        {
+            self.record_kill(pending);
+        }
         let is_in_fight = self.mode == Mode::Stage && self.seen.has_stage_boss;
         self.close_stage(timestamp);
         if let Some(run) = self

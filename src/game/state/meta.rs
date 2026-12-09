@@ -44,6 +44,13 @@ impl GameState {
     }
 
     pub(super) fn on_world_meta(&mut self, version: u32, updated_at: String, label: String) {
+        if version != 0 {
+            self.last_ecliptica_meta = Some(crate::game::world_meta::WorldMeta {
+                version,
+                updated_at: updated_at.clone(),
+                label: label.clone(),
+            });
+        }
         self.world_version = version;
         self.world_updated = updated_at;
         self.world_label = label;
@@ -64,6 +71,38 @@ impl GameState {
                 .filter(|fight| fight.end_timestamp.is_none())
             {
                 fight.world_version = version;
+            }
+        }
+    }
+
+    pub(crate) fn last_world_meta(&self) -> Option<&crate::game::world_meta::WorldMeta> {
+        self.last_ecliptica_meta.as_ref()
+    }
+
+    pub(super) fn restore_ecliptica_meta(&mut self) {
+        if self.world_version != 0 {
+            return;
+        }
+        let Some(meta) = self.last_ecliptica_meta.clone() else {
+            return;
+        };
+        self.world_version = meta.version;
+        self.world_updated = meta.updated_at;
+        self.world_label = meta.label;
+        if let Some(run) = self
+            .runs
+            .last_mut()
+            .filter(|run| run.end_timestamp.is_none())
+        {
+            if run.world_version == 0 {
+                run.world_version = meta.version;
+            }
+            if let Some(fight) = run
+                .fights
+                .last_mut()
+                .filter(|fight| fight.end_timestamp.is_none() && fight.world_version == 0)
+            {
+                fight.world_version = meta.version;
             }
         }
     }
@@ -207,7 +246,11 @@ impl GameState {
         let (boss_strike, boss_non_strike) = kill_totals.unwrap_or((0, 0));
         let is_lost = last.is_some_and(|fight| fight.is_lost);
         let is_kill = last.is_some_and(|fight| {
-            (fight.end_timestamp.is_some() || fight.kill.is_some())
+            (fight.kill.is_some()
+                || (fight.end_timestamp.is_some()
+                    && self.pending_kill.as_ref().is_some_and(|pending| {
+                        pending.boss == fight.name && pending.timestamp >= fight.start_timestamp
+                    })))
                 && !fight.is_lost
                 && !has_next_phase(&fight.name)
         });

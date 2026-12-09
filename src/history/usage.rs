@@ -56,6 +56,22 @@ impl History {
             .map_or_default(|rows| rows.flatten().collect())
     }
 
+    pub(crate) fn last_world_meta_before(&self, log_name: &str) -> Option<String> {
+        self.database
+            .query_row(
+                "SELECT msgs.text FROM lines \
+                 JOIN logs ON logs.id = lines.log \
+                 JOIN msgs ON msgs.id = lines.msg \
+                 WHERE logs.name < ?1 \
+                 AND msgs.text GLOB 'ECLIPTICA_META *' \
+                 AND msgs.text NOT GLOB 'ECLIPTICA_META version=0 *' \
+                 ORDER BY logs.name DESC, lines.n DESC LIMIT 1",
+                [log_name],
+                |row| row.get(0),
+            )
+            .ok()
+    }
+
     pub(crate) fn usage_cursors(&self) -> HashMap<String, u64> {
         let Ok(mut query) = self.database.prepare("SELECT name, n FROM usage_cursor") else {
             return HashMap::new();
