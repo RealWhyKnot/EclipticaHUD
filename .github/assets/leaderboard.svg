@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="111" height="38" viewBox="0 0 111 38" role="img" aria-labelledby="title">
+  <title id="title">LEADERBOARD</title>
+  <path d="M9 1H110V29L102 37H1V9Z" fill="#1d192f" stroke="#72569d" stroke-width="1.5"/>
+  <path d="M1 9 9 1H19" stroke="#e3cdfd" fill="none" stroke-width="2"/>
+  <path d="M91 37h11l8-8" fill="none" stroke="#b890ff" stroke-width="2"/>
+  <text x="55.5" y="23.5" text-anchor="middle" font-family="Bahnschrift, Arial Narrow, Arial, sans-serif" font-size="12.5" font-weight="700" letter-spacing=".35" fill="#f2eafa">LEADERBOARD</text>
+</svg>
