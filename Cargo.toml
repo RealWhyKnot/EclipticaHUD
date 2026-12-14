@@ -21,7 +21,7 @@ pageframe-render = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0
 pageframe-traits = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.2.1", default-features = false }
 
 [dependencies.windows-sys]
-version = "0.61"
+version = "0.101"
 features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
