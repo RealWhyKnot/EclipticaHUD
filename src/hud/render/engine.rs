@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use pageframe_dom::{DocumentConfig, LocalName, Namespace, NodeId, QualName};
 use pageframe_html::{HtmlDocument, HtmlProvider};
-use pageframe_render::{ImageRenderer as _, VelloCpuImageRenderer};
+use pageframe_render::{
+    Alpha, ChannelOrder, ImageRenderer as _, VelloCpuImageRenderer, convert_pixels,
+};
 use pageframe_traits::shell::{ColorScheme, Viewport};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HDC, SetDIBitsToDevice,
@@ -288,15 +290,12 @@ impl PageEngine {
             },
             &mut self.rgba,
         );
-        self.bgra.resize(self.rgba.len(), 0);
-        let (src_chunks, _) = self.rgba.as_chunks::<4>();
-        let (dst_chunks, _) = self.bgra.as_chunks_mut::<4>();
-        for (src_px, dst_px) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
-            dst_px[0] = src_px[2];
-            dst_px[1] = src_px[1];
-            dst_px[2] = src_px[0];
-            dst_px[3] = src_px[3];
-        }
+        convert_pixels(
+            &self.rgba,
+            &mut self.bgra,
+            ChannelOrder::Bgra,
+            Alpha::Premultiplied,
+        );
     }
 
     pub(crate) fn blit_to(&self, hdc: HDC) {
@@ -334,27 +333,7 @@ impl PageEngine {
     }
 
     pub(crate) fn copy_straight_rgba(&self, out: &mut Vec<u8>) {
-        out.resize(self.rgba.len(), 0);
-        let (src_chunks, _) = self.rgba.as_chunks::<4>();
-        let (dst_chunks, _) = out.as_chunks_mut::<4>();
-        for (src_px, dst_px) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
-            let [red, green, blue, alpha] = *src_px;
-            match alpha {
-                0 => *dst_px = [0, 0, 0, 0],
-                255 => *dst_px = [red, green, blue, 255],
-                _ => {
-                    let denom = u32::from(alpha);
-                    let half = denom / 2;
-                    let unpremul = |channel: u8| {
-                        crate::numeric::to_u8(((u32::from(channel) * 255 + half) / denom).min(255))
-                    };
-                    dst_px[0] = unpremul(red);
-                    dst_px[1] = unpremul(green);
-                    dst_px[2] = unpremul(blue);
-                    dst_px[3] = alpha;
-                }
-            }
-        }
+        convert_pixels(&self.rgba, out, ChannelOrder::Rgba, Alpha::Straight);
     }
 
     pub(crate) fn hit_stack(&self, px_x: i32, px_y: i32) -> Vec<String> {
