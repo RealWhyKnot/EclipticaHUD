@@ -34,6 +34,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ar_archive_writer"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec"
+dependencies = [
+ "object",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -364,8 +373,8 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "debug_timer"
-version = "0.3.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+version = "0.5.0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 
 [[package]]
 name = "derive_more"
@@ -531,6 +540,12 @@ name = "fearless_simd"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4beca3cb2444e3304ac30843cc091f44ed58932353cd492ce740067bfce6b12"
+
+[[package]]
+name = "filtra_types"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41f1c187a92e1ee39a2e70ca7c569d53302c13ed721cce8deefe834595263d9f"
 
 [[package]]
 name = "find-msvc-tools"
@@ -703,6 +718,19 @@ dependencies = [
  "bytemuck",
  "read-fonts 0.41.0",
  "smallvec",
+]
+
+[[package]]
+name = "harfrust"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d29463af2039b1bd7ccf60cb9f11fafbfe14b18ab6fb1790dab57aba456e155f"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "read-fonts 0.47.0",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -1316,6 +1344,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "object"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1350,8 +1387,8 @@ checksum = "5698f600b1e6ade6b0122e8de6f94c30cb2d15cd74df2e0e34ebaeca3c6ba7f7"
 
 [[package]]
 name = "pageframe-dom"
-version = "0.3.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+version = "0.5.0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "app_units",
  "atomic_refcell",
@@ -1378,7 +1415,7 @@ dependencies = [
  "percent-encoding",
  "rayon",
  "selectors",
- "skrifa 0.48.0",
+ "skrifa 0.50.0",
  "slotmap",
  "smallvec",
  "stylo",
@@ -1396,8 +1433,8 @@ dependencies = [
 
 [[package]]
 name = "pageframe-html"
-version = "0.3.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+version = "0.5.0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "html5ever",
  "pageframe-dom",
@@ -1407,8 +1444,8 @@ dependencies = [
 
 [[package]]
 name = "pageframe-paint"
-version = "0.3.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+version = "0.5.0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "bytemuck",
  "color",
@@ -1420,7 +1457,7 @@ dependencies = [
  "pageframe-traits",
  "parley",
  "peniko",
- "skrifa 0.48.0",
+ "skrifa 0.50.0",
  "smallvec",
  "stylo",
  "taffy",
@@ -1429,8 +1466,8 @@ dependencies = [
 
 [[package]]
 name = "pageframe-render"
-version = "0.3.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+version = "0.5.0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "bytemuck",
  "color",
@@ -1450,8 +1487,8 @@ dependencies = [
 
 [[package]]
 name = "pageframe-traits"
-version = "0.3.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+version = "0.5.0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "atomic_refcell",
  "bitflags",
@@ -1463,6 +1500,7 @@ dependencies = [
  "pageframe-render",
  "serde",
  "smol_str",
+ "stacker",
  "url",
 ]
 
@@ -1501,7 +1539,7 @@ dependencies = [
 [[package]]
 name = "parley"
 version = "0.12.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "fontique",
  "hashbrown",
@@ -1530,10 +1568,10 @@ checksum = "9c4482d912d7671a7cd2089794f90ef3bb5f5f8c738230fb0fcd50fa020f0ed3"
 [[package]]
 name = "parley_engine"
 version = "0.12.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "fontique",
- "harfrust",
+ "harfrust 0.12.0",
  "hashbrown",
  "icu_locale_core",
  "icu_normalizer",
@@ -1710,6 +1748,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "psm"
+version = "0.1.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
+dependencies = [
+ "ar_archive_writer",
+ "cc",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1784,14 +1832,15 @@ dependencies = [
 
 [[package]]
 name = "read-fonts"
-version = "0.45.1"
+version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4edc8db0d972de88e53a085b1f01fb3fbdae7bb0cb7a0ce2b2f8285a412fe3ef"
+checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
 dependencies = [
  "bytemuck",
  "foldhash",
  "font-types",
  "once_cell",
+ "smallvec",
  "yoke",
 ]
 
@@ -1905,7 +1954,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "selectors"
 version = "0.42.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "bitflags",
  "cssparser",
@@ -1969,7 +2018,7 @@ dependencies = [
 [[package]]
 name = "servo_arc"
 version = "0.6.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -2035,12 +2084,15 @@ dependencies = [
 
 [[package]]
 name = "skrifa"
-version = "0.48.0"
+version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5213b4825bac3587046330052d61bfac7bd3bd0d203c758d7c2ef726fcea034"
+checksum = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe"
 dependencies = [
  "bytemuck",
- "read-fonts 0.45.1",
+ "once_cell",
+ "read-fonts 0.47.0",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -2095,6 +2147,19 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stacker"
+version = "0.1.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "libc",
+ "psm",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "static_assertions"
@@ -2157,7 +2222,7 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.23.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -2215,7 +2280,7 @@ dependencies = [
 [[package]]
 name = "stylo_atoms"
 version = "0.23.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "string_cache",
  "string_cache_codegen",
@@ -2224,7 +2289,7 @@ dependencies = [
 [[package]]
 name = "stylo_derive"
 version = "0.23.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -2236,7 +2301,7 @@ dependencies = [
 [[package]]
 name = "stylo_dom"
 version = "0.23.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "bitflags",
  "stylo_malloc_size_of",
@@ -2245,7 +2310,7 @@ dependencies = [
 [[package]]
 name = "stylo_malloc_size_of"
 version = "0.23.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "app_units",
  "cssparser",
@@ -2264,15 +2329,15 @@ dependencies = [
 [[package]]
 name = "stylo_static_prefs"
 version = "0.23.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "toml",
 ]
 
 [[package]]
 name = "stylo_taffy"
-version = "0.3.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+version = "0.5.0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "bitflags",
  "stylo",
@@ -2283,7 +2348,7 @@ dependencies = [
 [[package]]
 name = "stylo_traits"
 version = "0.23.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "app_units",
  "bitflags",
@@ -2443,7 +2508,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 [[package]]
 name = "to_shmem"
 version = "0.7.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "cssparser",
  "hashbrown",
@@ -2457,7 +2522,7 @@ dependencies = [
 [[package]]
 name = "to_shmem_derive"
 version = "0.3.0"
-source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.3.0#9052f79046c9b11c46811baa16b237bf48acf1f0"
+source = "git+https://github.com/RealWhyKnot/Pageframe?tag=v0.5.0#b5ad0df153e5a4e8efd4f468a22feddcad77dcd0"
 dependencies = [
  "darling 0.20.11",
  "proc-macro2",
@@ -2583,15 +2648,16 @@ dependencies = [
 
 [[package]]
 name = "usvg"
-version = "0.48.1"
+version = "0.51.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "977d0a4abdef933f424a99fe09f95576e089b90aebc6f016a3bc813762493e91"
+checksum = "df9fda038c83cfdaa2e872e0ca3256df6e5c31961285e316e642520c66d72074"
 dependencies = [
  "base64",
  "data-url",
+ "filtra_types",
  "flate2",
  "fontdb",
- "harfrust",
+ "harfrust 0.16.2",
  "imagesize",
  "kurbo",
  "log",
@@ -2599,7 +2665,7 @@ dependencies = [
  "roxmltree",
  "simplecss",
  "siphasher",
- "skrifa 0.44.0",
+ "skrifa 0.50.0",
  "strict-num",
  "svgtypes",
  "tiny-skia-path",

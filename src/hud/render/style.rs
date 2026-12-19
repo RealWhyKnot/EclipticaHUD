@@ -1,5 +1,6 @@
 pub(crate) const HUD_CSS: &str = r"
 :root {
+    color-scheme: dark;
     --bg: #14141c;
     --card: #1d1d29;
     --card-hi: #2a2a3c;
@@ -215,7 +216,7 @@ body.vr-mode .hud-shell { border-radius: var(--radius-vr); border: 1px solid rgb
 
 .splits-card { flex: 1; min-height: 0; gap: 6px; overflow: hidden; }
 .splits-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
-.splits-table { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
+.splits-table { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden; }
 .splits-cols { display: grid; grid-template-columns: minmax(0, 1fr) 44px 56px 50px 48px; gap: 4px; align-items: center; padding: 0 6px; }
 .splits-row { height: 22px; border-radius: 5px; font-size: 13px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .splits-row.alt { background: rgba(42, 42, 60, 0.5); }
@@ -231,7 +232,7 @@ body.vr-mode .hud-shell { border-radius: var(--radius-vr); border: 1px solid rgb
     display: flex;
     justify-content: center;
     align-items: flex-start;
-    overflow-y: auto;
+    overflow: hidden;
     z-index: 20;
 }
 .settings-overlay.has-music, .hud-shell.has-music .settings-overlay { bottom: 72px; }
@@ -327,7 +328,7 @@ body.vr-mode .hud-shell { border-radius: var(--radius-vr); border: 1px solid rgb
 .party-empty { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 12px; }
 .party-board-title { grid-column: 1 / 4; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .party-board-head { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px 64px 52px; gap: 6px; align-items: center; padding: 0 6px; min-height: 18px; flex-shrink: 0; }
-.party-rows { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
+.party-rows { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden; }
 .party-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px 64px 52px; gap: 6px; align-items: center; height: 22px; padding: 0 6px; border-radius: 5px; font-size: 13px; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .party-row.is-me { background: var(--card-hi); }
 .party-row.is-down { background: rgba(255, 200, 87, 0.16); }

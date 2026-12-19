@@ -15,11 +15,11 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 num-traits = { version = "0.2.19", default-features = false, features = ["std"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
-pageframe-dom = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.3.0", default-features = false, features = ["system-fonts", "svg"] }
-pageframe-html = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.3.0", default-features = false }
-pageframe-paint = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.3.0", default-features = false, features = ["svg"] }
-pageframe-render = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.3.0", default-features = false, features = ["vello-cpu", "svg"] }
-pageframe-traits = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.3.0", default-features = false }
+pageframe-dom = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.5.0", default-features = false, features = ["system-fonts", "svg"] }
+pageframe-html = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.5.0", default-features = false }
+pageframe-paint = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.5.0", default-features = false, features = ["svg"] }
+pageframe-render = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.5.0", default-features = false, features = ["vello-cpu", "svg"] }
+pageframe-traits = { git = "https://github.com/RealWhyKnot/Pageframe", tag = "v0.5.0", default-features = false }
 
 [dependencies.windows-sys]
 version = "0.101"
