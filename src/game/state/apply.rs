@@ -208,6 +208,9 @@ impl GameState {
     }
 
     fn boss_dead(&mut self, timestamp: u64, name: &str) {
+        if self.mode == Mode::Lobby {
+            return;
+        }
         let clean_name = clean_boss_name(name);
         if let Some(pending) = self.pending_kill.take() {
             self.record_kill(pending);
@@ -429,7 +432,7 @@ impl GameState {
             if let Some(fight) = run.fights.last_mut() {
                 let is_running = fight
                     .end_timestamp
-                    .is_none_or(|fight_end| fight_end == timestamp);
+                    .is_none_or(|fight_end| timestamp.saturating_sub(fight_end) <= 1);
                 let kill_timestamp = *fight.end_timestamp.get_or_insert(timestamp);
                 if how == RunEnd::Lobby && is_in_fight && is_running {
                     fight.is_lost = true;

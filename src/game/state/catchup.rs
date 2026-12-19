@@ -27,7 +27,7 @@ fn mark(is_boss: bool, fight: &BossFight) -> Mark {
         name: fight.name.clone(),
         start: fight.start_timestamp,
         end: fight.end_timestamp,
-        is_killed: is_boss && fight.kill.is_some(),
+        is_killed: is_boss && fight.kill.is_some() && !fight.is_lost,
         is_lost: is_boss && fight.is_lost,
     }
 }

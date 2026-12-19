@@ -224,7 +224,7 @@ impl Run {
     pub(crate) fn kills(&self) -> usize {
         self.fights
             .iter()
-            .filter(|fight| fight.kill.is_some())
+            .filter(|fight| fight.kill.is_some() && !fight.is_lost)
             .count()
     }
 
