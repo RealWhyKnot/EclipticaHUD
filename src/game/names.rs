@@ -140,6 +140,8 @@ fn known_boss(id: &str) -> Option<&'static str> {
         "ManalyteAncient" => "Abaddon",
         "Hakli" => "Ha'Kli",
         "NXObsidian" => "NX-Obsidian",
+        "DoctorBeefcake" => "Doctor Beefcake",
+        "ERNASlicer" => "ERNA Slicer",
         _ => return None,
     })
 }
@@ -261,6 +263,10 @@ mod tests {
         assert_eq!(stage_name("TheInbetween"), "The Inbetween");
         assert_eq!(boss_name("JimCBringer"), "Jim C. Bringer");
         assert_eq!(boss_name("JimCBringerPhase2(Clone)"), "Jim C. Bringer");
+        assert_eq!(boss_name("DoctorBeefcake"), "Doctor Beefcake");
+        assert_eq!(boss_name("DoctorBeefcake(Clone)"), "Doctor Beefcake");
+        assert_eq!(boss_name("ERNASlicer"), "ERNA Slicer");
+        assert_eq!(boss_name("ERNASlicer(Clone)"), "ERNA Slicer");
     }
 
     #[test]

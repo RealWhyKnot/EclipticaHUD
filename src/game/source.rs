@@ -55,7 +55,10 @@ pub(crate) fn pretty_attack(attack: &str) -> String {
         }
         text = &text[..open];
     }
-    let text = text.strip_prefix("attack_").unwrap_or(text);
+    let text = text
+        .strip_prefix("attack_")
+        .or_else(|| text.strip_prefix("atk_"))
+        .unwrap_or(text);
     let text = text.strip_suffix("_VFX").unwrap_or(text);
     let text = text.strip_suffix("Hitbox").unwrap_or(text);
     let text = text
@@ -143,6 +146,26 @@ mod tests {
         };
         assert_eq!(describe("(Yuki) frostBeam"), "Yuki|Frost Beam");
         assert_eq!(describe("(Khepri) attack_Claws2"), "Khepri|Claws 2");
+        assert_eq!(
+            describe("(Doctor Beefcake) attack_GigaSlam"),
+            "Doctor Beefcake|Giga Slam"
+        );
+        assert_eq!(
+            describe("(Doctor Beefcake) attack_grappleSlash"),
+            "Doctor Beefcake|Grapple Slash"
+        );
+        assert_eq!(
+            describe("(ERNA Slicer) attack_bigSliceLeft"),
+            "ERNA Slicer|Big Slice Left"
+        );
+        assert_eq!(
+            describe("(ERNA Slicer) attack_hexSlice7"),
+            "ERNA Slicer|Hex Slice 7"
+        );
+        assert_eq!(describe("(Pandora) JetPierce"), "Pandora|Jet Pierce");
+        assert_eq!(describe("(Zaveah) atk_PileRange"), "Zaveah|Pile Range");
+        assert_eq!(describe("(Zaveah) atk_Crush"), "Zaveah|Crush");
+        assert_eq!(describe("(Kodama) atk"), "Kodama|Atk");
         assert_eq!(
             describe("(The Gravetender) attack_roar"),
             "The Gravetender|Roar"
