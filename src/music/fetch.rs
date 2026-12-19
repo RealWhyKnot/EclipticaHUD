@@ -407,6 +407,57 @@ fn download_to_cache(
     fetched
 }
 
+fn replace_cache_file(part: &Path, path: &Path) -> Result<(), FetchError> {
+    let serial = NEXT_PART.fetch_add(1, Ordering::Relaxed);
+    let backup = path.with_extension(format!("m4a.{}.{serial}.part", std::process::id()));
+    let has_backup = std::fs::rename(path, &backup).is_ok();
+    match std::fs::rename(part, path) {
+        Ok(()) => {
+            if has_backup {
+                let _ = std::fs::remove_file(&backup);
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if has_backup {
+                let _ = std::fs::rename(&backup, path);
+            }
+            Err(FetchError::Disk(error))
+        }
+    }
+}
+
+fn refresh_hosted_audio(
+    directory: &Path,
+    id: VideoId,
+    path: &Path,
+    url: &str,
+    cancel: &Cancel,
+    mut downloader: impl FnMut(&str, &Path, &Cancel) -> Result<(), FetchError>,
+) -> Result<(), FetchError> {
+    if cancel.is_cancelled() {
+        return Err(FetchError::Cancelled);
+    }
+    let serial = NEXT_PART.fetch_add(1, Ordering::Relaxed);
+    let part = directory.join(format!("{id}.{}.{serial}.part", std::process::id()));
+    let refreshed = downloader(url, &part, cancel).and_then(|()| {
+        if cancel.is_cancelled() {
+            return Err(FetchError::Cancelled);
+        }
+        if !is_media(&part) || has_video_track(&part) {
+            return Err(FetchError::NotMedia);
+        }
+        replace_cache_file(&part, path)
+    });
+    if part.exists() {
+        let _ = std::fs::remove_file(&part);
+    }
+    if cancel.is_cancelled() {
+        return Err(FetchError::Cancelled);
+    }
+    refreshed
+}
+
 fn fetch_with(
     directory: &Path,
     id: VideoId,
@@ -425,6 +476,24 @@ fn fetch_with(
     if let Some(url) = hosted_url(id) {
         match download_to_cache(directory, id, &path, &url, cancel, &mut downloader) {
             Ok(()) => {
+                if has_video_track(&path) {
+                    debug!("{id} hosted download had a video track, retrying audio-only");
+                    let retry_url = format!("{url}?audio=1");
+                    match refresh_hosted_audio(
+                        directory,
+                        id,
+                        &path,
+                        &retry_url,
+                        cancel,
+                        &mut downloader,
+                    ) {
+                        Ok(()) => {}
+                        Err(FetchError::Cancelled) => return Err(FetchError::Cancelled),
+                        Err(error) => {
+                            debug!("{id} audio-only retry failed ({error}), keeping hosted file");
+                        }
+                    }
+                }
                 debug!("{id} fetched from {}", host(&url));
                 return Ok(path);
             }
@@ -993,5 +1062,70 @@ mod tests {
         assert!(!part.exists());
         assert!(unrelated.exists());
         assert!(custom.exists());
+    }
+
+    #[test]
+    fn hosted_video_track_retries_audio_only_query_and_replaces_cache() {
+        let directory = TestDir::new("hosted-video-retry");
+        let cancel = Cancel::default();
+        let mut muxed_moov = mp4_box(*b"mvhd", &[0_u8; 24]);
+        muxed_moov.extend_from_slice(&mp4_track_box(*b"soun"));
+        muxed_moov.extend_from_slice(&mp4_track_box(*b"vide"));
+        let mut muxed = mp4_box(*b"ftyp", b"isom\0\0\x02\0isommp41");
+        muxed.extend_from_slice(&mp4_box(*b"moov", &muxed_moov));
+
+        let mut clean = mp4_box(*b"ftyp", b"M4A \0\0\0\0M4A isom");
+        clean.extend_from_slice(&mp4_box(*b"moov", &mp4_track_box(*b"soun")));
+
+        let mut urls = Vec::new();
+        let path = fetch_with(
+            &directory.0,
+            "fmuyHQHXlxA",
+            &cancel,
+            |url, part, _| {
+                urls.push(url.to_string());
+                let bytes = if url.ends_with("?audio=1") {
+                    &clean
+                } else {
+                    &muxed
+                };
+                std::fs::write(part, bytes).expect("part is writable");
+                Ok(())
+            },
+            |_, _| panic!("resolver should not run when hosted retry succeeds"),
+        )
+        .expect("hosted retry should succeed");
+
+        assert_eq!(
+            urls,
+            vec![
+                "https://ecliptica.whyknot.dev/music/fmuyHQHXlxA.m4a",
+                "https://ecliptica.whyknot.dev/music/fmuyHQHXlxA.m4a?audio=1",
+            ]
+        );
+        assert!(is_media(&path));
+        assert!(!has_video_track(&path));
+        assert!(!directory.has_parts());
+
+        let fallback_dir = TestDir::new("hosted-video-retry-fallback");
+        let fallback_path = fetch_with(
+            &fallback_dir.0,
+            "fmuyHQHXlxA",
+            &cancel,
+            |url, part, _| {
+                if url.ends_with("?audio=1") {
+                    Err(FetchError::Download(Some(22)))
+                } else {
+                    std::fs::write(part, &muxed).expect("part is writable");
+                    Ok(())
+                }
+            },
+            |_, _| panic!("resolver should not run when initial hosted file is kept"),
+        )
+        .expect("initial hosted file should be kept if retry fails");
+
+        assert!(is_media(&fallback_path));
+        assert!(has_video_track(&fallback_path));
+        assert!(!fallback_dir.has_parts());
     }
 }
