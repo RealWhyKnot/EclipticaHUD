@@ -198,6 +198,14 @@ const TRACKS: &[(&str, &[Track])] = &[
         ],
     ),
     (
+        "Doctor Beefcake",
+        &[Track::looped("eCf5RFjRy7M", 6_100, 9_600, 315_800).with_entry(5_300, 1_000)],
+    ),
+    (
+        "ERNA Slicer",
+        &[Track::looped("pvy9km7g6fw", 21_600, 23_800, 573_400).with_entry(4_000, 1_000)],
+    ),
+    (
         "Gilgamesh",
         &[
             Track::looped("L5q4uYj-gyg", 5_500, 11_000, 228_000).with_entry(5_500, 1_000),
@@ -593,6 +601,16 @@ mod tests {
             Track::looped("tSSSxEuwvE4", 1_000, 1_000, 306_000).with_entry(1_500, 1_000),
         ),
         (
+            "DoctorBeefcake",
+            1,
+            Track::looped("eCf5RFjRy7M", 6_100, 9_600, 315_800).with_entry(5_300, 1_000),
+        ),
+        (
+            "ERNASlicer",
+            1,
+            Track::looped("pvy9km7g6fw", 21_600, 23_800, 573_400).with_entry(4_000, 1_000),
+        ),
+        (
             "Gilgamesh",
             1,
             Track::looped("L5q4uYj-gyg", 5_500, 11_000, 228_000).with_entry(5_500, 1_000),
@@ -801,8 +819,8 @@ mod tests {
     ];
 
     #[test]
-    fn all_36_bosses_and_phases_resolve_to_expected_tracks() {
-        assert_eq!(TRACKS.len(), 36);
+    fn all_38_bosses_and_phases_resolve_to_expected_tracks() {
+        assert_eq!(TRACKS.len(), 38);
         assert!(TRACKS.windows(2).all(|pair| pair[0].0 < pair[1].0));
         for &(boss, phase, expected) in EXPECTED {
             assert_eq!(
@@ -811,6 +829,11 @@ mod tests {
                 "{boss} phase {phase}"
             );
         }
+        assert_eq!(
+            boss_track("DoctorBeefcake(Clone)"),
+            track_for("Doctor Beefcake", 1)
+        );
+        assert_eq!(boss_track("ERNASlicer(Clone)"), track_for("ERNA Slicer", 1));
     }
 
     #[test]
@@ -918,7 +941,7 @@ mod tests {
     #[test]
     fn every_id_is_a_youtube_id_and_safe_as_a_file_name() {
         let track_ids = all();
-        assert_eq!(track_ids.len(), 77);
+        assert_eq!(track_ids.len(), 79);
         assert!(track_ids.iter().all(|id| is_youtube_id(id)));
         let mut folded: Vec<String> = track_ids.iter().map(|id| id.to_ascii_lowercase()).collect();
         folded.sort();

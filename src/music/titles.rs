@@ -258,6 +258,20 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
         },
     ),
     (
+        "eCf5RFjRy7M",
+        TrackInfo {
+            title: "Armor-Clad Faith",
+            artist: "Daisuke Ishiwatari",
+        },
+    ),
+    (
+        "pvy9km7g6fw",
+        TrackInfo {
+            title: "Bury the Light",
+            artist: "Casey Edwards",
+        },
+    ),
+    (
         "L5q4uYj-gyg",
         TrackInfo {
             title: "Tenebre Rosso Sangue",
