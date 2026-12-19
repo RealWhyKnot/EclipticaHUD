@@ -7,7 +7,6 @@ use tracing::info;
 const RECOVERY_DELAY: Duration = Duration::from_secs(4);
 const BASE_COOLDOWN: Duration = Duration::from_secs(30);
 const MAX_COOLDOWN: Duration = Duration::from_secs(120);
-const MAX_MP_DROPS: u8 = 2;
 const MAX_IN_FLIGHT: usize = 8;
 
 #[derive(Clone, Debug)]
@@ -32,32 +31,12 @@ fn is_external_url(asset: &str) -> bool {
     asset.starts_with("https://") || asset.starts_with("http://")
 }
 
-fn is_media_proxy(asset: &str) -> bool {
-    asset.starts_with("mp:")
-}
-
+#[derive(Default)]
 pub(super) struct AssetCache {
-    resolved: HashMap<String, String>,
     cooldowns: HashMap<String, Cooldown>,
     in_flight: VecDeque<(u64, SentAssets)>,
     latest_nonce: Option<u64>,
     next_recovery: Option<Instant>,
-    mp_enabled: bool,
-    mp_drops: u8,
-}
-
-impl Default for AssetCache {
-    fn default() -> AssetCache {
-        AssetCache {
-            resolved: HashMap::new(),
-            cooldowns: HashMap::new(),
-            in_flight: VecDeque::new(),
-            latest_nonce: None,
-            next_recovery: None,
-            mp_enabled: true,
-            mp_drops: 0,
-        }
-    }
 }
 
 impl AssetCache {
@@ -83,11 +62,6 @@ impl AssetCache {
         if !is_external_url(source) {
             return source.to_string();
         }
-        if self.mp_enabled
-            && let Some(cached) = self.resolved.get(source)
-        {
-            return cached.clone();
-        }
         if self
             .cooldowns
             .get(source)
@@ -106,11 +80,6 @@ impl AssetCache {
     ) -> Option<String> {
         if !is_external_url(source) {
             return Some(source.to_string());
-        }
-        if self.mp_enabled
-            && let Some(cached) = self.resolved.get(source)
-        {
-            return Some(cached.clone());
         }
         if self
             .cooldowns
@@ -184,34 +153,11 @@ impl AssetCache {
         returned: Option<&str>,
         now: Instant,
     ) -> bool {
-        if !is_external_url(&slot.source) {
+        if !is_external_url(&slot.source) || !is_external_url(&slot.sent) {
             return false;
         }
-        if is_media_proxy(&slot.sent) {
-            if returned.is_some() {
-                self.mp_drops = 0;
-                return false;
-            }
-            self.resolved.remove(&slot.source);
-            self.mp_drops = self.mp_drops.saturating_add(1);
-            if self.mp_drops >= MAX_MP_DROPS {
-                self.mp_enabled = false;
-                info!("discord rejected cached media-proxy {label}; falling back to source urls");
-            } else {
-                info!("discord dropped cached media-proxy {label}; retrying source url");
-            }
-            return true;
-        }
-        if !is_external_url(&slot.sent) {
-            return false;
-        }
-        if let Some(proxy_id) = returned {
-            if is_media_proxy(proxy_id) {
-                self.resolved
-                    .insert(slot.source.clone(), proxy_id.to_string());
-            }
+        if returned.is_some() {
             self.cooldowns.remove(&slot.source);
-            self.mp_drops = 0;
             return false;
         }
         let streak = self
@@ -277,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn caches_resolved_media_proxy_id_and_reuses_it() {
+    fn keeps_sending_source_url_instead_of_discord_media_proxy_token() {
         let now = Instant::now();
         let url = "https://ecliptica.whyknot.dev/wiki-data/media/gmfuncflat3.webp";
         let mp = "mp:external/abc123/https/ecliptica.whyknot.dev/wiki-data/media/gmfuncflat3.webp";
@@ -299,10 +245,9 @@ mod tests {
         );
         assert!(!cache.recovery_ready(now + RECOVERY_DELAY));
 
-        let (reused_large, reused_small) =
-            cache.pick_images(&activity, now + Duration::from_secs(15));
-        assert_eq!(reused_large, mp);
-        assert_eq!(reused_small.as_deref(), Some("class_thaumaturge"));
+        let (next_large, next_small) = cache.pick_images(&activity, now + Duration::from_secs(15));
+        assert_eq!(next_large, url);
+        assert_eq!(next_small.as_deref(), Some("class_thaumaturge"));
     }
 
     #[test]
@@ -348,71 +293,7 @@ mod tests {
             after_cooldown,
         );
         assert!(!cache.has_expired_cooldown(&activity, after_cooldown));
-        assert_eq!(cache.pick_images(&activity, after_cooldown).0, mp);
-    }
-
-    #[test]
-    fn rejected_cached_mp_evicts_and_disables_after_repeated_drops() {
-        let now = Instant::now();
-        let url = "https://ecliptica.whyknot.dev/wiki-data/media/hallow.webp";
-        let mp = "mp:external/hash/https/ecliptica.whyknot.dev/wiki-data/media/hallow.webp";
-        let activity = sample_activity(url, "logo", None);
-        let mut cache = AssetCache::default();
-
-        cache.record_sent(1, &activity, url, None);
-        cache.on_reply(
-            &ActivityReply {
-                nonce: Some(1),
-                large_image: Some(mp.to_string()),
-                small_image: None,
-            },
-            now,
-        );
-        assert_eq!(cache.pick_images(&activity, now).0, mp);
-
-        cache.record_sent(2, &activity, mp, None);
-        cache.on_reply(
-            &ActivityReply {
-                nonce: Some(2),
-                large_image: None,
-                small_image: None,
-            },
-            now,
-        );
-        assert!(cache.recovery_ready(now + RECOVERY_DELAY));
-        assert_eq!(cache.pick_images(&activity, now + RECOVERY_DELAY).0, url);
-
-        cache.record_sent(3, &activity, url, None);
-        cache.on_reply(
-            &ActivityReply {
-                nonce: Some(3),
-                large_image: Some(mp.to_string()),
-                small_image: None,
-            },
-            now + Duration::from_secs(5),
-        );
-        assert_eq!(
-            cache.pick_images(&activity, now + Duration::from_secs(5)).0,
-            mp
-        );
-
-        cache.mp_drops = MAX_MP_DROPS - 1;
-        cache.record_sent(4, &activity, mp, None);
-        cache.on_reply(
-            &ActivityReply {
-                nonce: Some(4),
-                large_image: None,
-                small_image: None,
-            },
-            now + Duration::from_secs(6),
-        );
-        assert!(!cache.mp_enabled);
-        assert_eq!(
-            cache
-                .pick_images(&activity, now + Duration::from_secs(10))
-                .0,
-            url
-        );
+        assert_eq!(cache.pick_images(&activity, after_cooldown).0, url);
     }
 
     #[test]
@@ -437,7 +318,7 @@ mod tests {
             },
             now,
         );
-        assert_eq!(cache.pick_images(&lobby, now).0, lobby_mp);
+        assert_eq!(cache.pick_images(&lobby, now).0, lobby_url);
         assert_eq!(cache.pick_images(&stage, now).0, stage_url);
 
         cache.record_sent(3, &lobby, lobby_url, None);
