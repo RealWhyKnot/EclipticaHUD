@@ -36,6 +36,75 @@ fn join_secret(body: &str) -> Option<String> {
     json_str(body, "secret")
 }
 
+#[derive(Debug)]
+pub(super) struct ActivityReply {
+    pub nonce: Option<u64>,
+    pub large_image: Option<String>,
+    pub small_image: Option<String>,
+}
+
+#[derive(Debug)]
+pub(super) struct Pumped {
+    pub joins: Vec<String>,
+    pub replies: Vec<ActivityReply>,
+}
+
+fn json_object<'body>(body: &'body str, key: &str) -> Option<&'body str> {
+    let needle = format!("\"{key}\"");
+    let mut offset = 0usize;
+    while let Some(found) = body[offset..].find(&needle) {
+        let after_key = offset + found + needle.len();
+        let rest = body[after_key..].trim_start();
+        if let Some(after_colon) = rest.strip_prefix(':') {
+            let trimmed = after_colon.trim_start();
+            if trimmed.starts_with('{') {
+                let mut depth = 0usize;
+                let mut is_in_string = false;
+                let mut is_escaped = false;
+                for (index, byte) in trimmed.bytes().enumerate() {
+                    if is_in_string {
+                        if is_escaped {
+                            is_escaped = false;
+                        } else if byte == b'\\' {
+                            is_escaped = true;
+                        } else if byte == b'"' {
+                            is_in_string = false;
+                        }
+                    } else if byte == b'"' {
+                        is_in_string = true;
+                    } else if byte == b'{' {
+                        depth += 1;
+                    } else if byte == b'}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(&trimmed[..=index]);
+                        }
+                    }
+                }
+                return None;
+            }
+        }
+        offset = after_key;
+    }
+    None
+}
+
+fn reply_assets(body: &str) -> ActivityReply {
+    let nonce = json_str(body, "nonce").and_then(|value| value.parse::<u64>().ok());
+    let Some(assets) = json_object(body, "assets") else {
+        return ActivityReply {
+            nonce,
+            large_image: None,
+            small_image: None,
+        };
+    };
+    ActivityReply {
+        nonce,
+        large_image: json_str(assets, "large_image"),
+        small_image: json_str(assets, "small_image"),
+    }
+}
+
 pub(super) struct Connection {
     pipe: File,
     nonce: u64,
@@ -72,10 +141,11 @@ impl Connection {
         self.pipe.write_all(&frame(opcode, body))
     }
 
-    pub(super) fn command(&mut self, body: impl FnOnce(u64) -> String) -> io::Result<()> {
+    pub(super) fn command(&mut self, body: impl FnOnce(u64) -> String) -> io::Result<u64> {
         self.nonce += 1;
         let text = body(self.nonce);
-        self.send(1, &text)
+        self.send(1, &text)?;
+        Ok(self.nonce)
     }
 
     fn available(&self) -> io::Result<u32> {
@@ -130,11 +200,12 @@ impl Connection {
         while Instant::now() < deadline {
             match self.next_frame()? {
                 Some((1, body)) if json_str(&body, "evt").as_deref() == Some("READY") => {
-                    return self.command(|nonce| {
+                    self.command(|nonce| {
                         format!(
                             "{{\"cmd\":\"SUBSCRIBE\",\"evt\":\"ACTIVITY_JOIN\",\"nonce\":\"{nonce}\"}}"
                         )
-                    });
+                    })?;
+                    return Ok(());
                 }
                 Some((2, body)) => {
                     return Err(io::Error::new(io::ErrorKind::ConnectionRefused, body));
@@ -146,8 +217,9 @@ impl Connection {
         Err(io::Error::new(io::ErrorKind::TimedOut, "no READY"))
     }
 
-    pub(super) fn pump(&mut self) -> io::Result<Vec<String>> {
+    pub(super) fn pump(&mut self) -> io::Result<Pumped> {
         let mut joins = Vec::new();
+        let mut replies = Vec::new();
         while let Some((opcode, body)) = self.next_frame()? {
             match opcode {
                 3 => self.send(4, &body)?,
@@ -167,12 +239,13 @@ impl Connection {
                             info!("reply {shown}");
                             self.last_reply = shown;
                         }
+                        replies.push(reply_assets(&body));
                         set_link(Link::Connected);
                     }
                 }
             }
         }
-        Ok(joins)
+        Ok(Pumped { joins, replies })
     }
 }
 
@@ -243,7 +316,9 @@ mod tests {
             "04:02:02",
             "ECLIPTICA - now in stage: Stage_BalboaRuins on phase: 0.19 as class: Nekomancer",
         );
-        let payload = activity(&game_state, now, 1_800_000_000).unwrap();
+        let payload = activity(&game_state, now, 1_800_000_000)
+            .unwrap()
+            .to_default_json();
         let reply = format!("{{\"cmd\":\"SET_ACTIVITY\",\"data\":{payload},\"nonce\":\"1\"}}");
         let big = format!(
             "{{\"cmd\":\"SET_ACTIVITY\",\"data\":{payload},\"pad\":\"{}\"}}",
@@ -265,13 +340,22 @@ mod tests {
         });
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut joins = Vec::new();
+        let mut replies = Vec::new();
         while !sender.is_finished() || connection.available().unwrap() > 0 {
             assert!(Instant::now() < deadline, "frames never arrived");
-            joins.extend(connection.pump().unwrap());
+            let pumped = connection.pump().unwrap();
+            joins.extend(pumped.joins);
+            replies.extend(pumped.replies);
             std::thread::sleep(Duration::from_millis(5));
         }
         let mut writer = sender.join().unwrap();
         assert_eq!(joins, [LOCATION]);
+        assert_eq!(replies.len(), 2);
+        assert_eq!(
+            replies[0].large_image.as_deref(),
+            Some("https://ecliptica.whyknot.dev/wiki-data/media/balboa-ruins.webp")
+        );
+        assert_eq!(replies[0].small_image.as_deref(), Some("class_nekomancer"));
         writer
             .write_all(&frame(2, &format!("{{\"secret\":\"{LOCATION}\"}}")))
             .unwrap();
@@ -350,7 +434,9 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let payload = activity(&game_state, now, unix_now).unwrap();
+        let payload = activity(&game_state, now, unix_now)
+            .unwrap()
+            .to_default_json();
         let mut connection = Connection::open().expect("Discord running with IPC");
         let process_id = std::process::id();
         connection

@@ -82,10 +82,28 @@ pub(super) fn boss_large(base: &str, display: &str) -> String {
         .unwrap_or_else(|| LOGO.to_string())
 }
 
+pub(super) fn boss_fallback(base: &str) -> String {
+    boss_art(base).unwrap_or_else(|| LOGO.to_string())
+}
+
 pub(super) fn class_small(class: &str) -> Option<String> {
-    catalog::class_image(class)
+    class_art(class).or_else(|| catalog::class_image(class).and_then(fits))
+}
+
+pub(super) fn class_fallback(class: &str) -> Option<String> {
+    class_art(class)
+}
+
+pub(super) fn lobby_large() -> String {
+    catalog::map_image("Beginning Lobby", "Beginning Lobby")
         .and_then(fits)
-        .or_else(|| class_art(class))
+        .unwrap_or_else(|| LOGO.to_string())
+}
+
+pub(super) fn intermission_large() -> String {
+    catalog::map_image("The Inbetween", "TheInbetween")
+        .and_then(fits)
+        .unwrap_or_else(|| LOGO.to_string())
 }
 
 pub(super) fn map_large(stage: &str) -> String {
@@ -139,6 +157,20 @@ mod tests {
         assert_eq!(
             map_large("CalamityPalaceV2"),
             "https://ecliptica.whyknot.dev/wiki-data/media/calpalace.webp"
+        );
+        assert_eq!(
+            lobby_large(),
+            "https://ecliptica.whyknot.dev/wiki-data/media/beginning-lobby.webp"
+        );
+        assert_eq!(
+            intermission_large(),
+            "https://ecliptica.whyknot.dev/wiki-data/media/the-inbetween.webp"
+        );
+        assert_eq!(boss_fallback("Corus"), "boss_corus");
+        assert_eq!(boss_fallback("SomeNewBoss"), "logo");
+        assert_eq!(
+            class_fallback("Thaumaturge").as_deref(),
+            Some("class_thaumaturge")
         );
         assert_eq!(map_large("SomeNewMap"), "logo");
         assert_eq!(

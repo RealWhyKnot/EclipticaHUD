@@ -58,13 +58,17 @@ const FALLBACK: &[(Kind, &str, &str)] = &[
     (Kind::Boss, "voltqueen", "voltqueenrender.webp"),
     (Kind::Boss, "steven", "stevennew.webp"),
     (Kind::Boss, "jimcbringer", "jim-c.-bringer-icon.webp"),
-    (Kind::Map, "hallofbeginnings", "beginning-lobby.webp"),
+    (Kind::Map, "beginninglobby", "beginning-lobby.webp"),
+    (Kind::Map, "hallofbeginnings", "map1.webp"),
+    (Kind::Map, "map1", "map1.webp"),
     (Kind::Map, "balboaruins", "balboa-ruins.webp"),
     (Kind::Map, "calamitypalace", "calamity-palace.webp"),
     (Kind::Map, "calamitypalace2", "calpalace.webp"),
     (Kind::Map, "calamitypalacev2", "calpalace.webp"),
+    (Kind::Map, "calpalace", "calpalace.webp"),
     (Kind::Map, "copiedcity", "copied-city.webp"),
     (Kind::Map, "gmbigcity", "gm-bigcity2.webp"),
+    (Kind::Map, "gmbigcity2", "gm-bigcity2.webp"),
     (Kind::Map, "gmcarcon", "carcon.webp"),
     (Kind::Map, "gmfuncflat", "gmfuncflat.webp"),
     (Kind::Map, "gmfuncflat3", "gmfuncflat3.webp"),
@@ -78,10 +82,16 @@ const FALLBACK: &[(Kind, &str, &str)] = &[
     (Kind::Map, "vrchathub", "vrchat-hub.webp"),
     (Kind::Map, "halrammines", "halrammines.webp"),
     (Kind::Map, "crystalmines", "halrammines.webp"),
+    (Kind::Map, "bringer", "jim.webp"),
+    (Kind::Map, "bringersdesert", "jim.webp"),
+    (Kind::Map, "jim", "jim.webp"),
     (Kind::Map, "bringermothership", "bringermothership.webp"),
     (Kind::Map, "groundzero", "groundzero.webp"),
     (Kind::Map, "altarofdestruction", "altardest.webp"),
+    (Kind::Map, "altardest", "altardest.webp"),
     (Kind::Map, "endoftime", "end-of-time.webp"),
+    (Kind::Map, "theendoftime", "end-of-time.webp"),
+    (Kind::Map, "gilgamesh", "end-of-time.webp"),
     (Kind::Map, "theinbetween", "the-inbetween.webp"),
     (Kind::Map, "foresttest", "foresttest.webp"),
 ];
@@ -370,8 +380,20 @@ mod tests {
     fn lookups_normalize_and_prefer_the_synced_catalog() {
         let empty = Catalog::default();
         assert_eq!(
-            resolve(&empty, Kind::Map, &["Hall of Beginnings"]).as_deref(),
+            resolve(&empty, Kind::Map, &["Beginning Lobby"]).as_deref(),
             Some("https://ecliptica.whyknot.dev/wiki-data/media/beginning-lobby.webp")
+        );
+        assert_eq!(
+            resolve(&empty, Kind::Map, &["Hall of Beginnings"]).as_deref(),
+            Some("https://ecliptica.whyknot.dev/wiki-data/media/map1.webp")
+        );
+        assert_eq!(
+            resolve(&empty, Kind::Map, &["Bringer", "Bringer's Desert"]).as_deref(),
+            Some("https://ecliptica.whyknot.dev/wiki-data/media/jim.webp")
+        );
+        assert_eq!(
+            resolve(&empty, Kind::Map, &["Gilgamesh"]).as_deref(),
+            Some("https://ecliptica.whyknot.dev/wiki-data/media/end-of-time.webp")
         );
         assert_eq!(
             resolve(&empty, Kind::Boss, &["QueenVolt", "Zaveah"]).as_deref(),

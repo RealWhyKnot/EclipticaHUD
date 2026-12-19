@@ -1,12 +1,14 @@
 mod activity;
 mod art;
+mod assets;
 mod catalog;
 mod ipc;
 mod log;
 mod redact;
 
-pub(crate) use activity::activity;
+pub(crate) use activity::{Activity, activity};
 use activity::{clip, escape_json, is_valid_location};
+use assets::AssetCache;
 use ipc::{Connection, DIAGNOSTIC_CLIP, set_activity_command};
 pub(crate) use log::init as log_init;
 use redact::redact;
@@ -82,15 +84,16 @@ fn connect() -> Option<Connection> {
     if cfg!(test) { None } else { Connection::open() }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Message {
-    Show(Option<String>),
+    Show(Option<Box<Activity>>),
     Off,
 }
 
 pub(crate) struct Presence {
     sender: Sender<Message>,
     last: Message,
+    start_anchor: Option<(u64, u64)>,
 }
 
 impl Presence {
@@ -101,11 +104,17 @@ impl Presence {
         Presence {
             sender,
             last: Message::Off,
+            start_anchor: None,
         }
     }
 
-    pub(crate) fn show(&mut self, activity: Option<String>) {
-        let next = Message::Show(activity);
+    pub(crate) fn show(&mut self, mut activity: Option<Activity>) {
+        if let Some(item) = activity.as_mut() {
+            item.stabilize_start(&mut self.start_anchor);
+        } else {
+            self.start_anchor = None;
+        }
+        let next = Message::Show(activity.map(Box::new));
         if self.last != next {
             let _ = self.sender.send(next.clone());
             self.last = next;
@@ -115,15 +124,99 @@ impl Presence {
     pub(crate) fn off(&mut self) {
         let _ = self.sender.send(Message::Off);
         self.last = Message::Off;
+        self.start_anchor = None;
+    }
+}
+
+struct WorkerState {
+    sent: Message,
+    sent_payload: Option<String>,
+    assets: AssetCache,
+    next_send: Instant,
+}
+
+impl WorkerState {
+    fn new() -> WorkerState {
+        WorkerState {
+            sent: Message::Off,
+            sent_payload: None,
+            assets: AssetCache::default(),
+            next_send: Instant::now(),
+        }
+    }
+
+    fn reset_connection(&mut self) {
+        self.sent = Message::Off;
+        self.sent_payload = None;
+        self.assets.reset_connection();
+    }
+
+    fn pump_and_send(
+        &mut self,
+        active: &mut Connection,
+        activity: Option<&Activity>,
+    ) -> io::Result<()> {
+        let pumped = active.pump()?;
+        let now = Instant::now();
+        for join in &pumped.joins {
+            launch_vrchat(join);
+        }
+        for reply in &pumped.replies {
+            self.assets.on_reply(reply, now);
+        }
+        let is_recovering = self.assets.recovery_ready(now);
+        let is_retry_due = activity.is_some_and(|item| self.assets.has_expired_cooldown(item, now));
+        let is_shown = matches!(&self.sent, Message::Show(shown) if shown.as_deref() == activity);
+        let should_send = if is_recovering {
+            true
+        } else if !is_shown || is_retry_due {
+            now >= self.next_send
+        } else {
+            false
+        };
+        if !should_send {
+            return Ok(());
+        }
+        let process_id = std::process::id();
+        let rendered = activity.map(|item| {
+            let (large, small) = self.assets.pick_images(item, now);
+            let json = item.render_json(&large, small.as_deref());
+            (json, large, small)
+        });
+        let next_json = rendered.as_ref().map(|(json, _, _)| json.as_str());
+        let is_duplicate_payload = !is_recovering
+            && !is_retry_due
+            && self.sent_payload.as_deref() == next_json
+            && is_shown;
+        if is_duplicate_payload {
+            return Ok(());
+        }
+        let nonce = active.command(|nonce| set_activity_command(process_id, nonce, next_json))?;
+        if let (Some(item), Some((_, large, small))) = (activity, &rendered) {
+            self.assets
+                .record_sent(nonce, item, large, small.as_deref());
+        } else {
+            self.assets.reset_connection();
+        }
+        info!(
+            "set_activity {}",
+            next_json.map_or_else(
+                || "clear".to_string(),
+                |detail| redact(detail).chars().take(DIAGNOSTIC_CLIP).collect()
+            )
+        );
+        self.sent = Message::Show(activity.cloned().map(Box::new));
+        self.sent_payload = next_json.map(str::to_string);
+        self.next_send = now + SEND_GAP;
+        Ok(())
     }
 }
 
 fn worker(receiver: &Receiver<Message>) {
     let mut want = Message::Off;
-    let mut sent = Message::Off;
+    let mut state = WorkerState::new();
     let mut connection: Option<Connection> = None;
     let mut next_try = Instant::now();
-    let mut next_send = Instant::now();
     loop {
         match receiver.recv_timeout(POLL) {
             Ok(message) => {
@@ -137,11 +230,11 @@ fn worker(receiver: &Receiver<Message>) {
         }
         let Message::Show(activity) = &want else {
             if let Some(mut active) = connection.take() {
-                if matches!(sent, Message::Show(Some(_))) {
+                if matches!(state.sent, Message::Show(Some(_))) {
                     let process_id = std::process::id();
                     let _ = active.command(|nonce| set_activity_command(process_id, nonce, None));
                 }
-                sent = Message::Off;
+                state.reset_connection();
             }
             set_link(Link::Off);
             continue;
@@ -152,7 +245,7 @@ fn worker(receiver: &Receiver<Message>) {
             }
             if let Some(active) = connect() {
                 connection = Some(active);
-                sent = Message::Off;
+                state.reset_connection();
                 set_link(Link::Connected);
             } else {
                 next_try = Instant::now() + RETRY;
@@ -163,31 +256,10 @@ fn worker(receiver: &Receiver<Message>) {
         let Some(active) = connection.as_mut() else {
             continue;
         };
-        let result = active.pump().and_then(|joins| {
-            for join in &joins {
-                launch_vrchat(join);
-            }
-            let is_shown = matches!(&sent, Message::Show(shown) if shown == activity);
-            if !is_shown && Instant::now() >= next_send {
-                let process_id = std::process::id();
-                active.command(|nonce| {
-                    set_activity_command(process_id, nonce, activity.as_deref())
-                })?;
-                info!(
-                    "set_activity {}",
-                    activity.as_deref().map_or_else(
-                        || "clear".to_string(),
-                        |detail| redact(detail).chars().take(DIAGNOSTIC_CLIP).collect()
-                    )
-                );
-                sent = Message::Show(activity.clone());
-                next_send = Instant::now() + SEND_GAP;
-            }
-            Ok(())
-        });
-        if let Err(error) = result {
+        if let Err(error) = state.pump_and_send(active, activity.as_deref()) {
             info!("connection lost: {error}");
             connection = None;
+            state.assets.reset_connection();
             next_try = Instant::now() + RETRY;
             set_link(Link::Waiting);
         }
@@ -202,8 +274,8 @@ pub(crate) fn join_listener() {
             connection = connect();
         }
         match connection.as_mut().map(Connection::pump) {
-            Some(Ok(joins)) => {
-                if let Some(join) = joins.first() {
+            Some(Ok(pumped)) => {
+                if let Some(join) = pumped.joins.first() {
                     launch_vrchat(join);
                     return;
                 }

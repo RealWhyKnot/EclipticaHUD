@@ -181,7 +181,9 @@ mod tests {
             "04:02:02",
             "ECLIPTICA - now in stage: Stage_BalboaRuins on phase: 0.19 as class: Nekomancer",
         );
-        let payload = activity(&game_state, now, 1_800_000_000).unwrap();
+        let payload = activity(&game_state, now, 1_800_000_000)
+            .unwrap()
+            .to_default_json();
         assert!(
             payload.contains(location) || payload.contains("instanceId="),
             "{payload}"
