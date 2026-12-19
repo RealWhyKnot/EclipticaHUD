@@ -1,5 +1,6 @@
+use super::decode::opus_cache_window;
 use super::resolve::{ResolveError, Resolved, host, resolve};
-use super::tracks::{VideoId, all};
+use super::tracks::{VideoId, all, cache_window};
 use crate::update::system_command;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -67,6 +68,23 @@ pub(crate) fn cache_directory() -> Option<PathBuf> {
 
 pub(crate) fn cached(directory: &Path, id: VideoId) -> PathBuf {
     directory.join(format!("{id}.m4a"))
+}
+
+pub(crate) fn cached_opus(directory: &Path, id: &str) -> PathBuf {
+    directory.join(format!("{id}.opus"))
+}
+
+pub(crate) fn is_opus_cached(directory: &Path, id: &str) -> bool {
+    let path = cached_opus(directory, id);
+    opus_cache_window(&path).is_some_and(|window| window.covers(cache_window(id)))
+}
+
+pub(crate) fn cached_ready(directory: &Path, id: VideoId) -> Option<PathBuf> {
+    if is_opus_cached(directory, id) {
+        return Some(cached_opus(directory, id));
+    }
+    let m4a = cached(directory, id);
+    is_media(&m4a).then_some(m4a)
 }
 
 fn hosted_url(id: &str) -> Option<String> {
@@ -228,7 +246,7 @@ fn has_video_track(path: &Path) -> bool {
     false
 }
 
-fn should_prune_cache_file(path: &Path, name: &str, active: &[VideoId]) -> bool {
+fn should_prune_cache_file(directory: &Path, path: &Path, name: &str, active: &[VideoId]) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
@@ -236,8 +254,12 @@ fn should_prune_cache_file(path: &Path, name: &str, active: &[VideoId]) -> bool 
         return false;
     }
     match extension {
+        "opus" => {
+            !active.contains(&stem)
+                || !opus_cache_window(path).is_some_and(|window| window.covers(cache_window(stem)))
+        }
         "m4a" => {
-            if !active.contains(&stem) {
+            if !active.contains(&stem) || is_opus_cached(directory, stem) {
                 return true;
             }
             if has_video_track(path) {
@@ -246,16 +268,17 @@ fn should_prune_cache_file(path: &Path, name: &str, active: &[VideoId]) -> bool 
             }
             false
         }
-        "mp4" | "webm" | "opus" | "ogg" => true,
+        "mp4" | "webm" | "ogg" => true,
         _ => false,
     }
 }
 
-pub(crate) fn prune_unused(directory: &Path) {
+pub(crate) fn prune_unused(directory: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
+        return false;
     };
     let active = all();
+    let mut removed = false;
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|file_type| file_type.is_file()) {
             continue;
@@ -264,10 +287,13 @@ pub(crate) fn prune_unused(directory: &Path) {
         let Some(name) = path.file_name().and_then(|file_name| file_name.to_str()) else {
             continue;
         };
-        if should_prune_cache_file(&path, name, &active) {
-            let _ = std::fs::remove_file(&path);
+        if should_prune_cache_file(directory, &path, name, &active)
+            && std::fs::remove_file(&path).is_ok()
+        {
+            removed = true;
         }
     }
+    removed
 }
 
 fn is_cache_audio_file(name: &str) -> bool {
@@ -465,10 +491,10 @@ fn fetch_with(
     mut downloader: impl FnMut(&str, &Path, &Cancel) -> Result<(), FetchError>,
     lookup: impl FnOnce(VideoId, &Cancel) -> Result<Resolved, ResolveError>,
 ) -> Result<PathBuf, FetchError> {
-    let path = cached(directory, id);
-    if is_media(&path) {
-        return Ok(path);
+    if let Some(ready) = cached_ready(directory, id) {
+        return Ok(ready);
     }
+    let path = cached(directory, id);
     if cancel.is_cancelled() {
         return Err(FetchError::Cancelled);
     }
@@ -1127,5 +1153,43 @@ mod tests {
         assert!(is_media(&fallback_path));
         assert!(has_video_track(&fallback_path));
         assert!(!fallback_dir.has_parts());
+    }
+
+    #[test]
+    fn prune_unused_keeps_covering_opus_and_removes_redundant_m4a_or_stale_opus() {
+        let directory = TestDir::new("prune-opus");
+        let pcm = vec![1_000i16; super::super::pcm::MIN_FRAMES * super::super::pcm::CHANNELS];
+        let covered_id = "C6Ir95oKIzg";
+        let covered_opus = cached_opus(&directory.0, covered_id);
+        let redundant_m4a = cached(&directory.0, covered_id);
+        super::super::compress::encode_pcm_to_opus(
+            &pcm,
+            super::super::tracks::cache_window(covered_id),
+            &covered_opus,
+        )
+        .expect("covering opus writes");
+        std::fs::write(&redundant_m4a, b"\0\0\0\x18ftypdash").expect("m4a writes");
+
+        let stale_id = "dSpYUpBYhwA";
+        let stale_opus = cached_opus(&directory.0, stale_id);
+        super::super::compress::encode_pcm_to_opus(
+            &pcm,
+            super::super::tracks::CacheWindow {
+                start_ms: 50_000,
+                end_ms: 60_000,
+            },
+            &stale_opus,
+        )
+        .expect("stale opus writes");
+
+        let corrupt_opus = cached_opus(&directory.0, "VOvAN-b2nJI");
+        std::fs::write(&corrupt_opus, b"not-an-opus").expect("corrupt opus writes");
+
+        assert!(prune_unused(&directory.0));
+        assert!(covered_opus.exists());
+        assert!(!redundant_m4a.exists());
+        assert!(!stale_opus.exists());
+        assert!(!corrupt_opus.exists());
+        assert!(!prune_unused(&directory.0));
     }
 }

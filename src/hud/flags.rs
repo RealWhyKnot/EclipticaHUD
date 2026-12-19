@@ -29,6 +29,7 @@ pub(crate) enum Flag {
     MusicDeviceFailing,
     MusicMuted,
     MusicLoading,
+    MoreStageMusic,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,6 +67,7 @@ impl Flags {
             Flag::MusicDeviceFailing => 1 << 26,
             Flag::MusicMuted => 1 << 27,
             Flag::MusicLoading => 1 << 28,
+            Flag::MoreStageMusic => 1 << 29,
         }
     }
 

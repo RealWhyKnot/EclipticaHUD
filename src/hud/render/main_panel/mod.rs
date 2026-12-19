@@ -455,6 +455,7 @@ fn build_tooltip(frame: &Frame, is_music_on: bool) -> Option<(String, String)> {
             .with(Flag::PartyOpen, frame.flags.has(Flag::PartyOpen))
             .with(Flag::Stages, frame.flags.has(Flag::Stages))
             .with(Flag::Music, is_music_on)
+            .with(Flag::MoreStageMusic, frame.flags.has(Flag::MoreStageMusic))
             .with(Flag::MusicFailing, frame.flags.has(Flag::MusicFailing))
             .with(
                 Flag::MusicDeviceFailing,

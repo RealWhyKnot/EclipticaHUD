@@ -130,6 +130,12 @@ impl App {
         }
     }
 
+    pub(crate) fn set_more_stage_music(&mut self, is_on: bool) {
+        self.flags.set(Flag::MoreStageMusic, is_on);
+        self.music.set_more_stage_music(is_on);
+        self.drive_music();
+    }
+
     pub(crate) fn set_sound_volume(&mut self, volume: u8) -> bool {
         let volume = volume.min(100);
         let has_changed = volume != self.sound_volume;
@@ -359,6 +365,10 @@ impl App {
             }
             Hit::Music => {
                 self.set_music(!self.flags.has(Flag::Music));
+                Some(true)
+            }
+            Hit::MoreStageMusic => {
+                self.set_more_stage_music(!self.flags.has(Flag::MoreStageMusic));
                 Some(true)
             }
             Hit::MusicMute => {

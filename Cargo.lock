@@ -430,6 +430,7 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "num-traits",
  "openvr",
+ "opus-pure",
  "pageframe-dom",
  "pageframe-html",
  "pageframe-paint",
@@ -1340,6 +1341,12 @@ dependencies = [
  "bindgen",
  "cmake",
 ]
+
+[[package]]
+name = "opus-pure"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5698f600b1e6ade6b0122e8de6f94c30cb2d15cd74df2e0e34ebaeca3c6ba7f7"
 
 [[package]]
 name = "pageframe-dom"

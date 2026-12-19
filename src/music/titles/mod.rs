@@ -1,171 +1,14 @@
+mod stage;
+
+use stage::STAGE_TITLES;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TrackInfo {
     pub title: &'static str,
     pub artist: &'static str,
 }
 
-const TRACK_TITLES: &[(&str, TrackInfo)] = &[
-    (
-        "C6Ir95oKIzg",
-        TrackInfo {
-            title: "Anticipation",
-            artist: "Ecliptica OST",
-        },
-    ),
-    (
-        "so2jp2gtVnk",
-        TrackInfo {
-            title: "Revival",
-            artist: "Pseudoregalia OST",
-        },
-    ),
-    (
-        "M3S5hhvpDDg",
-        TrackInfo {
-            title: "Chronology, Pt. 3",
-            artist: "Jean-Michel Jarre",
-        },
-    ),
-    (
-        "0-jvmh_lMXI",
-        TrackInfo {
-            title: "Oxygène, Pt. 6",
-            artist: "Jean-Michel Jarre",
-        },
-    ),
-    (
-        "fOzvP1I5tLU",
-        TrackInfo {
-            title: "Checking In",
-            artist: "Lena Raine",
-        },
-    ),
-    (
-        "dSpYUpBYhwA",
-        TrackInfo {
-            title: "North Easter",
-            artist: "Cusco",
-        },
-    ),
-    (
-        "VOvAN-b2nJI",
-        TrackInfo {
-            title: "Nanga Parbat",
-            artist: "Cusco",
-        },
-    ),
-    (
-        "v3a2d4LxeVY",
-        TrackInfo {
-            title: "Solar Dust Part 2",
-            artist: "Lichtmond",
-        },
-    ),
-    (
-        "aNq4t6ECNW4",
-        TrackInfo {
-            title: "Chronology, Pt. 6",
-            artist: "Jean-Michel Jarre",
-        },
-    ),
-    (
-        "Okh-AFhiMaY",
-        TrackInfo {
-            title: "Voices from the Past",
-            artist: "Solaris",
-        },
-    ),
-    (
-        "s_n5FREXbhc",
-        TrackInfo {
-            title: "The Pride of Human Insects",
-            artist: "Solaris",
-        },
-    ),
-    (
-        "lvPTvb5yKeo",
-        TrackInfo {
-            title: "Carousel",
-            artist: "Happy the Man",
-        },
-    ),
-    (
-        "0OAPf23pw8g",
-        TrackInfo {
-            title: "Equinoxe, Pt. 7",
-            artist: "Glenn Main",
-        },
-    ),
-    (
-        "zW3pe375HR0",
-        TrackInfo {
-            title: "White Elephant",
-            artist: "Lebowski",
-        },
-    ),
-    (
-        "wPbiCNlBVZ0",
-        TrackInfo {
-            title: "ONE",
-            artist: "Kalle Wallner",
-        },
-    ),
-    (
-        "n_Bcd9GL66s",
-        TrackInfo {
-            title: "The Equation",
-            artist: "Arena",
-        },
-    ),
-    (
-        "ysPtBjY8o_A",
-        TrackInfo {
-            title: "Coalescence",
-            artist: "Chris Christodoulou",
-        },
-    ),
-    (
-        "DR9fDT0T_H8",
-        TrackInfo {
-            title: "Volcano Rabbit & the Frog",
-            artist: "Karfagen",
-        },
-    ),
-    (
-        "IYk5sZJxFtM",
-        TrackInfo {
-            title: "Field of Sinners",
-            artist: "Arena",
-        },
-    ),
-    (
-        "AiHXaMT9x7s",
-        TrackInfo {
-            title: "The Legend of Elijah Shade",
-            artist: "Arena",
-        },
-    ),
-    (
-        "yVXwqsJHHFA",
-        TrackInfo {
-            title: "You Know Her?",
-            artist: "Portal 2 OST",
-        },
-    ),
-    (
-        "6lCwwTUl2d0",
-        TrackInfo {
-            title: "The Apparition",
-            artist: "Beyond the Bridge",
-        },
-    ),
-    (
-        "1Yl9jtK8fc4",
-        TrackInfo {
-            title: "Chronology, Pt. 1",
-            artist: "Jean-Michel Jarre",
-        },
-    ),
+const BOSS_TITLES: &[(&str, TrackInfo)] = &[
     (
         "wc1s_OhhMsc",
         TrackInfo {
@@ -561,8 +404,9 @@ const TRACK_TITLES: &[(&str, TrackInfo)] = &[
 ];
 
 pub(crate) fn track_info(id: &str) -> Option<TrackInfo> {
-    TRACK_TITLES
+    STAGE_TITLES
         .iter()
+        .chain(BOSS_TITLES.iter())
         .find(|(track_id, _)| *track_id == id)
         .map(|(_, info)| *info)
 }
@@ -574,7 +418,7 @@ mod tests {
     #[test]
     fn every_catalog_track_has_title_and_artist() {
         let all_ids = super::super::tracks::all();
-        assert_eq!(all_ids.len(), TRACK_TITLES.len());
+        assert_eq!(all_ids.len(), STAGE_TITLES.len() + BOSS_TITLES.len());
         for track_id in all_ids {
             let info = track_info(track_id).expect("every track has title metadata");
             assert!(!info.title.is_empty(), "{track_id} title empty");

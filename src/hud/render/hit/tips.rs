@@ -101,6 +101,12 @@ impl Hit {
                 "Playing the old Ecliptica music; click to stop",
             )),
             Hit::Music => Some(Cow::Borrowed("Play the old Ecliptica music")),
+            Hit::MoreStageMusic if context.flags.has(Flag::MoreStageMusic) => Some(Cow::Borrowed(
+                "Extra stage tracks mixed into early, mid and late stages; click to use original tracks only",
+            )),
+            Hit::MoreStageMusic => Some(Cow::Borrowed(
+                "Add extra tracks to the early, mid and late stage music pools",
+            )),
             Hit::MusicVolume => Some(Cow::Borrowed(
                 "Old music volume; drag, click or scroll to change it",
             )),
@@ -276,6 +282,7 @@ impl Hit {
             | Hit::VrHand
             | Hit::VrPlace
             | Hit::Music
+            | Hit::MoreStageMusic
             | Hit::MusicVolume
             | Hit::MusicCacheClear
             | Hit::MusicMute

@@ -16,7 +16,7 @@ const CHECK_START_LIMIT: Duration = Duration::from_secs(30);
 const CHECK_POLL: Duration = Duration::from_millis(1);
 
 fn check_track(directory: &Path, track: tracks::Track) {
-    let was_cached = fetch::is_media(&fetch::cached(directory, track.id));
+    let was_cached = fetch::cached_ready(directory, track.id).is_some();
     let asked = Instant::now();
     let path = match fetch::fetch(directory, track.id, &fetch::Cancel::default()) {
         Ok(path) => path,

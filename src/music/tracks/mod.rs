@@ -1,7 +1,29 @@
+mod stages;
+
 use crate::game::names::boss_name;
 use crate::game::run::base_name;
 
 pub(crate) type VideoId = &'static str;
+
+const TRIM_MARGIN_MS: u32 = 250;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CacheWindow {
+    pub start_ms: u32,
+    pub end_ms: u32,
+}
+
+impl CacheWindow {
+    pub(crate) const FULL: CacheWindow = CacheWindow {
+        start_ms: 0,
+        end_ms: 0,
+    };
+
+    pub(crate) const fn covers(self, needed: CacheWindow) -> bool {
+        self.start_ms <= needed.start_ms
+            && (self.end_ms == 0 || (needed.end_ms > 0 && needed.end_ms <= self.end_ms))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Track {
@@ -103,46 +125,26 @@ impl Track {
     pub(crate) const fn has_skip(self) -> bool {
         self.skip_end_ms > self.skip_start_ms
     }
+
+    pub(crate) const fn needed_window(self) -> CacheWindow {
+        let start_ms = if self.is_looping && self.loop_start_ms < self.start_ms {
+            self.loop_start_ms
+        } else {
+            self.start_ms
+        };
+        CacheWindow {
+            start_ms,
+            end_ms: self.loop_end_ms,
+        }
+    }
 }
 
-pub(crate) const LOBBY: Track = Track::looped("C6Ir95oKIzg", 22_610, 12_910, 314_920);
-
-pub(crate) const INTERMISSION: &[Track] = &[
-    Track::looped("so2jp2gtVnk", 0, 0, 196_400),
-    Track::looped("M3S5hhvpDDg", 0, 0, 230_800),
-    Track::looped("0-jvmh_lMXI", 17_360, 17_360, 314_400),
-    Track::looped("fOzvP1I5tLU", 10_400, 10_400, 415_600),
-];
-
-pub(crate) const STAGE_EARLY: &[Track] = &[
-    Track::looped("dSpYUpBYhwA", 20, 20, 211_200),
-    Track::looped("VOvAN-b2nJI", 4_230, 12_300, 193_000),
-    Track::looped("v3a2d4LxeVY", 11_830, 0, 244_000),
-    Track::looped("aNq4t6ECNW4", 7_870, 0, 209_000),
-    Track::looped("Okh-AFhiMaY", 134_100, 131_920, 402_600),
-];
-
-pub(crate) const STAGE_MIDDLE: &[Track] = &[
-    Track::looped("s_n5FREXbhc", 3_390, 3_390, 179_400),
-    Track::looped("lvPTvb5yKeo", 18_800, 16_520, 199_600),
-    Track::looped("0OAPf23pw8g", 1_600, 180, 228_000),
-    Track::looped("zW3pe375HR0", 9_760, 9_760, 425_400),
-    Track::looped("wPbiCNlBVZ0", 640, 640, 310_800),
-];
-
-pub(crate) const STAGE_LATE: &[Track] = &[
-    Track::looped("n_Bcd9GL66s", 65_290, 65_290, 380_800),
-    Track::looped("ysPtBjY8o_A", 2_180, 2_180, 323_600),
-    Track::looped("DR9fDT0T_H8", 33_780, 33_780, 329_200),
-    Track::looped("IYk5sZJxFtM", 880, 880, 381_000),
-    Track::looped("AiHXaMT9x7s", 384_430, 377_480, 690_000),
-];
-
-pub(crate) const BRINGER_DESERT: Track = Track::looped("yVXwqsJHHFA", 400, 48_000, 187_000);
-pub(crate) const JIM_ENDING: Track = Track::one_shot("6lCwwTUl2d0", 406_590, 483_760);
-pub(crate) const END_OF_TIME: Track = Track::looped("1Yl9jtK8fc4", 280, 280, 199_600);
-pub(crate) const GILGAMESH_CLIMAX: Track =
-    Track::looped("fmuyHQHXlxA", 14_000, 17_000, 288_800).with_entry(3_000, 1_000);
+use stages::non_boss_tracks;
+pub(crate) use stages::{
+    BRINGER_DESERT, END_OF_TIME, GILGAMESH_CLIMAX, INTERMISSION, JIM_ENDING, LOBBY, STAGE_EARLY,
+    STAGE_EARLY_EXTRA, STAGE_EARLY_MORE, STAGE_LATE, STAGE_LATE_EXTRA, STAGE_LATE_MORE,
+    STAGE_MIDDLE, STAGE_MIDDLE_EXTRA, STAGE_MIDDLE_MORE,
+};
 
 const TRACKS: &[(&str, &[Track])] = &[
     (
@@ -403,15 +405,6 @@ fn boss_tracks() -> impl Iterator<Item = Track> {
         .chain(std::iter::once(GILGAMESH_CLIMAX))
 }
 
-fn non_boss_tracks() -> impl Iterator<Item = Track> {
-    [LOBBY, BRINGER_DESERT, JIM_ENDING, END_OF_TIME]
-        .into_iter()
-        .chain(INTERMISSION.iter().copied())
-        .chain(STAGE_EARLY.iter().copied())
-        .chain(STAGE_MIDDLE.iter().copied())
-        .chain(STAGE_LATE.iter().copied())
-}
-
 pub(crate) fn named(selector: &str) -> Option<Track> {
     match selector.to_ascii_lowercase().as_str() {
         "lobby" => Some(LOBBY),
@@ -472,6 +465,35 @@ pub(crate) fn track_by_id(id: &str) -> Option<Track> {
         .find(|track| track.id == id)
 }
 
+pub(crate) fn cache_window(id: &str) -> CacheWindow {
+    let mut min_start: Option<u32> = None;
+    let mut max_end: Option<u32> = None;
+    let mut needs_eof = false;
+    for track in boss_tracks()
+        .chain(non_boss_tracks())
+        .filter(|track| track.id == id)
+    {
+        let needed = track.needed_window();
+        min_start = Some(min_start.map_or(needed.start_ms, |have| have.min(needed.start_ms)));
+        if needed.end_ms == 0 {
+            needs_eof = true;
+        } else {
+            max_end = Some(max_end.map_or(needed.end_ms, |have| have.max(needed.end_ms)));
+        }
+    }
+    let Some(start) = min_start else {
+        return CacheWindow::FULL;
+    };
+    CacheWindow {
+        start_ms: start.saturating_sub(TRIM_MARGIN_MS),
+        end_ms: if needs_eof {
+            0
+        } else {
+            max_end.map_or(0, |end| end.saturating_add(TRIM_MARGIN_MS))
+        },
+    }
+}
+
 pub(crate) fn all() -> Vec<VideoId> {
     let mut out: Vec<VideoId> = Vec::new();
     for id in boss_tracks().chain(non_boss_tracks()).map(|track| track.id) {
@@ -482,14 +504,30 @@ pub(crate) fn all() -> Vec<VideoId> {
     out
 }
 
+#[cfg(test)]
 pub(crate) fn prefetch_order() -> Vec<VideoId> {
+    prefetch_order_for(true)
+}
+
+pub(crate) fn prefetch_order_for(include_more_stage: bool) -> Vec<VideoId> {
     let mut out: Vec<VideoId> = Vec::new();
+    let extras = if include_more_stage {
+        STAGE_EARLY_EXTRA
+            .iter()
+            .chain(STAGE_MIDDLE_EXTRA.iter())
+            .chain(STAGE_LATE_EXTRA.iter())
+            .copied()
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     for id in std::iter::once(LOBBY)
         .chain(STAGE_EARLY.iter().copied())
         .chain(INTERMISSION.iter().copied())
         .chain(STAGE_MIDDLE.iter().copied())
         .chain(STAGE_LATE.iter().copied())
         .chain(std::iter::once(BRINGER_DESERT))
+        .chain(extras)
         .chain(boss_tracks())
         .chain([JIM_ENDING, END_OF_TIME])
         .map(|track| track.id)
@@ -941,7 +979,7 @@ mod tests {
     #[test]
     fn every_id_is_a_youtube_id_and_safe_as_a_file_name() {
         let track_ids = all();
-        assert_eq!(track_ids.len(), 79);
+        assert_eq!(track_ids.len(), 97);
         assert!(track_ids.iter().all(|id| is_youtube_id(id)));
         let mut folded: Vec<String> = track_ids.iter().map(|id| id.to_ascii_lowercase()).collect();
         folded.sort();
@@ -958,6 +996,52 @@ mod tests {
         let mut sorted_all = track_ids;
         sorted_all.sort_unstable();
         assert_eq!(sorted_ordered, sorted_all);
+
+        let base_only = prefetch_order_for(false);
+        assert_eq!(base_only.len(), 79);
+        for extra in STAGE_EARLY_EXTRA
+            .iter()
+            .chain(STAGE_MIDDLE_EXTRA)
+            .chain(STAGE_LATE_EXTRA)
+        {
+            assert!(!base_only.contains(&extra.id));
+        }
+    }
+
+    #[test]
+    fn cache_window_computes_unions_and_margins() {
+        let corus = cache_window("_ysPpT7-f4o");
+        assert_eq!(
+            corus,
+            CacheWindow {
+                start_ms: 6_920 - TRIM_MARGIN_MS,
+                end_ms: 402_200 + TRIM_MARGIN_MS,
+            }
+        );
+        assert!(corus.covers(track_for("Corus", 1).unwrap().needed_window()));
+        assert!(corus.covers(track_for("Corus", 2).unwrap().needed_window()));
+
+        let elijah = cache_window("AiHXaMT9x7s");
+        assert_eq!(
+            elijah,
+            CacheWindow {
+                start_ms: 377_480 - TRIM_MARGIN_MS,
+                end_ms: 690_000 + TRIM_MARGIN_MS,
+            }
+        );
+
+        let pandora = cache_window("BQ9KWyufjCU");
+        assert_eq!(
+            pandora,
+            CacheWindow {
+                start_ms: 8_200 - TRIM_MARGIN_MS,
+                end_ms: 0,
+            }
+        );
+        assert!(pandora.covers(track_for("Pandora", 1).unwrap().needed_window()));
+
+        assert_eq!(cache_window(STAGE_EARLY_EXTRA[0].id), CacheWindow::FULL);
+        assert_eq!(cache_window("unknown0000"), CacheWindow::FULL);
     }
 
     #[test]

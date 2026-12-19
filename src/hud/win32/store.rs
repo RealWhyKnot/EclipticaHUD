@@ -164,6 +164,14 @@ pub(super) fn save_music(is_on: bool) {
     save_flag("music.txt", is_on);
 }
 
+pub(super) fn load_more_stage_music() -> bool {
+    load_text("more-stage-music.txt").is_none_or(|text| is_sound_on_in(&text))
+}
+
+pub(super) fn save_more_stage_music(is_on: bool) {
+    save_flag("more-stage-music.txt", is_on);
+}
+
 pub(super) fn volume_from_with_default(text: &str, default: u8) -> u8 {
     text.trim()
         .parse::<u32>()
@@ -355,6 +363,13 @@ mod tests {
         assert!(
             data_file("music-volume.txt").is_some_and(|path| path.ends_with("music-volume.txt"))
         );
+        assert!(
+            data_file("more-stage-music.txt")
+                .is_some_and(|path| path.ends_with("more-stage-music.txt"))
+        );
+        assert!(is_sound_on_in(""));
+        assert!(is_sound_on_in("1"));
+        assert!(!is_sound_on_in("0"));
     }
 
     #[test]

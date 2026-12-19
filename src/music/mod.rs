@@ -1,5 +1,6 @@
 mod check;
 mod com;
+mod compress;
 mod decode;
 mod director;
 mod fetch;
@@ -16,7 +17,7 @@ mod titles;
 mod tracks;
 
 pub(crate) use check::check;
-use director::Director;
+use director::{Director, PoolUpdate};
 use library::Job;
 use output::Command;
 pub(crate) use pcm::DEFAULT_VOLUME;
@@ -117,10 +118,40 @@ impl Player {
             self.engine = Engine::start(&self.status);
             if let Some(engine) = &self.engine {
                 self.is_enabled = true;
+                let _ = engine.library.send(Job::SetMoreStageMusic(
+                    self.director.is_more_stage_music_enabled(),
+                ));
                 let _ = engine.library.send(Job::Resume);
             }
         }
         self.engine.as_ref()
+    }
+
+    pub(crate) fn set_more_stage_music(&mut self, is_enabled: bool) {
+        if let Some(engine) = &self.engine {
+            let _ = engine.library.send(Job::SetMoreStageMusic(is_enabled));
+        }
+        let update = self.director.set_more_stage_music(is_enabled);
+        match update {
+            PoolUpdate::None => {}
+            PoolUpdate::Cue(cue) => {
+                self.status.set_follow_up_track(None);
+                self.status.set_track_failing(false);
+                self.status.set_failed_track(None);
+                if !self.is_muted
+                    && let Some(audio) = self.engine.as_ref().map(|engine| engine.audio.clone())
+                {
+                    let _ = audio.send(Command::Want(cue));
+                }
+            }
+            PoolUpdate::FollowUp(current, next) => {
+                if !self.is_muted
+                    && let Some(audio) = self.engine.as_ref().map(|engine| engine.audio.clone())
+                {
+                    let _ = audio.send(Command::FollowUp(current, next));
+                }
+            }
+        }
     }
 
     pub(crate) fn set_enabled(&mut self, is_enabled: bool) {
@@ -562,6 +593,59 @@ mod tests {
         assert!(matches!(
             audio_rx.try_recv(),
             Ok(Command::FollowUp(current, after)) if current == next_in_pool && after != next_in_pool
+        ));
+    }
+
+    #[test]
+    fn set_more_stage_music_updates_library_and_replaces_active_extra_track() {
+        let (audio, audio_rx) = channel();
+        let (library, library_rx) = channel();
+        let mut player = Player {
+            engine: Some(Engine { audio, library }),
+            has_started: true,
+            is_enabled: true,
+            ..Player::default()
+        };
+        player.set_more_stage_music(false);
+        assert!(!player.director.is_more_stage_music_enabled());
+        assert!(matches!(
+            library_rx.try_recv(),
+            Ok(Job::SetMoreStageMusic(false))
+        ));
+
+        let mut stage_state = crate::game::state::GameState::default();
+        stage_state.feed("2026.11.30 18:00:01 Debug      -  [Behaviour] Entering Room: Ecliptica");
+        stage_state.feed(
+            "2026.11.30 18:00:02 Debug      -  [Behaviour] Joining wrld_1:1~hidden(usr_1)~region(use)",
+        );
+        stage_state.feed(
+            "2026.11.30 18:00:03 Debug      -  ECLIPTICA - now in stage: Stage_1 on phase: 0.1 as class: Blade",
+        );
+        player.set_more_stage_music(true);
+        assert!(matches!(
+            library_rx.try_recv(),
+            Ok(Job::SetMoreStageMusic(true))
+        ));
+        player.drive(&Scene::of(&stage_state, true), DEFAULT_VOLUME);
+        let _ = audio_rx.try_iter().count();
+        for _ in 0..20 {
+            if tracks::STAGE_EARLY_EXTRA.contains(&player.active_track().expect("stage track")) {
+                break;
+            }
+            player.reroll();
+            let _ = audio_rx.try_iter().count();
+        }
+        assert!(tracks::STAGE_EARLY_EXTRA.contains(&player.active_track().expect("extra track")));
+        player.set_more_stage_music(false);
+        let active = player.active_track().expect("base track");
+        assert!(tracks::STAGE_EARLY.contains(&active));
+        assert!(matches!(
+            audio_rx.try_recv(),
+            Ok(Command::Want(cue)) if cue.track == Some(active)
+        ));
+        assert!(matches!(
+            library_rx.try_recv(),
+            Ok(Job::SetMoreStageMusic(false))
         ));
     }
 }

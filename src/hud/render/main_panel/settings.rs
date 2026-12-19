@@ -136,6 +136,19 @@ fn write_audio_settings_html(out: &mut String, frame: &Frame) {
             is_on: frame.flags.has(Flag::Music),
         },
     );
+    if frame.flags.has(Flag::Music) {
+        write_toggle_row(
+            out,
+            frame,
+            &ToggleSpec {
+                label: "MORE STAGE MUSIC",
+                hit: Hit::MoreStageMusic,
+                hit_name: "more-stage-music",
+                dot_class: None,
+                is_on: frame.flags.has(Flag::MoreStageMusic),
+            },
+        );
+    }
     write_volume_slider_row(
         out,
         frame,
@@ -328,4 +341,91 @@ fn write_delete_row(out: &mut String, frame: &Frame) {
         out,
         "<div class=\"setting-row\"><span class=\"setting-label\">BOARD KILLS</span><div class=\"setting-controls\"><div id=\"hit-board-delete\" data-hit=\"board-delete\" class=\"btn btn-md {del_class}\" style=\"min-width:80px;\">{word}</div></div></div>"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discord::Link;
+    use crate::hud::flags::Flags;
+    use crate::hud::render::{Environment, RunSync};
+    use crate::update::Badge;
+    use crate::vr::{VrConfig, VrStatus};
+
+    fn test_frame(flags: Flags) -> Frame {
+        Frame {
+            flags,
+            now: 0,
+            environment: Environment::InWorld,
+            pages: 1,
+            view_page: 0,
+            scale: 1.0,
+            scale_max: 2.0,
+            alpha: 100,
+            sound_volume: 100,
+            music_volume: 25,
+            window: 10,
+            flash_progress: 1.0,
+            taken_flash_progress: 1.0,
+            warning_progress: 1.0,
+            dead_pulse: 0.0,
+            hover: None,
+            pressed: None,
+            tip: None,
+            vr: VrStatus::Off,
+            progress_shown: 0.0,
+            dps_shown: 0.0,
+            fight_dps_shown: 0.0,
+            taken_shown: 0.0,
+            taken_rate_shown: 0.0,
+            update: Badge::None,
+            discord: Link::Off,
+            board_status: 0,
+            board_name: None,
+            board_delete: 0,
+            view_run: None,
+            view_group: None,
+            group_pages: 0,
+            split_top: 0,
+            sync: RunSync::Idle,
+            music_track: None,
+            music_cache_bytes: 0,
+            vr_config: VrConfig::default(),
+            fight_strike: 0,
+            fight_non_strike: 0,
+        }
+    }
+
+    #[test]
+    fn more_stage_music_toggle_only_renders_when_old_music_is_on() {
+        let mut hidden = String::new();
+        write_settings_html(
+            &mut hidden,
+            &test_frame(Flags::default().with(Flag::MoreStageMusic, true)),
+        );
+        assert!(!hidden.contains("MORE STAGE MUSIC"));
+        assert!(!hidden.contains("hit-more-stage-music"));
+
+        let mut shown_on = String::new();
+        write_settings_html(
+            &mut shown_on,
+            &test_frame(
+                Flags::default()
+                    .with(Flag::Music, true)
+                    .with(Flag::MoreStageMusic, true),
+            ),
+        );
+        assert!(shown_on.contains("MORE STAGE MUSIC"));
+        assert!(shown_on.contains(
+            "id=\"hit-more-stage-music\" data-hit=\"more-stage-music\" class=\"btn btn-md ctrl-on\""
+        ));
+
+        let mut shown_off = String::new();
+        write_settings_html(
+            &mut shown_off,
+            &test_frame(Flags::default().with(Flag::Music, true)),
+        );
+        assert!(shown_off.contains("MORE STAGE MUSIC"));
+        assert!(shown_off.contains("id=\"hit-more-stage-music\" data-hit=\"more-stage-music\" class=\"btn btn-md ctrl-rest\""));
+    }
 }

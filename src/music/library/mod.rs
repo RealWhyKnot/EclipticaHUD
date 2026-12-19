@@ -1,179 +1,37 @@
+mod worker;
+
 use super::Status;
 use super::com::Apartment;
-use super::decode::{DecodeError, DecodeOutcome, MediaFoundation, decode_track};
+use super::compress::CompressError;
+#[cfg(test)]
+use super::decode::DecodeError;
+use super::decode::MediaFoundation;
 use super::fetch::{
-    Cancel, FetchError, cache_directory, cache_size_bytes, cached, clear_cache_dir, fetch,
-    is_media, prune_unused, sweep_parts,
+    Cancel, FetchError, cache_directory, cache_size_bytes, cached, cached_ready, clear_cache_dir,
+    is_media, is_opus_cached, prune_unused, sweep_parts,
 };
 use super::output::Command;
 use super::pcm::{Clip, Fill};
 use super::resolve::ResolveError;
 use super::tracks::{self, Track, VideoId};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
+#[cfg(test)]
+use worker::is_clip_wanted;
+pub(crate) use worker::{Job, fill};
+use worker::{LoadError, LoadId, Start, spawn};
 
 const PREFETCH_GAP: Duration = Duration::from_millis(200);
+const COMPRESS_GAP: Duration = Duration::from_millis(1200);
 const RATE_LIMIT_PAUSE: Duration = Duration::from_secs(60);
 const PREFETCH_RETRY: Duration = Duration::from_mins(10);
+const COMPRESS_RETRY: Duration = Duration::from_mins(10);
 const NEED_RETRY: Duration = Duration::from_secs(30);
 const READY_CLIPS: usize = 2;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LoadId(u64);
-
-pub(crate) enum Job {
-    Need(Track),
-    Warm(Track),
-    Resume,
-    Pause,
-    ClearCache,
-    Quit,
-    Started(Track),
-    Finished(LoadId, Track, Result<(), LoadError>),
-    Fetched(VideoId, Result<(), FetchError>),
-}
-
-#[derive(Debug)]
-pub(crate) enum LoadError {
-    Fetch(FetchError),
-    Decode(DecodeError),
-    Silent,
-    Dropped,
-    NoThread(std::io::Error),
-}
-
-impl std::fmt::Display for LoadError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            LoadError::Fetch(error) => write!(formatter, "{error}"),
-            LoadError::Decode(error) => write!(formatter, "decoding failed: {error}"),
-            LoadError::Silent => write!(formatter, "track is silent or too short"),
-            LoadError::Dropped => write!(formatter, "nothing wanted the track anymore"),
-            LoadError::NoThread(error) => {
-                write!(formatter, "couldn't start a loader thread ({error})")
-            }
-        }
-    }
-}
-
-impl LoadError {
-    fn is_cancel(&self) -> bool {
-        matches!(
-            self,
-            LoadError::Fetch(FetchError::Cancelled) | LoadError::Dropped
-        )
-    }
-
-    fn should_delete_cache(&self) -> bool {
-        match self {
-            LoadError::Silent => true,
-            LoadError::Decode(error) => !matches!(
-                error,
-                DecodeError::Startup(_) | DecodeError::Unsupported { .. }
-            ),
-            LoadError::Fetch(_) | LoadError::Dropped | LoadError::NoThread(_) => false,
-        }
-    }
-}
-
-fn is_clip_wanted(cancel: &Cancel, clip: &Arc<Clip>) -> bool {
-    !cancel.is_cancelled() && Arc::strong_count(clip) > 1
-}
-
-enum Start {
-    Load(LoadId, Track, Arc<Clip>, Cancel),
-    Prefetch(VideoId, Cancel),
-}
-
-pub(crate) fn fill(
-    path: &Path,
-    track: Track,
-    clip: &Clip,
-    is_wanted: impl FnMut() -> bool,
-    on_audio: impl FnMut(),
-) -> Result<(), LoadError> {
-    let result = match decode_track(path, track, clip, is_wanted, on_audio) {
-        Err(error) => Err(LoadError::Decode(error)),
-        Ok(DecodeOutcome::Cancelled) => {
-            clip.fail();
-            return Err(LoadError::Dropped);
-        }
-        Ok(DecodeOutcome::Done) => Ok(()),
-        Ok(DecodeOutcome::Silent) => Err(LoadError::Silent),
-    };
-    if let Err(error) = &result {
-        clip.fail();
-        if error.should_delete_cache() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-    result
-}
-
-fn load(
-    directory: Option<&Path>,
-    track: Track,
-    clip: &Arc<Clip>,
-    cancel: &Cancel,
-    jobs: &Sender<Job>,
-) -> Result<(), LoadError> {
-    let directory = directory.ok_or(LoadError::Fetch(FetchError::NoFolder))?;
-    let path = fetch(directory, track.id, cancel).map_err(LoadError::Fetch)?;
-    let _apartment = Apartment::enter();
-    let _media = MediaFoundation::start().map_err(LoadError::Decode)?;
-    fill(
-        &path,
-        track,
-        clip,
-        || is_clip_wanted(cancel, clip),
-        || {
-            let _ = jobs.send(Job::Started(track));
-        },
-    )
-}
-
-fn spawn(start: Start, directory: Option<PathBuf>, jobs: &Sender<Job>) {
-    let sender = jobs.clone();
-    let failed = match start {
-        Start::Load(serial, track, clip, cancel) => {
-            let held = Arc::clone(&clip);
-            std::thread::Builder::new()
-                .name("ehud-music-load".into())
-                .spawn(move || {
-                    let result = load(directory.as_deref(), track, &clip, &cancel, &sender);
-                    if result.is_err() {
-                        clip.fail();
-                    }
-                    drop(clip);
-                    let _ = sender.send(Job::Finished(serial, track, result));
-                })
-                .err()
-                .map(|error| {
-                    held.fail();
-                    Job::Finished(serial, track, Err(LoadError::NoThread(error)))
-                })
-        }
-        Start::Prefetch(id, cancel) => std::thread::Builder::new()
-            .name("ehud-music-fetch".into())
-            .spawn(move || {
-                let result = directory
-                    .as_deref()
-                    .ok_or(FetchError::NoFolder)
-                    .and_then(|folder| fetch(folder, id, &cancel))
-                    .map(drop);
-                let _ = sender.send(Job::Fetched(id, result));
-            })
-            .err()
-            .map(|error| Job::Fetched(id, Err(FetchError::Disk(error)))),
-    };
-    if let Some(job) = failed {
-        let _ = jobs.send(job);
-    }
-}
 
 struct ActiveLoad {
     id: LoadId,
@@ -185,15 +43,19 @@ struct ActiveLoad {
 struct Library {
     directory: Option<PathBuf>,
     queue: VecDeque<VideoId>,
+    compress_queue: VecDeque<VideoId>,
     is_paused: bool,
+    use_more_stage_music: bool,
     has_pruned: bool,
     next_at: Instant,
     failed_at: HashMap<VideoId, Instant>,
+    compress_failed_at: HashMap<VideoId, Instant>,
     warned: HashSet<VideoId>,
     ready: VecDeque<(Track, Arc<Clip>)>,
     loads: Vec<ActiveLoad>,
     next_load: u64,
     prefetching: Option<(VideoId, Cancel)>,
+    compressing: Option<(VideoId, Cancel)>,
 }
 
 impl Library {
@@ -201,15 +63,19 @@ impl Library {
         Library {
             directory,
             queue: VecDeque::new(),
+            compress_queue: VecDeque::new(),
             is_paused: true,
+            use_more_stage_music: true,
             has_pruned: false,
             next_at: Instant::now(),
             failed_at: HashMap::new(),
+            compress_failed_at: HashMap::new(),
             warned: HashSet::new(),
             ready: VecDeque::new(),
             loads: Vec::new(),
             next_load: 0,
             prefetching: None,
+            compressing: None,
         }
     }
 
@@ -217,6 +83,7 @@ impl Library {
         match job {
             Job::Need(track) => return self.need(track, audio),
             Job::Warm(track) => return self.warm(track),
+            Job::SetMoreStageMusic(is_enabled) => self.set_more_stage_music(is_enabled),
             Job::Resume => self.resume(),
             Job::Pause => self.pause(),
             Job::ClearCache => self.clear_cache(status),
@@ -226,8 +93,53 @@ impl Library {
                 return self.finished(serial, track, result, audio, status);
             }
             Job::Fetched(id, result) => self.fetched(id, result, status),
+            Job::Compressed(id, result) => self.compressed(id, result, status),
         }
         None
+    }
+
+    fn set_more_stage_music(&mut self, is_enabled: bool) {
+        if self.use_more_stage_music == is_enabled {
+            return;
+        }
+        self.use_more_stage_music = is_enabled;
+        if !self.is_paused {
+            self.rebuild_prefetch_queue();
+        }
+    }
+
+    fn rebuild_prefetch_queue(&mut self) {
+        let Some(directory) = self.directory.as_deref() else {
+            return;
+        };
+        let busy = self.prefetching.as_ref().map(|prefetch| prefetch.0);
+        let order = tracks::prefetch_order_for(self.use_more_stage_music);
+        self.queue = order
+            .into_iter()
+            .filter(|id| Some(*id) != busy && cached_ready(directory, id).is_none())
+            .collect();
+    }
+
+    fn rebuild_compress_queue(&mut self) {
+        let Some(directory) = self.directory.as_deref() else {
+            return;
+        };
+        let busy_compress = self.compressing.as_ref().map(|compress| compress.0);
+        let mut to_compress: Vec<(u64, VideoId)> = tracks::all()
+            .into_iter()
+            .filter(|id| {
+                Some(*id) != busy_compress
+                    && !is_opus_cached(directory, id)
+                    && is_media(&cached(directory, id))
+            })
+            .map(|id| {
+                let bytes =
+                    std::fs::metadata(cached(directory, id)).map_or(0, |metadata| metadata.len());
+                (bytes, id)
+            })
+            .collect();
+        to_compress.sort_by_key(|(bytes, _)| std::cmp::Reverse(*bytes));
+        self.compress_queue = to_compress.into_iter().map(|(_, id)| id).collect();
     }
 
     fn refresh_cache_bytes(&self, status: &Status) {
@@ -240,8 +152,12 @@ impl Library {
             return;
         }
         self.has_pruned = true;
-        if let Some(directory) = self.directory.as_deref() {
-            prune_unused(directory);
+        let removed = self.directory.as_deref().is_some_and(prune_unused);
+        if removed {
+            self.rebuild_prefetch_queue();
+            self.rebuild_compress_queue();
+        }
+        if self.directory.is_some() {
             self.refresh_cache_bytes(status);
         }
     }
@@ -249,7 +165,32 @@ impl Library {
     fn is_cached(&self, id: VideoId) -> bool {
         self.directory
             .as_deref()
-            .is_some_and(|folder| is_media(&cached(folder, id)))
+            .is_some_and(|folder| cached_ready(folder, id).is_some())
+    }
+
+    fn needs_compression(&self, id: VideoId) -> bool {
+        self.directory
+            .as_deref()
+            .is_some_and(|folder| !is_opus_cached(folder, id) && is_media(&cached(folder, id)))
+    }
+
+    fn has_compress_failed_within(&self, id: VideoId, window: Duration) -> bool {
+        self.compress_failed_at
+            .get(id)
+            .is_some_and(|failed_at| failed_at.elapsed() < window)
+    }
+
+    fn enqueue_compress(&mut self, id: VideoId) {
+        if !self.is_paused
+            && self.needs_compression(id)
+            && self
+                .compressing
+                .as_ref()
+                .is_none_or(|(busy, _)| *busy != id)
+            && !self.compress_queue.contains(&id)
+        {
+            self.compress_queue.push_back(id);
+        }
     }
 
     fn has_failed_within(&self, id: VideoId, window: Duration) -> bool {
@@ -316,6 +257,12 @@ impl Library {
     }
 
     fn load(&mut self, track: Track, is_demanded: bool) -> Start {
+        if let Some((busy, cancel)) = &self.compressing {
+            cancel.cancel();
+            if !self.compress_queue.contains(busy) {
+                self.compress_queue.push_front(*busy);
+            }
+        }
         if !self.is_cached(track.id) {
             if let Some((busy, cancel)) = &self.prefetching {
                 cancel.cancel();
@@ -403,6 +350,7 @@ impl Library {
         match result {
             Ok(()) => {
                 self.failed_at.remove(track.id);
+                self.enqueue_compress(track.id);
                 self.refresh_cache_bytes(status);
                 if is_demanded {
                     return self.warm_next_phase(track);
@@ -422,7 +370,9 @@ impl Library {
         self.next_at = self.next_at.max(Instant::now() + PREFETCH_GAP);
         match result {
             Ok(()) => {
+                self.failed_at.remove(id);
                 debug!("{id} cached");
+                self.enqueue_compress(id);
                 self.refresh_cache_bytes(status);
             }
             Err(FetchError::Cancelled) => {
@@ -434,6 +384,30 @@ impl Library {
         }
         if self.queue.is_empty() && !self.is_paused {
             info!("music track cache pass finished");
+        }
+    }
+
+    fn compressed(&mut self, id: VideoId, result: Result<(), CompressError>, status: &Status) {
+        self.compressing = None;
+        self.next_at = self.next_at.max(Instant::now() + COMPRESS_GAP);
+        match result {
+            Ok(()) => {
+                self.compress_failed_at.remove(id);
+                debug!("{id} compressed to opus");
+                self.refresh_cache_bytes(status);
+            }
+            Err(CompressError::Cancelled) => {
+                if !self.is_paused && !self.compress_queue.contains(&id) {
+                    self.compress_queue.push_front(id);
+                }
+            }
+            Err(error) => {
+                self.compress_failed_at.insert(id, Instant::now());
+                debug!("{id} opus compression deferred: {error}");
+            }
+        }
+        if self.compress_queue.is_empty() && !self.is_paused {
+            info!("music cache compression pass finished");
         }
     }
 
@@ -452,15 +426,18 @@ impl Library {
 
     fn resume(&mut self) {
         self.is_paused = false;
+        self.rebuild_prefetch_queue();
         let Some(directory) = self.directory.as_deref() else {
             return;
         };
         sweep_parts(directory);
-        let busy = self.prefetching.as_ref().map(|prefetch| prefetch.0);
-        self.queue = tracks::prefetch_order()
-            .into_iter()
-            .filter(|id| Some(*id) != busy && !is_media(&cached(directory, id)))
-            .collect();
+        self.rebuild_compress_queue();
+        if !self.compress_queue.is_empty() {
+            info!(
+                "compressing {} cached music tracks to opus in the background",
+                self.compress_queue.len()
+            );
+        }
         if !self.queue.is_empty() {
             info!(
                 "caching {} music tracks in the background",
@@ -472,7 +449,11 @@ impl Library {
     fn pause(&mut self) {
         self.is_paused = true;
         self.queue.clear();
+        self.compress_queue.clear();
         if let Some((_, cancel)) = &self.prefetching {
+            cancel.cancel();
+        }
+        if let Some((_, cancel)) = &self.compressing {
             cancel.cancel();
         }
         for load in &self.loads {
@@ -482,7 +463,11 @@ impl Library {
 
     fn clear_cache(&mut self, status: &Status) {
         self.queue.clear();
+        self.compress_queue.clear();
         if let Some((_, cancel)) = &self.prefetching {
+            cancel.cancel();
+        }
+        if let Some((_, cancel)) = &self.compressing {
             cancel.cancel();
         }
         for load in &self.loads {
@@ -490,6 +475,7 @@ impl Library {
         }
         self.ready.clear();
         self.failed_at.clear();
+        self.compress_failed_at.clear();
         self.warned.clear();
         let remaining = self.directory.as_deref().map_or(0, clear_cache_dir);
         status.set_cache_bytes(remaining);
@@ -503,8 +489,9 @@ impl Library {
     fn can_prefetch(&self) -> bool {
         !self.is_paused
             && self.prefetching.is_none()
+            && self.compressing.is_none()
             && self.loads.is_empty()
-            && !self.queue.is_empty()
+            && (!self.queue.is_empty() || !self.compress_queue.is_empty())
     }
 
     fn wait(&self) -> Option<Duration> {
@@ -517,6 +504,14 @@ impl Library {
             return None;
         }
         self.maybe_prune(status);
+        while let Some(id) = self.compress_queue.pop_front() {
+            if !self.needs_compression(id) || self.has_compress_failed_within(id, COMPRESS_RETRY) {
+                continue;
+            }
+            let cancel = Cancel::default();
+            self.compressing = Some((id, cancel.clone()));
+            return Some(Start::Compress(id, cancel));
+        }
         while let Some(id) = self.queue.pop_front() {
             if self.is_cached(id) || self.has_failed_within(id, PREFETCH_RETRY) {
                 continue;
@@ -587,6 +582,16 @@ mod tests {
             std::fs::write(cached(&self.0, id), b"\0\0\0\x18ftypdash")
                 .expect("temp file is writable");
         }
+
+        fn cache_opus(&self, id: VideoId) {
+            let pcm = vec![1_000i16; super::super::pcm::MIN_FRAMES * super::super::pcm::CHANNELS];
+            super::super::compress::encode_pcm_to_opus(
+                &pcm,
+                tracks::cache_window(id),
+                &super::super::fetch::cached_opus(&self.0, id),
+            )
+            .expect("test opus writes");
+        }
     }
 
     impl Drop for TestDirectory {
@@ -637,13 +642,30 @@ mod tests {
     #[test]
     fn a_cached_need_leaves_the_prefetch_running() {
         let directory = TestDirectory::new("cached");
-        directory.cache(OTHER.id);
+        directory.cache_opus(OTHER.id);
         let mut library = library(&directory);
         let status = Status::default();
         let (audio, _commands) = channel();
         let (_, prefetch) = start_prefetch(&mut library, &status);
         start_load(library.need(OTHER, &audio));
         assert!(!prefetch.is_cancelled());
+    }
+
+    #[test]
+    fn existing_m4a_queues_compression_and_need_preempts_it() {
+        let directory = TestDirectory::new("compress_preempt");
+        directory.cache(OTHER.id);
+        let mut library = library(&directory);
+        let status = Status::default();
+        let (audio, _commands) = channel();
+        let Some(Start::Compress(compress_id, compress_cancel)) = library.next_prefetch(&status)
+        else {
+            panic!("existing m4a should start background compression");
+        };
+        assert_eq!(compress_id, OTHER.id);
+        start_load(library.need(FIRST, &audio));
+        assert!(compress_cancel.is_cancelled());
+        assert_eq!(library.compress_queue.front(), Some(&OTHER.id));
     }
 
     #[test]
@@ -979,7 +1001,7 @@ mod tests {
     #[test]
     fn clear_cache_cancels_inflight_resets_state_and_zeroes_cache_bytes() {
         let directory = TestDirectory::new("clear-cache");
-        directory.cache(OTHER.id);
+        directory.cache_opus(OTHER.id);
         let mut lib = library(&directory);
         let status = Status::default();
         lib.refresh_cache_bytes(&status);
@@ -991,10 +1013,55 @@ mod tests {
         assert!(prefetch.is_cancelled());
         assert!(load.is_cancelled());
         assert!(lib.queue.is_empty());
+        assert!(lib.compress_queue.is_empty());
         assert!(lib.ready.is_empty());
         assert!(lib.failed_at.is_empty());
+        assert!(lib.compress_failed_at.is_empty());
         assert!(lib.warned.is_empty());
         assert_eq!(status.cache_bytes(), 0);
-        assert!(!cached(&directory.0, OTHER.id).exists());
+        assert!(!super::super::fetch::cached_opus(&directory.0, OTHER.id).exists());
+
+        let zip_dir = TestDirectory::new("clear-cache-compress");
+        zip_dir.cache(OTHER.id);
+        let mut zip_lib = library(&zip_dir);
+        zip_lib.next_at = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .expect("test instant");
+        let Some(Start::Compress(zip_id, zip_cancel)) = zip_lib.next_prefetch(&status) else {
+            panic!("compression should start for cached m4a");
+        };
+        assert_eq!(zip_id, OTHER.id);
+        zip_lib.compress_failed_at.insert(FIRST.id, Instant::now());
+        zip_lib.handle(Job::ClearCache, &audio, &status);
+        assert!(zip_cancel.is_cancelled());
+        assert!(zip_lib.compress_queue.is_empty());
+        assert!(zip_lib.compress_failed_at.is_empty());
+        assert!(!cached(&zip_dir.0, OTHER.id).exists());
+    }
+
+    #[test]
+    fn maybe_prune_requeues_pruned_stale_opus_and_fetched_enqueues_uncompressed_m4a() {
+        let directory = TestDirectory::new("prune-requeue");
+        let stale_opus = super::super::fetch::cached_opus(&directory.0, OTHER.id);
+        let pcm = vec![1_000i16; super::super::pcm::MIN_FRAMES * super::super::pcm::CHANNELS];
+        super::super::compress::encode_pcm_to_opus(
+            &pcm,
+            tracks::CacheWindow {
+                start_ms: 50_000,
+                end_ms: 60_000,
+            },
+            &stale_opus,
+        )
+        .expect("stale opus writes");
+        let mut lib = library(&directory);
+        let status = Status::default();
+        lib.queue.retain(|id| *id != OTHER.id);
+        lib.maybe_prune(&status);
+        assert!(!stale_opus.exists());
+        assert!(lib.queue.contains(&OTHER.id));
+
+        directory.cache(FIRST.id);
+        lib.fetched(FIRST.id, Ok(()), &status);
+        assert!(lib.compress_queue.contains(&FIRST.id));
     }
 }
