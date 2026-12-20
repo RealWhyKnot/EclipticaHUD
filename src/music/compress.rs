@@ -386,12 +386,12 @@ mod tests {
 
         let cancelled = Cancel::default();
         cancelled.cancel();
-        let cancel_err = compress_m4a_to_opus(&dir, "aGb-6wwDrpc", &wav_path, &cancelled)
+        let cancel_err = compress_m4a_to_opus(&dir, "unknown0000", &wav_path, &cancelled)
             .expect_err("cancelled compression should abort");
         assert!(matches!(cancel_err, CompressError::Cancelled));
-        assert!(!cached_opus(&dir, "aGb-6wwDrpc").exists());
+        assert!(!cached_opus(&dir, "unknown0000").exists());
 
-        let opus_path = compress_m4a_to_opus(&dir, "aGb-6wwDrpc", &wav_path, &Cancel::default())
+        let opus_path = compress_m4a_to_opus(&dir, "unknown0000", &wav_path, &Cancel::default())
             .expect("MF stream compresses to opus");
         let wav_bytes = std::fs::metadata(&wav_path).expect("wav size").len();
         let opus_bytes = std::fs::metadata(&opus_path).expect("opus size").len();
@@ -401,7 +401,7 @@ mod tests {
         let clip = Clip::default();
         let outcome = decode_track(
             &opus_path,
-            Track::looped("aGb-6wwDrpc", 0, 0, 0),
+            Track::looped("unknown0000", 0, 0, 0),
             &clip,
             || true,
             || {},

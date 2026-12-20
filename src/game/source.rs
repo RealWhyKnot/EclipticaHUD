@@ -162,6 +162,11 @@ mod tests {
             describe("(ERNA Slicer) attack_hexSlice7"),
             "ERNA Slicer|Hex Slice 7"
         );
+        assert_eq!(describe("(Goblador) attack_slash"), "Goblador|Slash");
+        assert_eq!(describe("(O-One) atk_dashSlash"), "O-One|Dash Slash");
+        assert_eq!(describe("(Gilgamesh) airNuke"), "Gilgamesh|Air Nuke");
+        assert_eq!(describe("(Gilgamesh) LegDrop2"), "Gilgamesh|Leg Drop 2");
+        assert_eq!(describe("proj_fireball"), "enemy|Proj Fireball");
         assert_eq!(describe("(Pandora) JetPierce"), "Pandora|Jet Pierce");
         assert_eq!(describe("(Zaveah) atk_PileRange"), "Zaveah|Pile Range");
         assert_eq!(describe("(Zaveah) atk_Crush"), "Zaveah|Crush");

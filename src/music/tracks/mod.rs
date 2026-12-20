@@ -1040,7 +1040,15 @@ mod tests {
         );
         assert!(pandora.covers(track_for("Pandora", 1).unwrap().needed_window()));
 
-        assert_eq!(cache_window(STAGE_EARLY_EXTRA[0].id), CacheWindow::FULL);
+        let extra = cache_window(STAGE_EARLY_EXTRA[0].id);
+        assert_eq!(
+            extra,
+            CacheWindow {
+                start_ms: 0,
+                end_ms: 297_000 + TRIM_MARGIN_MS,
+            }
+        );
+        assert!(extra.covers(STAGE_EARLY_EXTRA[0].needed_window()));
         assert_eq!(cache_window("unknown0000"), CacheWindow::FULL);
     }
 

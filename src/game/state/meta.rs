@@ -424,6 +424,9 @@ impl GameState {
                     self.start_boss_death(timestamp, self.music_cues.is_immobile);
                 }
             }
+            2 if self.boss.is_none() => {
+                self.music_cues.pending_intro_fade_since = Some(timestamp);
+            }
             4 if self.boss.is_some()
                 && matches!(self.music_cues.boss_cutscene, BossCutscene::Death { .. }) =>
             {
@@ -475,9 +478,14 @@ impl GameState {
             .pending_intro_fade_since
             .is_some_and(|since| timestamp <= since.saturating_add(PENDING_INTRO_FADE_WINDOW_SECS));
         let has_phase_transition = self.boss_phase_transition_since_at(timestamp).is_some();
+        let has_phase_death = matches!(
+            self.music_cues.boss_cutscene,
+            BossCutscene::Death { since, .. } if timestamp <= since.saturating_add(2)
+        );
         let has_intro_cue = self.is_fading_out_at(timestamp)
             || has_pending_intro_fade
             || has_phase_transition
+            || has_phase_death
             || self.music_cues.is_immobile;
         self.music_cues.fading_out_since = None;
         self.music_cues.ending_fading_out_since = None;
@@ -502,9 +510,10 @@ impl GameState {
         self.music_cues.fading_out_since = None;
         match self.music_cues.boss_cutscene {
             BossCutscene::Intro { since, lock } | BossCutscene::PhaseTransition { since, lock } => {
-                let is_carryover = lock == IntroLock::Confirmed
+                let is_carryover = (lock == IntroLock::Confirmed
                     && self.music_cues.is_immobile
-                    && timestamp <= since.saturating_add(1);
+                    && timestamp <= since.saturating_add(1))
+                    || (lock == IntroLock::Pending && timestamp == since);
                 if !is_carryover {
                     self.music_cues.boss_cutscene = BossCutscene::None;
                 }

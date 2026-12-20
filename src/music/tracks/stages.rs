@@ -18,12 +18,12 @@ pub(crate) const STAGE_EARLY: &[Track] = &[
 ];
 
 pub(crate) const STAGE_EARLY_EXTRA: &[Track] = &[
-    Track::looped("aGb-6wwDrpc", 0, 0, 0),
-    Track::looped("8FlsEBR6GD8", 0, 0, 0),
-    Track::looped("iyX_qouAmfE", 0, 0, 0),
-    Track::looped("HaMBmBeNvtM", 0, 0, 0),
-    Track::looped("N8OHSXvneOE", 0, 0, 0),
-    Track::looped("WhnuFB6Pg54", 0, 0, 0),
+    Track::looped("aGb-6wwDrpc", 250, 250, 297_000),
+    Track::looped("8FlsEBR6GD8", 300, 300, 454_400),
+    Track::looped("iyX_qouAmfE", 1_050, 1_050, 274_000),
+    Track::looped("HaMBmBeNvtM", 2_800, 2_800, 344_600),
+    Track::looped("N8OHSXvneOE", 150, 150, 217_600),
+    Track::looped("WhnuFB6Pg54", 400, 400, 294_000),
 ];
 
 pub(crate) const STAGE_EARLY_MORE: &[Track] = &[
@@ -49,12 +49,12 @@ pub(crate) const STAGE_MIDDLE: &[Track] = &[
 ];
 
 pub(crate) const STAGE_MIDDLE_EXTRA: &[Track] = &[
-    Track::looped("EGXPAoyP_cg", 0, 0, 0),
-    Track::looped("KEqMGuTOB5Q", 0, 0, 0),
-    Track::looped("CzTCqW89Pxs", 0, 0, 0),
-    Track::looped("AX9pqyjYZBM", 0, 0, 0),
-    Track::looped("Rv_a6rlRjZk", 0, 0, 0),
-    Track::looped("wanAbsG1o0I", 0, 0, 0),
+    Track::looped("EGXPAoyP_cg", 250, 250, 470_000),
+    Track::looped("KEqMGuTOB5Q", 150, 150, 344_200),
+    Track::looped("CzTCqW89Pxs", 600, 600, 318_400),
+    Track::looped("AX9pqyjYZBM", 0, 0, 336_400),
+    Track::looped("Rv_a6rlRjZk", 900, 900, 301_500),
+    Track::looped("wanAbsG1o0I", 800, 800, 415_000),
 ];
 
 pub(crate) const STAGE_MIDDLE_MORE: &[Track] = &[
@@ -80,12 +80,12 @@ pub(crate) const STAGE_LATE: &[Track] = &[
 ];
 
 pub(crate) const STAGE_LATE_EXTRA: &[Track] = &[
-    Track::looped("Nn9trJXUrp0", 0, 0, 0),
-    Track::looped("VTJcLE_VVX8", 0, 0, 0),
-    Track::looped("m5ra-w1xct8", 0, 0, 0),
-    Track::looped("OR6olLu61u8", 0, 0, 0),
-    Track::looped("AjGb1w88Lr0", 0, 0, 0),
-    Track::looped("36bUoh0HMIE", 0, 0, 0),
+    Track::looped("Nn9trJXUrp0", 2_000, 2_000, 281_000),
+    Track::looped("VTJcLE_VVX8", 1_500, 1_500, 270_000),
+    Track::looped("m5ra-w1xct8", 0, 0, 334_800),
+    Track::looped("OR6olLu61u8", 50, 50, 399_000),
+    Track::looped("AjGb1w88Lr0", 50, 50, 213_800),
+    Track::looped("36bUoh0HMIE", 0, 0, 216_800),
 ];
 
 pub(crate) const STAGE_LATE_MORE: &[Track] = &[

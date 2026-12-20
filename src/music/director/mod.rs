@@ -1615,7 +1615,7 @@ mod tests {
                 false,
                 "ERNASlicer",
                 1,
-                30_700u64,
+                25_700u64,
             ),
             (
                 "ECLIPTICA - now fighting boss: YukiPhase2(Clone) on phase: 0.62",
@@ -1681,6 +1681,50 @@ mod tests {
                 "{boss_name} P{phase} continues seamlessly on unlock"
             );
         }
+    }
+
+    #[test]
+    fn phase_two_death_fade_and_same_second_carryover_damage_keep_intro_until_pre_cue() {
+        let corus_one = track_for("Corus", 1).expect("Corus P1");
+        let corus_two = track_for("Corus", 2).expect("Corus P2");
+        let mut feed = Feed::new();
+        feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.7 as class: Blade");
+        assert_eq!(
+            feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.7"),
+            Some(play(corus_one, corus_one.effective_fade_in_ms(FADE_IN_MS)))
+        );
+        feed.line("Dealing 100 STRIKE damage");
+        let transition_ts = feed.state.last_timestamp() + 1;
+        feed.state
+            .feed_message(transition_ts, "Boss Corus dead, personal damage dealt: ");
+        feed.state.feed_message(transition_ts, "fading out music 2");
+        feed.state.feed_message(
+            transition_ts,
+            "ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.7",
+        );
+        assert_eq!(
+            feed.tick(true),
+            Some(warm_stop(corus_two, CUTSCENE_FADE_OUT_MS)),
+            "phase 2 spawn right after fade 2 must warm instead of flashing play"
+        );
+        feed.state.feed_message(transition_ts, "fading out music 3");
+        feed.state
+            .feed_message(transition_ts, "Dealing 38 STRIKE damage");
+        feed.state.feed_message(
+            transition_ts,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True",
+        );
+        assert_eq!(
+            feed.tick(true),
+            None,
+            "same-second carryover damage before Immobile:True must not kill intro"
+        );
+        let start_ms = transition_ts * 1000;
+        assert_eq!(feed.tick_at_ms(true, start_ms + 6_799), None);
+        assert_eq!(
+            feed.tick_at_ms(true, start_ms + 6_800),
+            Some(play(corus_two, corus_two.effective_fade_in_ms(FADE_IN_MS)))
+        );
     }
 
     #[test]
