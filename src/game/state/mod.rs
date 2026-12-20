@@ -380,6 +380,32 @@ impl GameState {
         }
     }
 
+    pub(crate) fn midfight_subphase_transition_since_at(&self, now: u64) -> Option<u64> {
+        let boss = self.boss.as_deref()?;
+        if self.music_cues.boss_cutscene != BossCutscene::None
+            || self.music_cues.boss_subphase != 0
+            || !self.music_cues.is_immobile
+            || crate::game::names::midfight_subphase_min_immobile_secs(boss).is_none()
+        {
+            return None;
+        }
+        self.music_cues
+            .midfight_immobile_since
+            .filter(|&since| now <= since.saturating_add(BOSS_INTRO_LOCKED_TIMEOUT_SECS))
+    }
+
+    pub(crate) fn active_cutscene_key_at(&self, now: u64) -> Option<(u8, u64)> {
+        self.boss.as_deref()?;
+        if let Some(since) = self.boss_intro_since_at(now) {
+            Some((1, since))
+        } else if let Some(since) = self.boss_phase_transition_since_at(now) {
+            Some((2, since))
+        } else {
+            self.midfight_subphase_transition_since_at(now)
+                .map(|since| (3, since))
+        }
+    }
+
     pub(crate) fn boss_subphase(&self) -> u8 {
         self.music_cues.boss_subphase
     }

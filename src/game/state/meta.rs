@@ -337,16 +337,20 @@ impl GameState {
         }
         if self.music_cues.boss_cutscene == BossCutscene::None
             && self.music_cues.boss_subphase == 0
-            && let Some(min_secs) = self
+            && self
                 .boss
                 .as_deref()
-                .and_then(midfight_subphase_min_immobile_secs)
+                .is_some_and(crate::game::names::has_subphase_track)
         {
             if is_immobile {
                 self.music_cues
                     .midfight_immobile_since
                     .get_or_insert(timestamp);
             } else if let Some(since) = self.music_cues.midfight_immobile_since.take()
+                && let Some(min_secs) = self
+                    .boss
+                    .as_deref()
+                    .and_then(midfight_subphase_min_immobile_secs)
                 && timestamp.saturating_sub(since) >= min_secs
             {
                 self.music_cues.boss_subphase = 1;
@@ -394,8 +398,15 @@ impl GameState {
         match channel {
             0 if self.boss.is_some() => {
                 if !matches!(self.music_cues.boss_cutscene, BossCutscene::Death { .. }) {
+                    let anchored_since = self
+                        .music_cues
+                        .midfight_immobile_since
+                        .filter(|&since| {
+                            self.music_cues.is_immobile && timestamp.saturating_sub(since) <= 3
+                        })
+                        .unwrap_or(timestamp);
                     self.music_cues.boss_cutscene = BossCutscene::PhaseTransition {
-                        since: timestamp,
+                        since: anchored_since,
                         lock: if self.music_cues.is_immobile {
                             IntroLock::Confirmed
                         } else {

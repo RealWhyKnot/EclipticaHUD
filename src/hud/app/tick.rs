@@ -27,6 +27,7 @@ pub(crate) struct Tick {
 
 const VRC_CHECK_SECS: u64 = 2;
 const LIVE_MUSIC_POLL_MS: u32 = 150;
+const CUTSCENE_MUSIC_POLL_MS: u32 = 40;
 
 impl App {
     pub(super) fn now(&self) -> u64 {
@@ -280,6 +281,11 @@ impl App {
         }
         let want: u32 = if is_animating || is_log_animating || is_party_animating {
             ANIMATION_MS
+        } else if environment == Environment::InWorld
+            && self.flags.has(Flag::Music)
+            && self.cutscene_clock.is_some()
+        {
+            CUTSCENE_MUSIC_POLL_MS
         } else if environment == Environment::InWorld && self.flags.has(Flag::Music) {
             LIVE_MUSIC_POLL_MS
         } else {

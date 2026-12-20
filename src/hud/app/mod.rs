@@ -129,6 +129,7 @@ pub(crate) struct App {
     last_music_track: Option<&'static str>,
     last_music_cache_bytes: u64,
     could_reroll_music: bool,
+    cutscene_clock: Option<(u64, u8, u64, Instant)>,
     last_fight_strike: Option<(u64, u64, u64)>,
 }
 
@@ -265,6 +266,7 @@ impl App {
             last_music_track: None,
             last_music_cache_bytes: 0,
             could_reroll_music: false,
+            cutscene_clock: None,
             last_fight_strike: None,
         }
     }

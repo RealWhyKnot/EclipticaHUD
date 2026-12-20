@@ -106,7 +106,7 @@ pub(crate) const BRINGER_DESERT: Track = Track::looped("yVXwqsJHHFA", 400, 48_00
 pub(crate) const JIM_ENDING: Track = Track::one_shot("6lCwwTUl2d0", 406_590, 483_760);
 pub(crate) const END_OF_TIME: Track = Track::looped("1Yl9jtK8fc4", 280, 280, 199_600);
 pub(crate) const GILGAMESH_CLIMAX: Track =
-    Track::looped("fmuyHQHXlxA", 14_000, 17_000, 288_800).with_entry(3_000, 1_000);
+    Track::looped("fmuyHQHXlxA", 14_000, 17_000, 288_800).with_entry(3_300, 1_000);
 
 pub(super) fn non_boss_tracks() -> impl Iterator<Item = Track> {
     [LOBBY, BRINGER_DESERT, JIM_ENDING, END_OF_TIME]

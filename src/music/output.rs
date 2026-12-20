@@ -20,7 +20,7 @@ static IID_ENUMERATOR: GUID = GUID::from_u128(0xa956_64d2_9614_4f35_a746_de8d_b6
 static IID_CLIENT: GUID = GUID::from_u128(0x1cb9_ad4c_dbfa_4c32_b178_c2f5_68a7_03b2);
 static IID_RENDER: GUID = GUID::from_u128(0xf294_acfc_3146_4483_a7bf_addc_a7c2_60e2);
 static IID_SESSION: GUID = GUID::from_u128(0xf4b1_a599_7266_4319_a8ca_e70a_cb11_e8cd);
-const BUFFER_100NS: i64 = 2_000_000;
+const BUFFER_100NS: i64 = 800_000;
 const PUMP: Duration = Duration::from_millis(10);
 const IDLE_CLOSE: Duration = Duration::from_secs(5);
 const DEVICE_CHECK: Duration = Duration::from_secs(2);
@@ -272,6 +272,7 @@ struct Output {
     idle_since: Option<Instant>,
     checked_at: Instant,
     has_warned: bool,
+    is_cutscene_warm: bool,
 }
 
 impl Output {
@@ -285,6 +286,7 @@ impl Output {
             idle_since: None,
             checked_at: Instant::now(),
             has_warned: false,
+            is_cutscene_warm: false,
         }
     }
 
@@ -360,6 +362,7 @@ impl Output {
                     None => {
                         self.set_pending(None, status);
                         self.pending_follow_up = None;
+                        self.is_cutscene_warm = cue.warm.is_some();
                         status.set_follow_up_track(None);
                         status.set_device_failing(false);
                         self.mixer.fade_all(cue.fade_ms);
@@ -368,6 +371,7 @@ impl Output {
                         }
                     }
                     Some(id) => {
+                        self.is_cutscene_warm = false;
                         status.set_follow_up_track(None);
                         self.start_track(id, cue.fade_ms, cue.follow_up, library, status);
                         if let Some(warm_track) = cue.warm {
@@ -420,7 +424,7 @@ impl Output {
         if self.device.is_some() {
             return Some(PUMP);
         }
-        if self.mixer.is_silent() {
+        if self.mixer.is_silent() && !self.is_cutscene_warm {
             return None;
         }
         Some(self.retry_at.map_or(Duration::ZERO, |retry_at| {
@@ -440,7 +444,7 @@ impl Output {
 
     fn keep_device(&mut self, status: &Status, library: &Sender<Job>) {
         let now = Instant::now();
-        if self.mixer.is_silent() {
+        if self.mixer.is_silent() && !self.is_cutscene_warm {
             status.set_device_failing(false);
             let idle = *self.idle_since.get_or_insert(now);
             if now.duration_since(idle) >= IDLE_CLOSE {
@@ -904,5 +908,49 @@ mod tests {
         assert_eq!(status.take_failed_track_id(), Some(failed.id));
         assert!(!output.mixer.is_active(stale));
         assert!(jobs.try_recv().is_err());
+    }
+
+    #[test]
+    fn cutscene_warm_keeps_output_awake_and_clears_on_play_or_plain_stop() {
+        let (library, jobs) = channel();
+        let status = Status::default();
+        let mut output = Output::new();
+        let incoming = Track::from("pvy9km7g6fw");
+
+        assert!(output.wait().is_none());
+        output.handle(
+            Command::Want(Cue {
+                track: None,
+                fade_ms: super::super::director::CUTSCENE_FADE_OUT_MS,
+                follow_up: None,
+                warm: Some(incoming),
+            }),
+            &library,
+            &status,
+        );
+        assert!(output.is_cutscene_warm);
+        assert_eq!(output.wait(), Some(Duration::ZERO));
+        assert!(matches!(jobs.try_recv(), Ok(Job::Warm(warm)) if warm == incoming));
+
+        output.handle(
+            want(Some(incoming), super::super::director::FADE_IN_MS, None),
+            &library,
+            &status,
+        );
+        assert!(!output.is_cutscene_warm);
+        let _ = jobs.try_iter().count();
+
+        output.handle(
+            Command::Want(Cue {
+                track: None,
+                fade_ms: super::super::director::LEAVE_FADE_MS,
+                follow_up: None,
+                warm: None,
+            }),
+            &library,
+            &status,
+        );
+        assert!(!output.is_cutscene_warm);
+        assert!(output.wait().is_none());
     }
 }

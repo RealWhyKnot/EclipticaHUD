@@ -202,11 +202,58 @@ impl App {
         true
     }
 
+    fn live_cutscene_elapsed_ms(&mut self, is_wanted: bool, now: u64) -> Option<u32> {
+        if !is_wanted || self.environment() != crate::hud::render::Environment::InWorld {
+            self.cutscene_clock = None;
+            return None;
+        }
+        let Some((kind, since)) = self.game_state.active_cutscene_key_at(now) else {
+            self.cutscene_clock = None;
+            return None;
+        };
+        let fight_start = self.game_state.fight_start;
+        let log_elapsed_ms = crate::numeric::to_u32(now.saturating_sub(since).saturating_mul(1000));
+        if let Some((seen_fight, seen_kind, seen_since, started_at)) = self.cutscene_clock
+            && seen_fight == fight_start
+            && seen_kind == kind
+            && seen_since == since
+        {
+            let elapsed_ms = u32::try_from(started_at.elapsed().as_millis()).unwrap_or(u32::MAX);
+            if log_elapsed_ms <= elapsed_ms.saturating_add(2_500) {
+                return Some(elapsed_ms);
+            }
+            self.cutscene_clock = None;
+            return None;
+        }
+        if !self.flags.has(Flag::Primed) {
+            self.cutscene_clock = None;
+            return None;
+        }
+        let lag_secs = now.saturating_sub(since);
+        if lag_secs > 3 {
+            self.cutscene_clock = None;
+            return None;
+        }
+        let now_instant = std::time::Instant::now();
+        let started_at = now_instant
+            .checked_sub(std::time::Duration::from_secs(lag_secs))
+            .unwrap_or(now_instant);
+        self.cutscene_clock = Some((fight_start, kind, since, started_at));
+        Some(log_elapsed_ms)
+    }
+
     pub(super) fn drive_music(&mut self) -> bool {
         let is_on = self.flags.has(Flag::Music);
         let is_wanted = is_on && self.flags.has(Flag::VrcRunning) && self.watch.path.is_some();
-        let scene =
-            crate::music::Scene::of_at_ms(&self.game_state, is_wanted, self.now(), self.now_ms());
+        let now = self.now();
+        let live_cutscene_ms = self.live_cutscene_elapsed_ms(is_wanted, now);
+        let scene = crate::music::Scene::of_at_live_ms(
+            &self.game_state,
+            is_wanted,
+            now,
+            self.now_ms(),
+            live_cutscene_ms,
+        );
         self.music.drive(&scene, self.music_volume);
         let active_track = self.music.active_track().map(|track| track.id);
         let can_reroll = self.music.can_reroll();

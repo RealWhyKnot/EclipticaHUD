@@ -7,6 +7,7 @@ pub(crate) struct SceneCues {
     pub is_ending_fading_out: bool,
     pub boss_intro_elapsed_ms: Option<u32>,
     pub boss_phase_transition_elapsed_ms: Option<u32>,
+    pub boss_midfight_transition_elapsed_ms: Option<u32>,
     pub is_boss_death: bool,
     pub boss_subphase: u8,
 }
@@ -64,11 +65,22 @@ impl<'state> Scene<'state> {
         Self::of_at_ms(state, is_wanted, now, now.saturating_mul(1000))
     }
 
+    #[cfg(test)]
     pub(crate) fn of_at_ms(
         state: &'state GameState,
         is_wanted: bool,
         now: u64,
         now_ms: u64,
+    ) -> Scene<'state> {
+        Self::of_at_live_ms(state, is_wanted, now, now_ms, None)
+    }
+
+    pub(crate) fn of_at_live_ms(
+        state: &'state GameState,
+        is_wanted: bool,
+        now: u64,
+        now_ms: u64,
+        live_cutscene_ms: Option<u32>,
     ) -> Scene<'state> {
         let mode = if state.mode == Mode::Idle && state.fight_start > 0 {
             Mode::Stage
@@ -87,11 +99,13 @@ impl<'state> Scene<'state> {
             Ending::None
         };
         let elapsed_since = |since: u64| {
-            crate::numeric::to_u32(
-                now_ms
-                    .saturating_sub(since.saturating_mul(1000))
-                    .min(u64::from(u32::MAX)),
-            )
+            live_cutscene_ms.unwrap_or_else(|| {
+                crate::numeric::to_u32(
+                    now_ms
+                        .saturating_sub(since.saturating_mul(1000))
+                        .min(u64::from(u32::MAX)),
+                )
+            })
         };
         Scene {
             is_wanted: is_wanted && state.is_in_ecliptica(),
@@ -111,6 +125,9 @@ impl<'state> Scene<'state> {
                     .map(elapsed_since),
                 boss_phase_transition_elapsed_ms: boss
                     .and_then(|_| state.boss_phase_transition_since_at(now))
+                    .map(elapsed_since),
+                boss_midfight_transition_elapsed_ms: boss
+                    .and_then(|_| state.midfight_subphase_transition_since_at(now))
                     .map(elapsed_since),
                 is_boss_death: boss.is_some() && state.is_boss_death_cutscene_at(now),
                 boss_subphase: state.boss_subphase(),
