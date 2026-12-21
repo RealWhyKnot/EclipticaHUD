@@ -542,14 +542,17 @@ mod tests {
 
         let loop_track = test_track("pool_a");
         let loop_clip = ramp_clip(24_000);
-        assert_eq!(loop_clip.read().loop_crossfade_frames(), 6_000);
+        assert_eq!(
+            loop_clip.read().loop_crossfade_frames(),
+            super::super::pcm::SEAMLESS_LOOP_FRAMES
+        );
         mixer.play(loop_track, loop_clip, 0);
         mixer.set_early_finish(loop_track, 100);
 
-        let mut loop_head = vec![0i16; 12_000 * CHANNELS];
+        let mut loop_head = vec![0i16; 16_000 * CHANNELS];
         assert_eq!(mixer.render(&mut loop_head), None);
         assert_eq!(mixer.render(&mut trigger_window), Some(loop_track));
-        assert!(mixer.voices[0].position < 24_000 - 6_000);
+        assert!(mixer.voices[0].position < 24_000 - super::super::pcm::SEAMLESS_LOOP_FRAMES);
         assert!(!mixer.is_silent());
 
         let mut second_pass = vec![0i16; 30_000 * CHANNELS];

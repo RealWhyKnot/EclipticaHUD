@@ -857,7 +857,7 @@ mod tests {
         output.handle(Command::FollowUp(first, second), &library, &status);
         assert!(matches!(jobs.try_recv(), Ok(Job::Warm(warm)) if warm == second));
 
-        let mut buffer = vec![0i16; 65_000 * CHANNELS];
+        let mut buffer = vec![0i16; 120_000 * CHANNELS];
         let finished = output.mixer.render(&mut buffer);
         assert_eq!(finished, Some(first));
         assert!(output.mixer.is_active(first));

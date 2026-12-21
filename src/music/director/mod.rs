@@ -8,8 +8,10 @@ use crate::game::state::Mode;
 
 pub(crate) const FADE_IN_MS: u32 = 1000;
 pub(crate) const CROSSFADE_MS: u32 = 2000;
+pub(crate) const BOSS_PHASE_CROSSFADE_MS: u32 = 900;
 pub(crate) const POOL_CROSSFADE_MS: u32 = 2500;
 pub(crate) const CUTSCENE_FADE_OUT_MS: u32 = 1500;
+pub(crate) const PHASE_CUTSCENE_FADE_OUT_MS: u32 = 900;
 pub(crate) const DEATH_CUTSCENE_FADE_MS: u32 = 1800;
 pub(crate) const BOSS_DOWN_FADE_MS: u32 = 1500;
 pub(crate) const LEAVE_FADE_MS: u32 = 1500;
@@ -242,6 +244,7 @@ impl Director {
         cutscene_ms: Option<u32>,
         elapsed_ms: u32,
         min_hold_ms: u32,
+        fade_out_ms: u32,
     ) -> DesiredCue {
         if let Some(track) = boss_track
             && timing::should_pre_cue(cutscene_ms, elapsed_ms, track.lead_in_ms, min_hold_ms)
@@ -257,7 +260,7 @@ impl Director {
                 track: None,
                 follow_up: None,
                 warm: boss_track,
-                fade_override_ms: Some(CUTSCENE_FADE_OUT_MS),
+                fade_override_ms: Some(fade_out_ms),
             }
         }
     }
@@ -266,7 +269,8 @@ impl Director {
         self.set_reroll_zone(None);
         self.intermission_track = None;
         let (base, phase) = (base_name(name), phase_number(name));
-        if self.base.as_deref() == Some(base) {
+        let is_same_boss = self.base.as_deref() == Some(base);
+        if is_same_boss {
             if phase > self.phase {
                 self.phase = phase;
                 self.subphase = 0;
@@ -281,16 +285,17 @@ impl Director {
         if cues.is_boss_death {
             DesiredCue::silent(Some(DEATH_CUTSCENE_FADE_MS))
         } else if let Some(elapsed_ms) = cues.boss_intro_elapsed_ms {
-            let min_hold_ms = if self.phase > 1 {
-                timing::PHASE_NEXT_MIN_HOLD_MS
+            let (min_hold_ms, fade_out_ms) = if self.phase > 1 {
+                (timing::PHASE_NEXT_MIN_HOLD_MS, PHASE_CUTSCENE_FADE_OUT_MS)
             } else {
-                timing::PHASE_ONE_MIN_HOLD_MS
+                (timing::PHASE_ONE_MIN_HOLD_MS, CUTSCENE_FADE_OUT_MS)
             };
             Self::cutscene_cue(
                 boss_track,
                 timing::intro_duration_ms(name),
                 elapsed_ms,
                 min_hold_ms,
+                fade_out_ms,
             )
         } else if let Some(elapsed_ms) = cues.boss_phase_transition_elapsed_ms {
             Self::cutscene_cue(
@@ -298,22 +303,35 @@ impl Director {
                 timing::phase_transition_duration_ms(name),
                 elapsed_ms,
                 timing::PHASE_NEXT_MIN_HOLD_MS,
+                PHASE_CUTSCENE_FADE_OUT_MS,
             )
         } else if let Some(elapsed_ms) = cues.boss_midfight_transition_elapsed_ms
             && elapsed_ms >= timing::MIDFIGHT_IMMOBILE_DEBOUNCE_MS
-            && let Some(duration_ms) = timing::phase_transition_duration_ms(name)
-            && let Some(min_hold_ms) = timing::midfight_transition_min_hold_ms(name)
         {
             let next_track = tracks::track_for_boss(base, self.phase, 1);
-            Self::cutscene_cue(next_track, Some(duration_ms), elapsed_ms, min_hold_ms)
+            let duration_ms = timing::phase_transition_duration_ms(name);
+            let min_hold_ms = timing::midfight_transition_min_hold_ms(name)
+                .unwrap_or(timing::PHASE_NEXT_MIN_HOLD_MS);
+            Self::cutscene_cue(
+                next_track,
+                duration_ms,
+                elapsed_ms,
+                min_hold_ms,
+                PHASE_CUTSCENE_FADE_OUT_MS,
+            )
         } else {
+            let fade_override_ms = if self.track.is_none() {
+                boss_track.map(|track| track.effective_fade_in_ms(FADE_IN_MS))
+            } else if is_same_boss && boss_track != self.track {
+                Some(BOSS_PHASE_CROSSFADE_MS)
+            } else {
+                None
+            };
             DesiredCue {
                 track: boss_track,
                 follow_up: None,
                 warm: None,
-                fade_override_ms: boss_track
-                    .filter(|_| self.track.is_none())
-                    .map(|track| track.effective_fade_in_ms(FADE_IN_MS)),
+                fade_override_ms,
             }
         }
     }
@@ -683,7 +701,7 @@ mod tests {
         feed.line("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4");
         assert_eq!(
             feed.cue("fading out music 3"),
-            Some(warm_stop(corus_phase_two(), CUTSCENE_FADE_OUT_MS))
+            Some(warm_stop(corus_phase_two(), PHASE_CUTSCENE_FADE_OUT_MS))
         );
         assert_eq!(
             feed.cue("Dealing 50 STRIKE damage"),
@@ -718,7 +736,10 @@ mod tests {
         feed.line("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4");
         feed.line("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4");
         feed.line("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4");
-        assert_eq!(feed.tick(true), Some(play(corus_phase_two(), CROSSFADE_MS)));
+        assert_eq!(
+            feed.tick(true),
+            Some(play(corus_phase_two(), BOSS_PHASE_CROSSFADE_MS))
+        );
     }
 
     #[test]
@@ -1227,7 +1248,7 @@ mod tests {
         );
         assert_eq!(
             phase_feed.cue("ECLIPTICA - now fighting boss: CorusPhase2(Clone) on phase: 0.4"),
-            Some(warm_stop(corus_phase_two(), CUTSCENE_FADE_OUT_MS))
+            Some(warm_stop(corus_phase_two(), PHASE_CUTSCENE_FADE_OUT_MS))
         );
         assert_eq!(phase_feed.cue("fading out music 3"), None);
         let phase_locked_at = phase_feed.state.last_timestamp();
@@ -1624,11 +1645,11 @@ mod tests {
         );
         let gilgamesh_start_ms = gilgamesh_feed.state.last_timestamp() * 1000;
         assert_eq!(
-            gilgamesh_feed.tick_at_ms(true, gilgamesh_start_ms + 96_599),
+            gilgamesh_feed.tick_at_ms(true, gilgamesh_start_ms + 97_599),
             None
         );
         assert_eq!(
-            gilgamesh_feed.tick_at_ms(true, gilgamesh_start_ms + 96_600),
+            gilgamesh_feed.tick_at_ms(true, gilgamesh_start_ms + 97_600),
             Some(play(gilgamesh, gilgamesh.effective_fade_in_ms(FADE_IN_MS)))
         );
         gilgamesh_feed.seconds += 112;
@@ -1655,9 +1676,9 @@ mod tests {
             Some(warm_stop(buff_noob, CUTSCENE_FADE_OUT_MS))
         );
         let buff_start_ms = buff_feed.state.last_timestamp() * 1000;
-        assert_eq!(buff_feed.tick_at_ms(true, buff_start_ms + 22_529), None);
+        assert_eq!(buff_feed.tick_at_ms(true, buff_start_ms + 23_529), None);
         assert_eq!(
-            buff_feed.tick_at_ms(true, buff_start_ms + 22_530),
+            buff_feed.tick_at_ms(true, buff_start_ms + 23_530),
             Some(play(buff_noob, buff_noob.effective_fade_in_ms(FADE_IN_MS)))
         );
 
@@ -1697,7 +1718,10 @@ mod tests {
         let immobile_start_ms = feed.state.last_timestamp() * 1000;
         assert_eq!(
             feed.cue("fading out music 0"),
-            Some(warm_stop(tracks::GILGAMESH_CLIMAX, CUTSCENE_FADE_OUT_MS))
+            Some(warm_stop(
+                tracks::GILGAMESH_CLIMAX,
+                PHASE_CUTSCENE_FADE_OUT_MS
+            ))
         );
         assert_eq!(feed.tick_at_ms(true, immobile_start_ms + 14_699), None);
         assert_eq!(
@@ -1728,7 +1752,7 @@ mod tests {
                 false,
                 "DoctorBeefcake",
                 1,
-                17_500u64,
+                18_500u64,
             ),
             (
                 "ECLIPTICA - now fighting boss: ERNASlicer(Clone) on phase: 0.71",
@@ -1742,7 +1766,7 @@ mod tests {
                 true,
                 "Yuki",
                 2,
-                2_800u64,
+                3_800u64,
             ),
             (
                 "ECLIPTICA - now fighting boss: JimBringerPhase2(Clone) on phase: 1.0",
@@ -1771,9 +1795,14 @@ mod tests {
                 feed.line("[VRCVrIkController] [IK Debug Log] Immobile status changed to: True");
                 feed.line(boss_line);
             }
+            let expected_fade_out = if phase > 1 {
+                PHASE_CUTSCENE_FADE_OUT_MS
+            } else {
+                CUTSCENE_FADE_OUT_MS
+            };
             assert_eq!(
                 feed.tick(true),
-                Some(warm_stop(expected_track, CUTSCENE_FADE_OUT_MS)),
+                Some(warm_stop(expected_track, expected_fade_out)),
                 "{boss_name} P{phase} warms during intro"
             );
             let start_ms = feed
@@ -1824,7 +1853,7 @@ mod tests {
         );
         assert_eq!(
             feed.tick(true),
-            Some(warm_stop(corus_two, CUTSCENE_FADE_OUT_MS)),
+            Some(warm_stop(corus_two, PHASE_CUTSCENE_FADE_OUT_MS)),
             "phase 2 spawn right after fade 2 must warm instead of flashing play"
         );
         feed.state.feed_message(transition_ts, "fading out music 3");
@@ -1840,9 +1869,9 @@ mod tests {
             "same-second carryover damage before Immobile:True must not kill intro"
         );
         let start_ms = transition_ts * 1000;
-        assert_eq!(feed.tick_at_ms(true, start_ms + 6_799), None);
+        assert_eq!(feed.tick_at_ms(true, start_ms + 7_799), None);
         assert_eq!(
-            feed.tick_at_ms(true, start_ms + 6_800),
+            feed.tick_at_ms(true, start_ms + 7_800),
             Some(play(corus_two, corus_two.effective_fade_in_ms(FADE_IN_MS)))
         );
     }
@@ -1862,10 +1891,10 @@ mod tests {
             None
         );
         let imm_start_ms = oone_feed.state.last_timestamp() * 1000;
-        assert_eq!(oone_feed.tick_at_ms(true, imm_start_ms + 1_999), None);
+        assert_eq!(oone_feed.tick_at_ms(true, imm_start_ms + 999), None);
         assert_eq!(
-            oone_feed.tick_at_ms(true, imm_start_ms + 2_000),
-            Some(warm_stop(oone_two, CUTSCENE_FADE_OUT_MS))
+            oone_feed.tick_at_ms(true, imm_start_ms + 1_000),
+            Some(warm_stop(oone_two, PHASE_CUTSCENE_FADE_OUT_MS))
         );
         oone_feed.seconds += 3;
         assert_eq!(
@@ -1879,8 +1908,8 @@ mod tests {
         );
         let transition_start_ms = oone_feed.state.last_timestamp() * 1000;
         assert_eq!(
-            oone_feed.tick_at_ms(true, transition_start_ms + 2_000),
-            Some(warm_stop(oone_two, CUTSCENE_FADE_OUT_MS))
+            oone_feed.tick_at_ms(true, transition_start_ms + 1_000),
+            Some(warm_stop(oone_two, PHASE_CUTSCENE_FADE_OUT_MS))
         );
         assert_eq!(
             oone_feed.tick_at_ms(true, transition_start_ms + 10_799),
@@ -1909,10 +1938,10 @@ mod tests {
             None
         );
         let m41d_start_ms = m41d_feed.state.last_timestamp() * 1000;
-        assert_eq!(m41d_feed.tick_at_ms(true, m41d_start_ms + 1_999), None);
+        assert_eq!(m41d_feed.tick_at_ms(true, m41d_start_ms + 999), None);
         assert_eq!(
-            m41d_feed.tick_at_ms(true, m41d_start_ms + 2_000),
-            Some(warm_stop(m41d_two, CUTSCENE_FADE_OUT_MS))
+            m41d_feed.tick_at_ms(true, m41d_start_ms + 1_000),
+            Some(warm_stop(m41d_two, PHASE_CUTSCENE_FADE_OUT_MS))
         );
         assert_eq!(m41d_feed.tick_at_ms(true, m41d_start_ms + 2_499), None);
         assert_eq!(
@@ -1923,6 +1952,29 @@ mod tests {
         assert_eq!(
             m41d_feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: False"),
             None
+        );
+
+        let onyx_one = track_for("OnyxPilot", 1).expect("OnyxPilot P1");
+        let onyx_two = track_for("OnyxPilot", 2).expect("OnyxPilot P2");
+        let mut onyx_feed = Feed::new();
+        onyx_feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.9 as class: Blade");
+        assert_eq!(
+            onyx_feed.cue("ECLIPTICA - now fighting boss: OnyxPilot(Clone) on phase: 0.9"),
+            Some(play(onyx_one, onyx_one.effective_fade_in_ms(FADE_IN_MS)))
+        );
+        assert_eq!(
+            onyx_feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: True"),
+            None
+        );
+        let onyx_start_ms = onyx_feed.state.last_timestamp() * 1000;
+        assert_eq!(
+            onyx_feed.tick_at_ms(true, onyx_start_ms + 1_000),
+            Some(warm_stop(onyx_two, PHASE_CUTSCENE_FADE_OUT_MS))
+        );
+        onyx_feed.seconds += 6;
+        assert_eq!(
+            onyx_feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: False"),
+            Some(play(onyx_two, onyx_two.effective_fade_in_ms(FADE_IN_MS)))
         );
     }
 
@@ -1939,9 +1991,9 @@ mod tests {
             Some(warm_stop(beefcake, CUTSCENE_FADE_OUT_MS))
         );
         let now = feed.state.last_timestamp();
-        let before = Scene::of_at_live_ms(&feed.state, true, now, now * 1000, Some(17_499));
+        let before = Scene::of_at_live_ms(&feed.state, true, now, now * 1000, Some(18_499));
         assert_eq!(feed.director.update(&before), None);
-        let at_drop = Scene::of_at_live_ms(&feed.state, true, now, now * 1000, Some(17_500));
+        let at_drop = Scene::of_at_live_ms(&feed.state, true, now, now * 1000, Some(18_500));
         assert_eq!(
             feed.director.update(&at_drop),
             Some(play(beefcake, beefcake.effective_fade_in_ms(FADE_IN_MS)))
@@ -1969,7 +2021,7 @@ mod tests {
             feed.seconds += hold_secs;
             assert_eq!(
                 feed.cue("[VRCVrIkController] [IK Debug Log] Immobile status changed to: False"),
-                Some(play(phase_two, CROSSFADE_MS)),
+                Some(play(phase_two, BOSS_PHASE_CROSSFADE_MS)),
                 "{boss} P2 subphase"
             );
         }

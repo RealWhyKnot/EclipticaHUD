@@ -3,7 +3,7 @@ use crate::game::names::clean_boss_name;
 const MIN_PRE_CUE_CUTSCENE_MS: u32 = 5_000;
 pub(crate) const PHASE_ONE_MIN_HOLD_MS: u32 = 1_000;
 pub(crate) const PHASE_NEXT_MIN_HOLD_MS: u32 = 1_800;
-pub(crate) const MIDFIGHT_IMMOBILE_DEBOUNCE_MS: u32 = 2_000;
+pub(crate) const MIDFIGHT_IMMOBILE_DEBOUNCE_MS: u32 = 1_000;
 
 const INTRO_DURATIONS_MS: &[(&str, u32)] = &[
     ("Amaziah", 9_000),
@@ -12,20 +12,20 @@ const INTRO_DURATIONS_MS: &[(&str, u32)] = &[
     ("BlackLily", 12_000),
     ("Bravera", 24_000),
     ("BraveraPhase2", 13_000),
-    ("BuffNoob", 27_000),
+    ("BuffNoob", 28_000),
     ("ConeHead", 31_000),
     ("ConeHeadPhase2", 24_000),
     ("Corus", 18_000),
-    ("CorusPhase2", 10_000),
+    ("CorusPhase2", 11_000),
     ("DarkMouth", 10_000),
-    ("DoctorBeefcake", 23_000),
+    ("DoctorBeefcake", 24_000),
     ("ERNASlicer", 30_000),
     ("FlyLord", 17_000),
-    ("Gilgamesh", 113_000),
+    ("Gilgamesh", 114_000),
     ("GilgameshPhase2", 51_000),
     ("GilgameshPhase3", 55_000),
     ("GoldenGrouch", 70_000),
-    ("Gravetender", 15_000),
+    ("Gravetender", 16_000),
     ("Hakli", 21_000),
     ("JackedPumpkin", 30_000),
     ("JimBringer", 220_000),
@@ -33,9 +33,9 @@ const INTRO_DURATIONS_MS: &[(&str, u32)] = &[
     ("JimBringerPhase3", 125_000),
     ("Kakarot", 22_000),
     ("Kodama", 19_000),
-    ("M41D", 10_000),
+    ("M41D", 11_000),
     ("ManalyteAncient", 20_000),
-    ("ManalyteAncientPhase2", 11_000),
+    ("ManalyteAncientPhase2", 12_000),
     ("Maxipuss", 22_000),
     ("Mephiel", 21_000),
     ("MephielPhase2", 13_000),
@@ -50,7 +50,7 @@ const INTRO_DURATIONS_MS: &[(&str, u32)] = &[
     ("QueenVolt", 15_000),
     ("Steven", 19_000),
     ("Yuki", 13_000),
-    ("YukiPhase2", 7_000),
+    ("YukiPhase2", 8_000),
     ("Zaveah", 15_000),
 ];
 
@@ -115,9 +115,9 @@ mod tests {
                 .all(|pair| pair[0].0 < pair[1].0)
         );
         assert_eq!(intro_duration_ms("Amaziah"), Some(9_000));
-        assert_eq!(intro_duration_ms("DoctorBeefcake(Clone)"), Some(23_000));
+        assert_eq!(intro_duration_ms("DoctorBeefcake(Clone)"), Some(24_000));
         assert_eq!(intro_duration_ms("ERNASlicer(Clone)"), Some(30_000));
-        assert_eq!(intro_duration_ms("  Gilgamesh(Clone)  "), Some(113_000));
+        assert_eq!(intro_duration_ms("  Gilgamesh(Clone)  "), Some(114_000));
         assert_eq!(intro_duration_ms("GilgameshPhase3(Clone)"), Some(55_000));
         assert_eq!(intro_duration_ms("JimBringer(Clone)"), Some(220_000));
         assert_eq!(intro_duration_ms("JimBringerPhase2(Clone)"), Some(170_000));
@@ -126,10 +126,10 @@ mod tests {
         assert_eq!(intro_duration_ms("OnyxPilot(Clone)"), Some(17_000));
         assert_eq!(intro_duration_ms("Pandora(Clone)"), Some(8_000));
         assert_eq!(intro_duration_ms("Yuki(Clone)"), Some(13_000));
-        assert_eq!(intro_duration_ms("YukiPhase2(Clone)"), Some(7_000));
+        assert_eq!(intro_duration_ms("YukiPhase2(Clone)"), Some(8_000));
         assert_eq!(intro_duration_ms("QueenVolt(Clone)"), Some(15_000));
         assert_eq!(intro_duration_ms("Zaveah"), Some(15_000));
-        assert_eq!(intro_duration_ms("M41D (Clone)"), Some(10_000));
+        assert_eq!(intro_duration_ms("M41D (Clone)"), Some(11_000));
         assert_eq!(intro_duration_ms("UnknownBoss"), None);
         assert_eq!(intro_duration_ms(""), None);
     }

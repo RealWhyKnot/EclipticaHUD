@@ -1,4 +1,7 @@
-use super::super::pcm::{Clip, ClipSplicer, Playback, RATE_HZ, SPLICE_FRAMES, SpliceOutcome};
+use super::super::pcm::{
+    CHANNELS, Clip, ClipSplicer, LoopSeam, Playback, RATE_HZ, SEAMLESS_LOOP_MS, SPLICE_FRAMES,
+    SpliceOutcome,
+};
 use super::super::tracks::Track;
 use super::DecodeOutcome;
 
@@ -97,6 +100,33 @@ pub(super) enum FinishMode {
     AbortIfEmpty,
 }
 
+pub(super) fn loop_seam(track: Track) -> LoopSeam {
+    if track.loop_fade_ms > 0 {
+        LoopSeam::Crossfade(ms_to_frames(track.loop_fade_ms))
+    } else {
+        LoopSeam::Seamless
+    }
+}
+
+pub(super) fn loop_splice_ms(track: Track) -> u32 {
+    if track.loop_fade_ms > 0 {
+        track.loop_fade_ms.min(250)
+    } else {
+        SEAMLESS_LOOP_MS
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FinishPlan<'samples> {
+    pub(super) base_loop_start: usize,
+    pub(super) should_trim_end: bool,
+    pub(super) playback: Playback,
+    pub(super) mode: FinishMode,
+    pub(super) seam: LoopSeam,
+    pub(super) pre_loop: &'samples [[i16; CHANNELS]],
+}
+
+#[cfg(test)]
 pub(super) fn finish_splicer<OnAudio: FnMut()>(
     clip: &Clip,
     splicer: ClipSplicer<'_, OnAudio>,
@@ -105,11 +135,36 @@ pub(super) fn finish_splicer<OnAudio: FnMut()>(
     playback: Playback,
     mode: FinishMode,
 ) -> Option<DecodeOutcome> {
-    if mode == FinishMode::AbortIfEmpty && !clip.read().has_audio() {
+    finish_splicer_with_seam(
+        clip,
+        splicer,
+        FinishPlan {
+            base_loop_start,
+            should_trim_end,
+            playback,
+            mode,
+            seam: LoopSeam::Seamless,
+            pre_loop: &[],
+        },
+    )
+}
+
+pub(super) fn finish_splicer_with_seam<OnAudio: FnMut()>(
+    clip: &Clip,
+    splicer: ClipSplicer<'_, OnAudio>,
+    plan: FinishPlan<'_>,
+) -> Option<DecodeOutcome> {
+    if plan.mode == FinishMode::AbortIfEmpty && !clip.read().has_audio() {
         drop(splicer);
         return None;
     }
-    match splicer.finish(base_loop_start, should_trim_end, playback) {
+    match splicer.finish_with_seam(
+        plan.base_loop_start,
+        plan.should_trim_end,
+        plan.playback,
+        plan.seam,
+        plan.pre_loop,
+    ) {
         SpliceOutcome::Done => Some(DecodeOutcome::Done),
         SpliceOutcome::TooShort if !clip.read().has_audio() => None,
         SpliceOutcome::TooShort | SpliceOutcome::Silent => Some(DecodeOutcome::Silent),

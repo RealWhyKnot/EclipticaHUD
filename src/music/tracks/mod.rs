@@ -35,6 +35,7 @@ pub(crate) struct Track {
     pub skip_end_ms: u32,
     pub lead_in_ms: u32,
     pub fade_in_ms: u32,
+    pub loop_fade_ms: u32,
     pub is_looping: bool,
 }
 
@@ -50,6 +51,7 @@ impl Track {
             skip_end_ms: 0,
             lead_in_ms: 0,
             fade_in_ms: 0,
+            loop_fade_ms: 0,
             is_looping: true,
         }
     }
@@ -69,6 +71,7 @@ impl Track {
             skip_end_ms: 0,
             lead_in_ms: 0,
             fade_in_ms: 0,
+            loop_fade_ms: 0,
             is_looping: true,
         }
     }
@@ -90,6 +93,7 @@ impl Track {
             skip_end_ms,
             lead_in_ms: 0,
             fade_in_ms: 0,
+            loop_fade_ms: 0,
             is_looping: true,
         }
     }
@@ -104,6 +108,7 @@ impl Track {
             skip_end_ms: 0,
             lead_in_ms: 0,
             fade_in_ms: 0,
+            loop_fade_ms: 0,
             is_looping: false,
         }
     }
@@ -111,6 +116,11 @@ impl Track {
     pub(crate) const fn with_entry(mut self, lead_in_ms: u32, fade_in_ms: u32) -> Track {
         self.lead_in_ms = lead_in_ms;
         self.fade_in_ms = fade_in_ms;
+        self
+    }
+
+    pub(crate) const fn with_loop_fade(mut self, loop_fade_ms: u32) -> Track {
+        self.loop_fade_ms = loop_fade_ms;
         self
     }
 
@@ -149,206 +159,207 @@ const TRACKS: &[(&str, &[Track])] = &[
     (
         "Abaddon",
         &[
-            Track::looped("wc1s_OhhMsc", 1_200, 1_480, 133_600).with_entry(4_000, 1_000),
-            Track::looped("FOrPd81RicU", 1_860, 1_320, 134_000).with_entry(6_440, 1_000),
+            Track::looped("wc1s_OhhMsc", 1_200, 27_501, 103_364).with_entry(4_000, 1_000),
+            Track::looped("FOrPd81RicU", 1_860, 66_991, 133_622)
+                .with_entry(6_440, 1_000)
+                .with_loop_fade(350),
         ],
     ),
     (
         "Amaziah",
-        &[Track::looped("Sqhi0qWnftk", 840, 840, 208_400).with_entry(4_160, 1_000)],
+        &[Track::looped("Sqhi0qWnftk", 840, 35_373, 163_690).with_entry(4_160, 1_000)],
     ),
     (
         "Beelzebub",
-        &[Track::looped("UQVOQPBXiJM", 500, 500, 265_200).with_entry(3_000, 2_000)],
+        &[Track::looped("UQVOQPBXiJM", 500, 55_862, 150_362).with_entry(3_000, 2_000)],
     ),
     (
         "Bravera",
         &[
-            Track::looped("5uA_RdV2_-E", 13_700, 13_700, 419_400).with_entry(4_200, 1_000),
-            Track::looped("a2xDbnK65cc", 24_550, 540, 401_800).with_entry(4_550, 1_000),
+            Track::looped("5uA_RdV2_-E", 13_700, 152_259, 393_412).with_entry(4_200, 1_000),
+            Track::looped("a2xDbnK65cc", 24_550, 40_925, 167_957).with_entry(4_550, 1_000),
         ],
     ),
     (
         "Buff Noob",
-        &[Track::looped("0bOUOCo6NLQ", 11_130, 15_130, 136_600).with_entry(4_470, 1_000)],
+        &[Track::looped("0bOUOCo6NLQ", 11_130, 20_632, 76_632).with_entry(4_470, 1_000)],
     ),
     (
         "Cone Head",
         &[
-            Track::with_skip("4d6WNmJo--E", 1_160, 16_440, 240_150, 12_100, 16_440)
+            Track::with_skip("4d6WNmJo--E", 1_160, 91_073, 195_800, 12_100, 16_440)
                 .with_entry(11_140, 1_000),
-            Track::looped("MeZ6ECW4tWk", 540, 540, 217_400).with_entry(3_160, 1_000),
+            Track::looped("MeZ6ECW4tWk", 540, 70_902, 201_607).with_entry(3_160, 1_000),
         ],
     ),
     (
         "Corus",
         &[
-            Track::looped("_ysPpT7-f4o", 6_920, 6_920, 207_200).with_entry(3_200, 2_200),
-            Track::looped("_ysPpT7-f4o", 254_500, 234_590, 402_200).with_entry(3_200, 2_200),
+            Track::looped("_ysPpT7-f4o", 6_920, 9_921, 144_841).with_entry(3_200, 2_200),
+            Track::looped("_ysPpT7-f4o", 254_500, 257_863, 380_573).with_entry(3_200, 2_200),
         ],
     ),
     (
         "Darkmouth",
-        &[Track::looped("XSwD3qXC0Do", 5_200, 6_410, 108_800).with_entry(3_200, 1_000)],
+        &[Track::looped("XSwD3qXC0Do", 5_200, 12_891, 91_088).with_entry(3_200, 1_000)],
     ),
     (
         "Despair",
         &[
-            Track::looped("oLhpO7cxEyI", 2_670, 2_670, 229_200).with_entry(3_400, 1_600),
-            Track::looped("tSSSxEuwvE4", 1_000, 1_000, 306_000).with_entry(2_800, 1_000),
+            Track::looped("oLhpO7cxEyI", 2_670, 16_004, 129_980).with_entry(3_400, 1_600),
+            Track::looped("tSSSxEuwvE4", 1_000, 94_907, 305_345).with_entry(2_800, 1_000),
         ],
     ),
     (
         "Doctor Beefcake",
-        &[Track::looped("eCf5RFjRy7M", 6_100, 9_600, 315_800).with_entry(5_500, 1_000)],
+        &[Track::looped("eCf5RFjRy7M", 6_100, 60_812, 165_812).with_entry(5_500, 1_000)],
     ),
     (
         "ERNA Slicer",
-        &[Track::looped("pvy9km7g6fw", 21_600, 23_800, 573_400).with_entry(4_300, 1_000)],
+        &[Track::looped("pvy9km7g6fw", 21_600, 40_924, 556_124).with_entry(4_300, 1_000)],
     ),
     (
         "Gilgamesh",
         &[
-            Track::looped("L5q4uYj-gyg", 5_500, 11_000, 228_000).with_entry(16_400, 1_200),
-            Track::looped("9E0xFvFCUTM", 2_000, 7_000, 390_400).with_entry(45_400, 1_500),
-            Track::looped("opvuEVpl_PM", 18_000, 23_000, 262_000).with_entry(5_200, 1_000),
+            Track::looped("L5q4uYj-gyg", 5_500, 76_048, 182_478).with_entry(16_400, 1_200),
+            Track::looped("9E0xFvFCUTM", 2_000, 120_474, 289_889).with_entry(45_400, 1_500),
+            Track::looped("opvuEVpl_PM", 18_000, 58_756, 173_956).with_entry(5_200, 1_000),
         ],
     ),
     (
         "Golden Grouch",
-        &[Track::looped("eICijnr1k_I", 42_230, 39_930, 390_890).with_entry(6_200, 1_000)],
+        &[Track::looped("eICijnr1k_I", 42_230, 140_478, 326_478).with_entry(6_200, 1_000)],
     ),
     (
         "Ha'Kli",
-        &[Track::looped("8rEw9sCwo8E", 9_000, 15_000, 496_900).with_entry(6_000, 1_000)],
+        &[Track::looped("8rEw9sCwo8E", 9_000, 17_202, 495_282).with_entry(6_000, 1_000)],
     ),
     (
         "Irides",
         &[
-            Track::looped("6EMGkxH2PcY", 1_220, 1_220, 308_400).with_entry(3_400, 2_000),
-            Track::looped("qtqRVmMvgps", 400, 400, 166_000).with_entry(3_200, 2_200),
+            Track::looped("6EMGkxH2PcY", 1_220, 94_825, 243_425).with_entry(3_400, 2_000),
+            Track::looped("qtqRVmMvgps", 400, 17_170, 121_941).with_entry(3_200, 2_200),
         ],
     ),
     (
         "Jacked O' Lantern",
-        &[Track::looped("8nW-IPrzM1g", 24_000, 27_180, 246_800).with_entry(5_300, 1_000)],
+        &[Track::looped("8nW-IPrzM1g", 24_000, 79_966, 207_024).with_entry(5_300, 1_000)],
     ),
     (
         "Jim C. Bringer",
         &[
-            Track::looped("j4xCb_OU_lM", 311_000, 314_690, 678_200).with_entry(4_200, 1_000),
-            Track::looped("gFaC-RJv_z8", 0, 4_130, 319_400).with_entry(4_400, 1_000),
-            Track::with_skip("kxrsAVfW4Nw", 26_000, 30_880, 351_600, 271_140, 311_350)
-                .with_entry(5_200, 1_000),
+            Track::looped("j4xCb_OU_lM", 311_000, 472_059, 568_599).with_entry(4_200, 1_000),
+            Track::looped("gFaC-RJv_z8", 0, 31_254, 212_415).with_entry(4_400, 1_000),
+            Track::looped("kxrsAVfW4Nw", 26_000, 158_197, 246_197).with_entry(5_200, 1_000),
         ],
     ),
     (
         "Kakarot",
-        &[Track::looped("FTRsxfE1WIU", 19_600, 22_600, 230_200).with_entry(3_300, 1_000)],
+        &[Track::looped("FTRsxfE1WIU", 19_600, 106_355, 196_708).with_entry(3_300, 1_000)],
     ),
     (
         "Khepri",
         &[
-            Track::looped("WpY2nk_oN_c", 14_530, 14_530, 214_000).with_entry(11_970, 1_000),
-            Track::looped("E-ioB0f0Ot0", 790, 790, 187_000).with_entry(3_200, 2_200),
+            Track::looped("WpY2nk_oN_c", 14_530, 58_259, 180_337).with_entry(11_970, 1_000),
+            Track::looped("E-ioB0f0Ot0", 790, 15_215, 159_234).with_entry(3_200, 2_200),
         ],
     ),
     (
         "Kodama",
-        &[Track::looped("Oj6m8sJfbdU", 105_820, 2_930, 246_400).with_entry(6_400, 1_400)],
+        &[Track::looped("Oj6m8sJfbdU", 105_820, 3_121, 241_920).with_entry(6_400, 1_400)],
     ),
     (
         "M-41-D",
         &[
-            Track::looped("X6y7BR5EcpA", 460, 460, 195_580).with_entry(4_140, 1_000),
-            Track::looped("GKje6sxXszQ", 40, 40, 182_440).with_entry(3_500, 1_000),
+            Track::looped("X6y7BR5EcpA", 460, 512, 195_280).with_entry(4_140, 1_000),
+            Track::looped("GKje6sxXszQ", 40, 18_065, 181_744).with_entry(3_500, 1_000),
         ],
     ),
     (
         "Maxipuss",
-        &[Track::looped("oKW7QUVavsE", 240, 4_150, 124_600).with_entry(4_200, 1_000)],
+        &[Track::looped("oKW7QUVavsE", 240, 3_204, 94_973).with_entry(4_200, 1_000)],
     ),
     (
         "Melgor Johnson",
         &[
-            Track::looped("KetDSVHQU7Y", 5_200, 7_680, 121_800).with_entry(4_600, 1_000),
-            Track::looped("rOmD2CQGgt4", 280, 3_200, 161_800).with_entry(3_200, 1_400),
+            Track::looped("KetDSVHQU7Y", 5_200, 31_885, 97_558).with_entry(4_600, 1_000),
+            Track::looped("rOmD2CQGgt4", 280, 48_931, 161_321).with_entry(3_200, 1_400),
         ],
     ),
     (
         "Mephiel",
         &[
-            Track::looped("kRN-DYgSOeQ", 4_000, 8_140, 119_400).with_entry(11_400, 1_000),
-            Track::looped("9C6TPDgpvJs", 61_490, 65_490, 338_800).with_entry(4_200, 1_000),
+            Track::looped("kRN-DYgSOeQ", 4_000, 24_346, 70_702).with_entry(11_400, 1_000),
+            Track::looped("9C6TPDgpvJs", 61_490, 63_074, 334_203).with_entry(4_200, 1_000),
         ],
     ),
     (
         "Middleman",
-        &[Track::looped("-3rqQ2FshHE", 4_390, 60, 187_600).with_entry(12_700, 1_200)],
+        &[Track::looped("-3rqQ2FshHE", 4_390, 59_211, 147_698).with_entry(12_700, 1_200)],
     ),
     (
         "NX-Obsidian",
-        &[Track::looped("XlILSmGtT64", 8_600, 10_620, 304_400).with_entry(4_600, 1_000)],
+        &[Track::looped("XlILSmGtT64", 8_600, 114_047, 266_714).with_entry(4_600, 1_000)],
     ),
     (
         "NaN",
-        &[Track::looped("OP63BRzKmB0", 17_560, 17_560, 269_200).with_entry(6_200, 1_500)],
+        &[Track::looped("OP63BRzKmB0", 17_560, 25_182, 131_303).with_entry(6_200, 1_500)],
     ),
     (
         "Neo Pilot",
-        &[Track::looped("xOeb7StJlRc", 740, 780, 220_400).with_entry(3_200, 2_000)],
+        &[Track::looped("xOeb7StJlRc", 740, 34_995, 202_335).with_entry(3_200, 2_000)],
     ),
     (
         "O-One",
         &[
-            Track::looped("VKfyq_hOL0c", 440, 12_400, 103_070).with_entry(12_160, 1_200),
-            Track::looped("_D0YiIzjzyg", 38_030, 38_030, 170_400).with_entry(13_200, 1_400),
+            Track::looped("VKfyq_hOL0c", 440, 48_464, 93_442).with_entry(12_160, 1_200),
+            Track::looped("_D0YiIzjzyg", 38_030, 107_694, 160_802).with_entry(13_200, 1_400),
         ],
     ),
     (
         "Onyx Pilot",
         &[
-            Track::looped("FkGcXc4XeIA", 19_000, 32_500, 207_200).with_entry(13_700, 1_200),
-            Track::looped("RycVMzNnt0c", 2_800, 4_800, 285_200).with_entry(2_300, 600),
+            Track::looped("FkGcXc4XeIA", 19_000, 38_952, 156_532).with_entry(13_700, 1_200),
+            Track::looped("RycVMzNnt0c", 2_800, 147_094, 283_803).with_entry(2_300, 600),
         ],
     ),
     (
         "Pandora",
         &[
-            Track::looped("BQ9KWyufjCU", 8_200, 8_200, 0).with_entry(4_500, 1_200),
-            Track::looped("BJU0E1KHjzk", 103_010, 3_350, 145_400).with_entry(3_200, 1_800),
+            Track::looped("BQ9KWyufjCU", 8_200, 100_760, 295_255).with_entry(4_500, 1_200),
+            Track::looped("BJU0E1KHjzk", 103_010, 57_063, 145_262).with_entry(3_200, 1_800),
         ],
     ),
     (
         "Pride",
-        &[Track::looped("xxqnL7Or2m0", 45_600, 49_310, 0).with_entry(4_200, 1_000)],
+        &[Track::looped("xxqnL7Or2m0", 45_600, 103_191, 197_340).with_entry(4_200, 1_000)],
     ),
     (
         "Steven",
-        &[Track::looped("zsCD5XCu6CM", 20_800, 23_670, 211_800).with_entry(4_300, 1_000)],
+        &[Track::looped("zsCD5XCu6CM", 20_800, 77_067, 210_739).with_entry(4_300, 1_000)],
     ),
     (
         "The Black Lily",
-        &[Track::looped("rgnSmH3lU84", 2_680, 3_240, 238_600).with_entry(7_420, 1_000)],
+        &[Track::looped("rgnSmH3lU84", 2_680, 82_817, 229_854).with_entry(7_420, 1_000)],
     ),
     (
         "The Gravetender",
-        &[Track::looped("egKdBc1Ukrw", 300, 680, 155_400).with_entry(3_400, 2_000)],
+        &[Track::looped("egKdBc1Ukrw", 300, 2_836, 114_166).with_entry(3_400, 2_000)],
     ),
     (
         "Vesra",
-        &[Track::looped("E-xg-GO73-Q", 61_500, 66_110, 337_200).with_entry(4_900, 1_000)],
+        &[Track::looped("E-xg-GO73-Q", 61_500, 165_183, 330_889).with_entry(4_900, 1_000)],
     ),
     (
         "Yuki",
         &[
-            Track::looped("LwrbjsO1su0", 610, 610, 229_200).with_entry(3_600, 1_400),
-            Track::looped("h-rj8HVW3PQ", 1_200, 3_150, 254_600).with_entry(4_200, 1_000),
+            Track::looped("LwrbjsO1su0", 610, 61_428, 166_924).with_entry(3_600, 1_400),
+            Track::looped("h-rj8HVW3PQ", 1_200, 28_582, 150_765).with_entry(4_200, 1_000),
         ],
     ),
     (
         "Zaveah",
-        &[Track::looped("xRHVX2A8L5s", 1_780, 1_780, 278_000).with_entry(3_200, 2_200)],
+        &[Track::looped("xRHVX2A8L5s", 1_780, 40_679, 149_920).with_entry(3_200, 2_200)],
     ),
 ];
 
@@ -567,289 +578,290 @@ mod tests {
         (
             "ManalyteAncient",
             1,
-            Track::looped("wc1s_OhhMsc", 1_200, 1_480, 133_600).with_entry(4_000, 1_000),
+            Track::looped("wc1s_OhhMsc", 1_200, 27_501, 103_364).with_entry(4_000, 1_000),
         ),
         (
             "ManalyteAncient",
             2,
-            Track::looped("FOrPd81RicU", 1_860, 1_320, 134_000).with_entry(6_440, 1_000),
+            Track::looped("FOrPd81RicU", 1_860, 66_991, 133_622)
+                .with_entry(6_440, 1_000)
+                .with_loop_fade(350),
         ),
         (
             "Amaziah",
             1,
-            Track::looped("Sqhi0qWnftk", 840, 840, 208_400).with_entry(4_160, 1_000),
+            Track::looped("Sqhi0qWnftk", 840, 35_373, 163_690).with_entry(4_160, 1_000),
         ),
         (
             "FlyLord",
             1,
-            Track::looped("UQVOQPBXiJM", 500, 500, 265_200).with_entry(3_000, 2_000),
+            Track::looped("UQVOQPBXiJM", 500, 55_862, 150_362).with_entry(3_000, 2_000),
         ),
         (
             "Bravera",
             1,
-            Track::looped("5uA_RdV2_-E", 13_700, 13_700, 419_400).with_entry(4_200, 1_000),
+            Track::looped("5uA_RdV2_-E", 13_700, 152_259, 393_412).with_entry(4_200, 1_000),
         ),
         (
             "Bravera",
             2,
-            Track::looped("a2xDbnK65cc", 24_550, 540, 401_800).with_entry(4_550, 1_000),
+            Track::looped("a2xDbnK65cc", 24_550, 40_925, 167_957).with_entry(4_550, 1_000),
         ),
         (
             "BuffNoob",
             1,
-            Track::looped("0bOUOCo6NLQ", 11_130, 15_130, 136_600).with_entry(4_470, 1_000),
+            Track::looped("0bOUOCo6NLQ", 11_130, 20_632, 76_632).with_entry(4_470, 1_000),
         ),
         (
             "ConeHead",
             1,
-            Track::with_skip("4d6WNmJo--E", 1_160, 16_440, 240_150, 12_100, 16_440)
+            Track::with_skip("4d6WNmJo--E", 1_160, 91_073, 195_800, 12_100, 16_440)
                 .with_entry(11_140, 1_000),
         ),
         (
             "ConeHead",
             2,
-            Track::looped("MeZ6ECW4tWk", 540, 540, 217_400).with_entry(3_160, 1_000),
+            Track::looped("MeZ6ECW4tWk", 540, 70_902, 201_607).with_entry(3_160, 1_000),
         ),
         (
             "Corus",
             1,
-            Track::looped("_ysPpT7-f4o", 6_920, 6_920, 207_200).with_entry(3_200, 2_200),
+            Track::looped("_ysPpT7-f4o", 6_920, 9_921, 144_841).with_entry(3_200, 2_200),
         ),
         (
             "Corus",
             2,
-            Track::looped("_ysPpT7-f4o", 254_500, 234_590, 402_200).with_entry(3_200, 2_200),
+            Track::looped("_ysPpT7-f4o", 254_500, 257_863, 380_573).with_entry(3_200, 2_200),
         ),
         (
             "DarkMouth",
             1,
-            Track::looped("XSwD3qXC0Do", 5_200, 6_410, 108_800).with_entry(3_200, 1_000),
+            Track::looped("XSwD3qXC0Do", 5_200, 12_891, 91_088).with_entry(3_200, 1_000),
         ),
         (
             "Despair",
             1,
-            Track::looped("oLhpO7cxEyI", 2_670, 2_670, 229_200).with_entry(3_400, 1_600),
+            Track::looped("oLhpO7cxEyI", 2_670, 16_004, 129_980).with_entry(3_400, 1_600),
         ),
         (
             "Despair",
             2,
-            Track::looped("tSSSxEuwvE4", 1_000, 1_000, 306_000).with_entry(2_800, 1_000),
+            Track::looped("tSSSxEuwvE4", 1_000, 94_907, 305_345).with_entry(2_800, 1_000),
         ),
         (
             "DoctorBeefcake",
             1,
-            Track::looped("eCf5RFjRy7M", 6_100, 9_600, 315_800).with_entry(5_500, 1_000),
+            Track::looped("eCf5RFjRy7M", 6_100, 60_812, 165_812).with_entry(5_500, 1_000),
         ),
         (
             "ERNASlicer",
             1,
-            Track::looped("pvy9km7g6fw", 21_600, 23_800, 573_400).with_entry(4_300, 1_000),
+            Track::looped("pvy9km7g6fw", 21_600, 40_924, 556_124).with_entry(4_300, 1_000),
         ),
         (
             "Gilgamesh",
             1,
-            Track::looped("L5q4uYj-gyg", 5_500, 11_000, 228_000).with_entry(16_400, 1_200),
+            Track::looped("L5q4uYj-gyg", 5_500, 76_048, 182_478).with_entry(16_400, 1_200),
         ),
         (
             "Gilgamesh",
             2,
-            Track::looped("9E0xFvFCUTM", 2_000, 7_000, 390_400).with_entry(45_400, 1_500),
+            Track::looped("9E0xFvFCUTM", 2_000, 120_474, 289_889).with_entry(45_400, 1_500),
         ),
         (
             "Gilgamesh",
             3,
-            Track::looped("opvuEVpl_PM", 18_000, 23_000, 262_000).with_entry(5_200, 1_000),
+            Track::looped("opvuEVpl_PM", 18_000, 58_756, 173_956).with_entry(5_200, 1_000),
         ),
         (
             "GoldenGrouch",
             1,
-            Track::looped("eICijnr1k_I", 42_230, 39_930, 390_890).with_entry(6_200, 1_000),
+            Track::looped("eICijnr1k_I", 42_230, 140_478, 326_478).with_entry(6_200, 1_000),
         ),
         (
             "Hakli",
             1,
-            Track::looped("8rEw9sCwo8E", 9_000, 15_000, 496_900).with_entry(6_000, 1_000),
+            Track::looped("8rEw9sCwo8E", 9_000, 17_202, 495_282).with_entry(6_000, 1_000),
         ),
         (
             "Obisidus",
             1,
-            Track::looped("6EMGkxH2PcY", 1_220, 1_220, 308_400).with_entry(3_400, 2_000),
+            Track::looped("6EMGkxH2PcY", 1_220, 94_825, 243_425).with_entry(3_400, 2_000),
         ),
         (
             "Obisidus",
             2,
-            Track::looped("qtqRVmMvgps", 400, 400, 166_000).with_entry(3_200, 2_200),
+            Track::looped("qtqRVmMvgps", 400, 17_170, 121_941).with_entry(3_200, 2_200),
         ),
         (
             "JackedPumpkin",
             1,
-            Track::looped("8nW-IPrzM1g", 24_000, 27_180, 246_800).with_entry(5_300, 1_000),
+            Track::looped("8nW-IPrzM1g", 24_000, 79_966, 207_024).with_entry(5_300, 1_000),
         ),
         (
             "JimBringer",
             1,
-            Track::looped("j4xCb_OU_lM", 311_000, 314_690, 678_200).with_entry(4_200, 1_000),
+            Track::looped("j4xCb_OU_lM", 311_000, 472_059, 568_599).with_entry(4_200, 1_000),
         ),
         (
             "JimBringer",
             2,
-            Track::looped("gFaC-RJv_z8", 0, 4_130, 319_400).with_entry(4_400, 1_000),
+            Track::looped("gFaC-RJv_z8", 0, 31_254, 212_415).with_entry(4_400, 1_000),
         ),
         (
             "JimBringer",
             3,
-            Track::with_skip("kxrsAVfW4Nw", 26_000, 30_880, 351_600, 271_140, 311_350)
-                .with_entry(5_200, 1_000),
+            Track::looped("kxrsAVfW4Nw", 26_000, 158_197, 246_197).with_entry(5_200, 1_000),
         ),
         (
             "Kakarot",
             1,
-            Track::looped("FTRsxfE1WIU", 19_600, 22_600, 230_200).with_entry(3_300, 1_000),
+            Track::looped("FTRsxfE1WIU", 19_600, 106_355, 196_708).with_entry(3_300, 1_000),
         ),
         (
             "AntKing",
             1,
-            Track::looped("WpY2nk_oN_c", 14_530, 14_530, 214_000).with_entry(11_970, 1_000),
+            Track::looped("WpY2nk_oN_c", 14_530, 58_259, 180_337).with_entry(11_970, 1_000),
         ),
         (
             "AntKing",
             2,
-            Track::looped("E-ioB0f0Ot0", 790, 790, 187_000).with_entry(3_200, 2_200),
+            Track::looped("E-ioB0f0Ot0", 790, 15_215, 159_234).with_entry(3_200, 2_200),
         ),
         (
             "Kodama",
             1,
-            Track::looped("Oj6m8sJfbdU", 105_820, 2_930, 246_400).with_entry(6_400, 1_400),
+            Track::looped("Oj6m8sJfbdU", 105_820, 3_121, 241_920).with_entry(6_400, 1_400),
         ),
         (
             "M41D",
             1,
-            Track::looped("X6y7BR5EcpA", 460, 460, 195_580).with_entry(4_140, 1_000),
+            Track::looped("X6y7BR5EcpA", 460, 512, 195_280).with_entry(4_140, 1_000),
         ),
         (
             "M41D",
             2,
-            Track::looped("GKje6sxXszQ", 40, 40, 182_440).with_entry(3_500, 1_000),
+            Track::looped("GKje6sxXszQ", 40, 18_065, 181_744).with_entry(3_500, 1_000),
         ),
         (
             "Maxipuss",
             1,
-            Track::looped("oKW7QUVavsE", 240, 4_150, 124_600).with_entry(4_200, 1_000),
+            Track::looped("oKW7QUVavsE", 240, 3_204, 94_973).with_entry(4_200, 1_000),
         ),
         (
             "Melon",
             1,
-            Track::looped("KetDSVHQU7Y", 5_200, 7_680, 121_800).with_entry(4_600, 1_000),
+            Track::looped("KetDSVHQU7Y", 5_200, 31_885, 97_558).with_entry(4_600, 1_000),
         ),
         (
             "Melon",
             2,
-            Track::looped("rOmD2CQGgt4", 280, 3_200, 161_800).with_entry(3_200, 1_400),
+            Track::looped("rOmD2CQGgt4", 280, 48_931, 161_321).with_entry(3_200, 1_400),
         ),
         (
             "Mephiel",
             1,
-            Track::looped("kRN-DYgSOeQ", 4_000, 8_140, 119_400).with_entry(11_400, 1_000),
+            Track::looped("kRN-DYgSOeQ", 4_000, 24_346, 70_702).with_entry(11_400, 1_000),
         ),
         (
             "Mephiel",
             2,
-            Track::looped("9C6TPDgpvJs", 61_490, 65_490, 338_800).with_entry(4_200, 1_000),
+            Track::looped("9C6TPDgpvJs", 61_490, 63_074, 334_203).with_entry(4_200, 1_000),
         ),
         (
             "Middleman",
             1,
-            Track::looped("-3rqQ2FshHE", 4_390, 60, 187_600).with_entry(12_700, 1_200),
+            Track::looped("-3rqQ2FshHE", 4_390, 59_211, 147_698).with_entry(12_700, 1_200),
         ),
         (
             "NXObsidian",
             1,
-            Track::looped("XlILSmGtT64", 8_600, 10_620, 304_400).with_entry(4_600, 1_000),
+            Track::looped("XlILSmGtT64", 8_600, 114_047, 266_714).with_entry(4_600, 1_000),
         ),
         (
             "Nan",
             1,
-            Track::looped("OP63BRzKmB0", 17_560, 17_560, 269_200).with_entry(6_200, 1_500),
+            Track::looped("OP63BRzKmB0", 17_560, 25_182, 131_303).with_entry(6_200, 1_500),
         ),
         (
             "NeoPilot",
             1,
-            Track::looped("xOeb7StJlRc", 740, 780, 220_400).with_entry(3_200, 2_000),
+            Track::looped("xOeb7StJlRc", 740, 34_995, 202_335).with_entry(3_200, 2_000),
         ),
         (
             "Oone",
             1,
-            Track::looped("VKfyq_hOL0c", 440, 12_400, 103_070).with_entry(12_160, 1_200),
+            Track::looped("VKfyq_hOL0c", 440, 48_464, 93_442).with_entry(12_160, 1_200),
         ),
         (
             "Oone",
             2,
-            Track::looped("_D0YiIzjzyg", 38_030, 38_030, 170_400).with_entry(13_200, 1_400),
+            Track::looped("_D0YiIzjzyg", 38_030, 107_694, 160_802).with_entry(13_200, 1_400),
         ),
         (
             "OnyxPilot",
             1,
-            Track::looped("FkGcXc4XeIA", 19_000, 32_500, 207_200).with_entry(13_700, 1_200),
+            Track::looped("FkGcXc4XeIA", 19_000, 38_952, 156_532).with_entry(13_700, 1_200),
         ),
         (
             "OnyxPilot",
             2,
-            Track::looped("RycVMzNnt0c", 2_800, 4_800, 285_200).with_entry(2_300, 600),
+            Track::looped("RycVMzNnt0c", 2_800, 147_094, 283_803).with_entry(2_300, 600),
         ),
         (
             "Pandora",
             1,
-            Track::looped("BQ9KWyufjCU", 8_200, 8_200, 0).with_entry(4_500, 1_200),
+            Track::looped("BQ9KWyufjCU", 8_200, 100_760, 295_255).with_entry(4_500, 1_200),
         ),
         (
             "Pandora",
             2,
-            Track::looped("BJU0E1KHjzk", 103_010, 3_350, 145_400).with_entry(3_200, 1_800),
+            Track::looped("BJU0E1KHjzk", 103_010, 57_063, 145_262).with_entry(3_200, 1_800),
         ),
         (
             "Pride",
             1,
-            Track::looped("xxqnL7Or2m0", 45_600, 49_310, 0).with_entry(4_200, 1_000),
+            Track::looped("xxqnL7Or2m0", 45_600, 103_191, 197_340).with_entry(4_200, 1_000),
         ),
         (
             "Steven",
             1,
-            Track::looped("zsCD5XCu6CM", 20_800, 23_670, 211_800).with_entry(4_300, 1_000),
+            Track::looped("zsCD5XCu6CM", 20_800, 77_067, 210_739).with_entry(4_300, 1_000),
         ),
         (
             "BlackLily",
             1,
-            Track::looped("rgnSmH3lU84", 2_680, 3_240, 238_600).with_entry(7_420, 1_000),
+            Track::looped("rgnSmH3lU84", 2_680, 82_817, 229_854).with_entry(7_420, 1_000),
         ),
         (
             "Gravetender",
             1,
-            Track::looped("egKdBc1Ukrw", 300, 680, 155_400).with_entry(3_400, 2_000),
+            Track::looped("egKdBc1Ukrw", 300, 2_836, 114_166).with_entry(3_400, 2_000),
         ),
         (
             "QueenBug",
             1,
-            Track::looped("E-xg-GO73-Q", 61_500, 66_110, 337_200).with_entry(4_900, 1_000),
+            Track::looped("E-xg-GO73-Q", 61_500, 165_183, 330_889).with_entry(4_900, 1_000),
         ),
         (
             "Yuki",
             1,
-            Track::looped("LwrbjsO1su0", 610, 610, 229_200).with_entry(3_600, 1_400),
+            Track::looped("LwrbjsO1su0", 610, 61_428, 166_924).with_entry(3_600, 1_400),
         ),
         (
             "Yuki",
             2,
-            Track::looped("h-rj8HVW3PQ", 1_200, 3_150, 254_600).with_entry(4_200, 1_000),
+            Track::looped("h-rj8HVW3PQ", 1_200, 28_582, 150_765).with_entry(4_200, 1_000),
         ),
         (
             "Zaveah",
             1,
-            Track::looped("xRHVX2A8L5s", 1_780, 1_780, 278_000).with_entry(3_200, 2_200),
+            Track::looped("xRHVX2A8L5s", 1_780, 40_679, 149_920).with_entry(3_200, 2_200),
         ),
         (
             "QueenVolt",
             1,
-            Track::looped("xRHVX2A8L5s", 1_780, 1_780, 278_000).with_entry(3_200, 2_200),
+            Track::looped("xRHVX2A8L5s", 1_780, 40_679, 149_920).with_entry(3_200, 2_200),
         ),
     ];
 
@@ -1049,7 +1061,7 @@ mod tests {
             corus,
             CacheWindow {
                 start_ms: 6_920 - TRIM_MARGIN_MS,
-                end_ms: 402_200 + TRIM_MARGIN_MS,
+                end_ms: 380_573 + TRIM_MARGIN_MS,
             }
         );
         assert!(corus.covers(track_for("Corus", 1).unwrap().needed_window()));
@@ -1059,8 +1071,8 @@ mod tests {
         assert_eq!(
             elijah,
             CacheWindow {
-                start_ms: 377_480 - TRIM_MARGIN_MS,
-                end_ms: 690_000 + TRIM_MARGIN_MS,
+                start_ms: 384_430 - TRIM_MARGIN_MS,
+                end_ms: 617_121 + TRIM_MARGIN_MS,
             }
         );
 
@@ -1069,7 +1081,7 @@ mod tests {
             pandora,
             CacheWindow {
                 start_ms: 8_200 - TRIM_MARGIN_MS,
-                end_ms: 0,
+                end_ms: 295_255 + TRIM_MARGIN_MS,
             }
         );
         assert!(pandora.covers(track_for("Pandora", 1).unwrap().needed_window()));
@@ -1079,7 +1091,7 @@ mod tests {
             exalted,
             CacheWindow {
                 start_ms: 5_800 - TRIM_MARGIN_MS,
-                end_ms: 498_500 + TRIM_MARGIN_MS,
+                end_ms: 432_471 + TRIM_MARGIN_MS,
             }
         );
         assert!(
@@ -1094,7 +1106,7 @@ mod tests {
             razormind,
             CacheWindow {
                 start_ms: 86_000 - TRIM_MARGIN_MS,
-                end_ms: 262_000 + TRIM_MARGIN_MS,
+                end_ms: 261_257 + TRIM_MARGIN_MS,
             }
         );
         assert_eq!(cache_window("unknown0000"), CacheWindow::FULL);

@@ -3,10 +3,16 @@ mod plan;
 mod reader;
 
 use super::com::Hresult;
-use super::pcm::{Clip, ClipSplicer, MIN_FRAMES, Playback, SpliceOutcome};
+use super::pcm::{
+    CHANNELS, Clip, ClipSplicer, LoopSeam, MIN_FRAMES, Playback, SEAM_FRAMES, SEAMLESS_LOOP_FRAMES,
+    SEAMLESS_LOOP_MS, SpliceOutcome,
+};
 use super::tracks::{CacheWindow, Track};
 use opus_reader::OpusSource;
-use plan::{FinishMode, finish_splicer, loop_frame_offset, ms_to_frames, post_skip_start_frame};
+use plan::{
+    FinishMode, FinishPlan, finish_splicer_with_seam, loop_frame_offset, loop_seam, loop_splice_ms,
+    ms_to_frames, post_skip_start_frame,
+};
 use reader::{Source, open_reader, read_range};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -79,6 +85,13 @@ impl AudioSource {
             OpusSource::open(path, needed).map(|source| AudioSource::Opus(Box::new(source)))
         } else {
             open_reader(path).map(AudioSource::MediaFoundation)
+        }
+    }
+
+    fn origin_ms(&self) -> u32 {
+        match self {
+            AudioSource::MediaFoundation(_) => 0,
+            AudioSource::Opus(source) => source.origin_ms(),
         }
     }
 
@@ -228,6 +241,164 @@ fn decode_full(
     })
 }
 
+fn decode_forward_loop<OnAudio: FnMut()>(
+    source: &mut AudioSource,
+    track: Track,
+    clip: &Clip,
+    mut splicer: ClipSplicer<'_, OnAudio>,
+    is_wanted: &mut impl FnMut() -> bool,
+) -> Result<Option<DecodeOutcome>, DecodeError> {
+    let end_ms = (track.loop_end_ms > 0).then_some(track.loop_end_ms);
+    let should_trim_end = track.loop_end_ms == 0;
+    let playback = Playback::from_looping(track.is_looping);
+    let base = loop_frame_offset(track);
+    let seam = loop_seam(track);
+    let mut pre_loop: Vec<[i16; CHANNELS]> = Vec::new();
+    let needs_pre_loop = track.is_looping
+        && seam == LoopSeam::Seamless
+        && base < SEAMLESS_LOOP_FRAMES
+        && !track.has_skip()
+        && track.loop_start_ms >= source.origin_ms().saturating_add(SEAMLESS_LOOP_MS);
+    let (status, _) = if needs_pre_loop {
+        let lead_start_ms = track.loop_start_ms - SEAMLESS_LOOP_MS;
+        let pre_start = ms_to_frames(lead_start_ms);
+        let mut pre_remaining = ms_to_frames(track.start_ms).saturating_sub(pre_start);
+        source.read_range(
+            lead_start_ms > 0,
+            pre_start,
+            end_ms.map(ms_to_frames),
+            |samples| {
+                if !is_wanted() {
+                    return ControlFlow::Break(());
+                }
+                if pre_remaining > 0 {
+                    let available = samples.len() / CHANNELS;
+                    let take = pre_remaining.min(available);
+                    for frame in samples[..take * CHANNELS].as_chunks::<CHANNELS>().0 {
+                        pre_loop.push(*frame);
+                    }
+                    pre_remaining -= take;
+                    if available > take {
+                        splicer.push(&samples[take * CHANNELS..]);
+                    }
+                } else {
+                    splicer.push(samples);
+                }
+                ControlFlow::Continue(())
+            },
+        )?
+    } else {
+        read_segment(
+            source,
+            track.start_ms > 0,
+            track.start_ms,
+            end_ms,
+            track,
+            &mut splicer,
+            is_wanted,
+        )?
+    };
+    if status == RangeStatus::Cancelled {
+        return Ok(Some(DecodeOutcome::Cancelled));
+    }
+    let mode = if status == RangeStatus::SeekFailed {
+        FinishMode::AbortIfEmpty
+    } else {
+        FinishMode::Commit
+    };
+    Ok(finish_splicer_with_seam(
+        clip,
+        splicer,
+        FinishPlan {
+            base_loop_start: base,
+            should_trim_end,
+            playback,
+            mode,
+            seam,
+            pre_loop: &pre_loop,
+        },
+    ))
+}
+
+fn decode_wrapped_loop<OnAudio: FnMut()>(
+    source: &mut AudioSource,
+    track: Track,
+    clip: &Clip,
+    mut splicer: ClipSplicer<'_, OnAudio>,
+    is_wanted: &mut impl FnMut() -> bool,
+) -> Result<Option<DecodeOutcome>, DecodeError> {
+    let end_ms = (track.loop_end_ms > 0).then_some(track.loop_end_ms);
+    let should_trim_end = track.loop_end_ms == 0;
+    let playback = Playback::from_looping(track.is_looping);
+    let (first_status, body_frames) = read_segment(
+        source,
+        true,
+        track.start_ms,
+        end_ms,
+        track,
+        &mut splicer,
+        is_wanted,
+    )?;
+    if first_status == RangeStatus::Cancelled {
+        return Ok(Some(DecodeOutcome::Cancelled));
+    }
+    if first_status == RangeStatus::SeekFailed || body_frames < MIN_FRAMES {
+        return Ok(finish_splicer_with_seam(
+            clip,
+            splicer,
+            FinishPlan {
+                base_loop_start: 0,
+                should_trim_end,
+                playback,
+                mode: FinishMode::AbortIfEmpty,
+                seam: loop_seam(track),
+                pre_loop: &[],
+            },
+        ));
+    }
+    let splice_ms = loop_splice_ms(track);
+    splicer.begin_splice_with(ms_to_frames(splice_ms));
+    let can_pre_align = track.loop_fade_ms == 0
+        && track.loop_start_ms >= source.origin_ms().saturating_add(splice_ms);
+    let second_start_ms = if can_pre_align {
+        track.loop_start_ms - splice_ms
+    } else {
+        track.loop_start_ms
+    };
+    let expected_second = ms_to_frames(track.start_ms.saturating_sub(second_start_ms));
+    let (second_status, second_frames) = read_segment(
+        source,
+        true,
+        second_start_ms,
+        Some(track.start_ms),
+        track,
+        &mut splicer,
+        is_wanted,
+    )?;
+    if second_status == RangeStatus::Cancelled {
+        return Ok(Some(DecodeOutcome::Cancelled));
+    }
+    let wrap_seam = if second_status == RangeStatus::Done
+        && second_frames >= expected_second.saturating_sub(SEAM_FRAMES)
+    {
+        LoopSeam::Continuous
+    } else {
+        LoopSeam::Seamless
+    };
+    Ok(finish_splicer_with_seam(
+        clip,
+        splicer,
+        FinishPlan {
+            base_loop_start: 0,
+            should_trim_end,
+            playback,
+            mode: FinishMode::Commit,
+            seam: wrap_seam,
+            pre_loop: &[],
+        },
+    ))
+}
+
 pub(crate) fn decode_track(
     path: &Path,
     track: Track,
@@ -245,90 +416,16 @@ pub(crate) fn decode_track(
         return decode_full(path, clip, playback, &mut is_wanted, &mut on_audio);
     }
     let mut source = AudioSource::open(path, track.needed_window())?;
-    let end_ms = (track.loop_end_ms > 0).then_some(track.loop_end_ms);
     let should_trim_start = track.start_ms == 0 && track.loop_start_ms == 0;
-    let should_trim_end = track.loop_end_ms == 0;
     let min_commit = if track.start_ms > 0 { MIN_FRAMES } else { 0 };
-    let mut splicer = ClipSplicer::new(clip, should_trim_start, min_commit, &mut on_audio);
-    if track.loop_start_ms >= track.start_ms {
-        let (status, _) = read_segment(
-            &mut source,
-            track.start_ms > 0,
-            track.start_ms,
-            end_ms,
-            track,
-            &mut splicer,
-            &mut is_wanted,
-        )?;
-        if status == RangeStatus::Cancelled {
-            return Ok(DecodeOutcome::Cancelled);
-        }
-        let mode = if status == RangeStatus::SeekFailed {
-            FinishMode::AbortIfEmpty
-        } else {
-            FinishMode::Commit
-        };
-        if let Some(done) = finish_splicer(
-            clip,
-            splicer,
-            loop_frame_offset(track),
-            should_trim_end,
-            playback,
-            mode,
-        ) {
-            return Ok(done);
-        }
-        drop(source);
-        return decode_full(path, clip, playback, &mut is_wanted, &mut on_audio);
-    }
-    let (first_status, body_frames) = read_segment(
-        &mut source,
-        true,
-        track.start_ms,
-        end_ms,
-        track,
-        &mut splicer,
-        &mut is_wanted,
-    )?;
-    if first_status == RangeStatus::Cancelled {
-        return Ok(DecodeOutcome::Cancelled);
-    }
-    if first_status == RangeStatus::SeekFailed || body_frames < MIN_FRAMES {
-        if let Some(done) = finish_splicer(
-            clip,
-            splicer,
-            0,
-            should_trim_end,
-            playback,
-            FinishMode::AbortIfEmpty,
-        ) {
-            return Ok(done);
-        }
-        drop(source);
-        return decode_full(path, clip, playback, &mut is_wanted, &mut on_audio);
-    }
-    splicer.begin_splice();
-    let (second_status, _) = read_segment(
-        &mut source,
-        true,
-        track.loop_start_ms,
-        Some(track.start_ms),
-        track,
-        &mut splicer,
-        &mut is_wanted,
-    )?;
-    if second_status == RangeStatus::Cancelled {
-        return Ok(DecodeOutcome::Cancelled);
-    }
-    if let Some(done) = finish_splicer(
-        clip,
-        splicer,
-        0,
-        should_trim_end,
-        playback,
-        FinishMode::Commit,
-    ) {
-        return Ok(done);
+    let splicer = ClipSplicer::new(clip, should_trim_start, min_commit, &mut on_audio);
+    let done = if track.loop_start_ms >= track.start_ms {
+        decode_forward_loop(&mut source, track, clip, splicer, &mut is_wanted)?
+    } else {
+        decode_wrapped_loop(&mut source, track, clip, splicer, &mut is_wanted)?
+    };
+    if let Some(outcome) = done {
+        return Ok(outcome);
     }
     drop(source);
     decode_full(path, clip, playback, &mut is_wanted, &mut on_audio)

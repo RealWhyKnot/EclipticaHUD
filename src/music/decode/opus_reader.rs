@@ -92,6 +92,10 @@ impl OpusSource {
         })
     }
 
+    pub(super) fn origin_ms(&self) -> u32 {
+        super::plan::frames_to_ms(self.origin_frames)
+    }
+
     fn rewind(&mut self) -> Result<(), DecodeError> {
         self.reader
             .rewind()

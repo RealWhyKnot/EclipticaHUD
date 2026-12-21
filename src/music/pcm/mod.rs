@@ -1,4 +1,11 @@
+mod seam;
+
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+pub(crate) use seam::LoopSeam;
+#[cfg(test)]
+use seam::{SMART_TRIM_TAIL_FRAMES, SMART_TRIM_WINDOW_FRAMES};
+use seam::{apply_loop_seam, crossfade_slices, is_loud, trim_end};
 
 pub(crate) const RATE_HZ: u32 = 48_000;
 pub(crate) const CHANNELS: usize = 2;
@@ -7,12 +14,9 @@ const SILENCE: i16 = 8;
 pub(crate) const SEAM_FRAMES: usize = 576;
 pub(crate) const MIN_FRAMES: usize = 4 * SEAM_FRAMES;
 const CHUNK_FRAMES: usize = 48_000;
-const LOOP_CROSSFADE_FRAMES: usize = 2 * CHUNK_FRAMES;
+pub(crate) const SEAMLESS_LOOP_MS: u32 = 40;
+pub(crate) const SEAMLESS_LOOP_FRAMES: usize = 1_920;
 pub(crate) const SPLICE_FRAMES: usize = CHUNK_FRAMES / 4;
-const SMART_TRIM_MIN_FRAMES: usize = 10 * CHUNK_FRAMES;
-const SMART_TRIM_WINDOW_FRAMES: usize = CHUNK_FRAMES / 10;
-const SMART_TRIM_TAIL_FRAMES: usize = CHUNK_FRAMES;
-const SMART_TRIM_RMS_THRESHOLD: f32 = 1_036.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Playback {
@@ -191,11 +195,29 @@ impl Clip {
         self.finish_at(0, true, Playback::Loop)
     }
 
+    #[cfg(test)]
     pub(crate) fn finish_at(
         &self,
         base_loop_start: usize,
         should_trim_end: bool,
         playback: Playback,
+    ) -> bool {
+        self.finish_with_seam(
+            base_loop_start,
+            should_trim_end,
+            playback,
+            LoopSeam::Seamless,
+            &[],
+        )
+    }
+
+    pub(crate) fn finish_with_seam(
+        &self,
+        base_loop_start: usize,
+        should_trim_end: bool,
+        playback: Playback,
+        seam: LoopSeam,
+        pre_loop: &[[i16; CHANNELS]],
     ) -> bool {
         let mut body = self.write();
         if body.fill != Fill::Growing {
@@ -221,7 +243,7 @@ impl Clip {
         body.is_looping = is_looping;
         body.loop_crossfade_frames = 0;
         body.loop_start = if is_looping {
-            apply_loop_crossfade(&mut body, base)
+            apply_loop_seam(&mut body, base, seam, pre_loop)
         } else {
             base
         };
@@ -305,8 +327,25 @@ impl<'clip, OnAudio: FnMut()> ClipSplicer<'clip, OnAudio> {
     }
 
     pub(crate) fn begin_splice(&mut self) {
+        self.begin_splice_with(SPLICE_FRAMES);
+    }
+
+    pub(crate) fn begin_splice_with(&mut self, overlap_frames: usize) {
         if self.is_splicing {
             self.flush_pending_splice();
+        }
+        let max_samples = overlap_frames.saturating_mul(CHANNELS);
+        if max_samples == 0 {
+            let tail = std::mem::take(&mut self.tail);
+            if !tail.is_empty() {
+                self.emit(&tail);
+            }
+            return;
+        }
+        if self.tail.len() > max_samples {
+            let emit_len = self.tail.len() - max_samples;
+            let ready: Vec<i16> = self.tail.drain(..emit_len).collect();
+            self.emit(&ready);
         }
         if !self.tail.is_empty() {
             self.is_splicing = true;
@@ -315,10 +354,27 @@ impl<'clip, OnAudio: FnMut()> ClipSplicer<'clip, OnAudio> {
     }
 
     pub(crate) fn finish(
+        self,
+        base_loop_start: usize,
+        should_trim_end: bool,
+        playback: Playback,
+    ) -> SpliceOutcome {
+        self.finish_with_seam(
+            base_loop_start,
+            should_trim_end,
+            playback,
+            LoopSeam::Seamless,
+            &[],
+        )
+    }
+
+    pub(crate) fn finish_with_seam(
         mut self,
         base_loop_start: usize,
         should_trim_end: bool,
         playback: Playback,
+        seam: LoopSeam,
+        pre_loop: &[[i16; CHANNELS]],
     ) -> SpliceOutcome {
         if self.is_splicing {
             self.flush_pending_splice();
@@ -337,7 +393,7 @@ impl<'clip, OnAudio: FnMut()> ClipSplicer<'clip, OnAudio> {
         }
         if self
             .clip
-            .finish_at(base_loop_start, should_trim_end, playback)
+            .finish_with_seam(base_loop_start, should_trim_end, playback, seam, pre_loop)
         {
             SpliceOutcome::Done
         } else {
@@ -410,100 +466,6 @@ impl<'clip, OnAudio: FnMut()> ClipSplicer<'clip, OnAudio> {
             (self.on_audio)();
         }
     }
-}
-
-fn crossfade_slices(tail: &mut [i16], head: &[i16]) {
-    let frame_count = (tail.len() / CHANNELS).min(head.len() / CHANNELS);
-    if frame_count == 0 {
-        return;
-    }
-    let total = crate::numeric::to_f32(frame_count);
-    for frame_index in 0..frame_count {
-        let progress = (crate::numeric::to_f32(frame_index) + 0.5) / total;
-        let angle = progress * std::f32::consts::FRAC_PI_2;
-        let tail_gain = angle.cos();
-        let head_gain = angle.sin();
-        for channel in 0..CHANNELS {
-            let sample_index = frame_index * CHANNELS + channel;
-            let mixed = f32::from(tail[sample_index]) * tail_gain
-                + f32::from(head[sample_index]) * head_gain;
-            tail[sample_index] = to_sample(mixed);
-        }
-    }
-}
-
-fn is_loud(frame: &[i16]) -> bool {
-    frame
-        .iter()
-        .any(|sample| sample.unsigned_abs() > SILENCE.unsigned_abs())
-}
-
-fn window_rms(body: &Body, start: usize, end: usize) -> f32 {
-    let sample_count = end.saturating_sub(start) * CHANNELS;
-    if sample_count == 0 {
-        return 0.0;
-    }
-    let mut sum_squares = 0.0_f64;
-    for index in start..end {
-        for sample in body.at(index) {
-            let value = f64::from(sample);
-            sum_squares += value * value;
-        }
-    }
-    crate::numeric::to_f32((sum_squares / crate::numeric::to_f64(sample_count)).sqrt())
-}
-
-fn trim_end(body: &Body) -> usize {
-    let last_loud = (0..body.frames)
-        .rev()
-        .find(|&index| is_loud(&body.at(index)))
-        .map_or(0, |index| index + 1);
-    if body.frames < SMART_TRIM_MIN_FRAMES {
-        return last_loud;
-    }
-    let mut window_end = last_loud;
-    while window_end > 0 {
-        let window_start = window_end.saturating_sub(SMART_TRIM_WINDOW_FRAMES);
-        if window_rms(body, window_start, window_end) > SMART_TRIM_RMS_THRESHOLD {
-            return window_end
-                .saturating_add(SMART_TRIM_TAIL_FRAMES)
-                .min(last_loud);
-        }
-        window_end = window_start;
-    }
-    last_loud
-}
-
-fn apply_loop_crossfade(body: &mut Body, base: usize) -> usize {
-    let loop_len = body.frames.saturating_sub(base);
-    let xfade = if loop_len < 2 * MIN_FRAMES {
-        SEAM_FRAMES.min(loop_len / 4)
-    } else if loop_len >= 4 * LOOP_CROSSFADE_FRAMES {
-        LOOP_CROSSFADE_FRAMES
-    } else {
-        (loop_len / 4).min(LOOP_CROSSFADE_FRAMES)
-    };
-    if xfade == 0 || body.frames <= base.saturating_add(2 * xfade) {
-        return base;
-    }
-    let tail_start = body.frames - xfade;
-    let total = crate::numeric::to_f32(xfade);
-    for offset in 0..xfade {
-        let progress = (crate::numeric::to_f32(offset) + 0.5) / total;
-        let angle = progress * std::f32::consts::FRAC_PI_2;
-        let tail_gain = angle.cos();
-        let head_gain = angle.sin();
-        let tail_frame = body.at(tail_start + offset);
-        let head_frame = body.at(base + offset);
-        let blended = std::array::from_fn(|channel| {
-            let mixed = f32::from(tail_frame[channel]) * tail_gain
-                + f32::from(head_frame[channel]) * head_gain;
-            to_sample(mixed)
-        });
-        body.set(tail_start + offset, blended);
-    }
-    body.loop_crossfade_frames = xfade;
-    base + xfade
 }
 
 pub(crate) fn to_sample(value: f32) -> i16 {
@@ -583,7 +545,7 @@ mod tests {
         let clip = Clip::new(&raw).expect("a one second tone should make a clip");
         let body = clip.read();
         assert!(is_loud(&body.at(0)));
-        assert!(is_loud(&body.at(body.frames() - 1)));
+        assert!((body.frames() - 4..body.frames()).any(|index| is_loud(&body.at(index))));
         assert!(body.frames() <= 48_000);
         assert!(body.frames() >= 48_000 - 2 * 480);
         assert!((body.secs() - 1.0).abs() < 0.03);
@@ -615,7 +577,10 @@ mod tests {
         assert!(clip.finish_at(1_000, false, Playback::Loop));
         let body = clip.read();
         assert_eq!(body.frames(), 6_800);
-        assert_eq!(body.loop_start(), 1_000 + (6_800 - 1_000) / 4);
+        assert_eq!(
+            body.loop_start(),
+            1_000 + SEAMLESS_LOOP_FRAMES.min((6_800 - 1_000) / 4)
+        );
     }
 
     #[test]
@@ -626,7 +591,7 @@ mod tests {
         };
         let clip = Clip::new(&tone(48_000 + 137, 480, 12_000.0)).expect("a cut tone makes a clip");
         let body = clip.read();
-        let expected_xfade = body.frames() / 4;
+        let expected_xfade = SEAMLESS_LOOP_FRAMES;
         assert_eq!(body.loop_start(), expected_xfade);
         let last = body.frames() - 1;
         let (jump, next) = step(&body, last);
@@ -641,24 +606,76 @@ mod tests {
     }
 
     #[test]
-    fn loop_start_greater_than_start_crossfades_at_loop_base() {
+    fn loop_start_greater_than_start_uses_zero_drift_pre_start_seam() {
         let natural = {
             let clean = Clip::new(&tone(48_000, 480, 12_000.0)).expect("a clean tone makes a clip");
             worst_step(&clean.read())
         };
+        let source = tone(48_000 + 137, 480, 12_000.0);
         let clip = Clip::default();
         clip.set_trim_start(false);
-        clip.append(&tone(48_000 + 137, 480, 12_000.0));
+        clip.append(&source);
         let base = 12_000;
         assert!(clip.finish_at(base, false, Playback::Loop));
         let body = clip.read();
-        let expected_xfade = (body.frames() - base) / 4;
-        assert_eq!(body.loop_start(), base + expected_xfade);
+        assert_eq!(body.loop_start(), base);
+        assert_eq!(body.loop_crossfade_frames(), SEAMLESS_LOOP_FRAMES);
+        for index in [0, base - 1, base] {
+            assert_eq!(
+                body.at(index),
+                [source[index * CHANNELS], source[index * CHANNELS + 1]]
+            );
+        }
         let last = body.frames() - 1;
         let (jump, next) = step(&body, last);
         drop(body);
-        assert_eq!(next, base + expected_xfade);
+        assert_eq!(next, base);
         assert!(jump <= natural + 2);
+    }
+
+    #[test]
+    fn pre_loop_buffer_gives_zero_drift_seam_when_loop_starts_at_zero() {
+        let natural = {
+            let clean = Clip::new(&tone(48_000, 480, 12_000.0)).expect("a clean tone makes a clip");
+            worst_step(&clean.read())
+        };
+        let full = tone(60_000, 480, 12_000.0);
+        let lead = SEAMLESS_LOOP_FRAMES;
+        let pre_loop: Vec<[i16; CHANNELS]> =
+            full[..lead * CHANNELS].as_chunks::<CHANNELS>().0.to_vec();
+        let body_samples = &full[lead * CHANNELS..lead * CHANNELS + (48_000 + 137) * CHANNELS];
+        let clip = Clip::default();
+        clip.set_trim_start(false);
+        clip.append(body_samples);
+        assert!(clip.finish_with_seam(0, false, Playback::Loop, LoopSeam::Seamless, &pre_loop));
+        let body = clip.read();
+        assert_eq!(body.loop_start(), 0);
+        assert_eq!(body.loop_crossfade_frames(), SEAMLESS_LOOP_FRAMES);
+        let (jump, next) = step(&body, body.frames() - 1);
+        drop(body);
+        assert_eq!(next, 0);
+        assert!(jump <= natural + 2);
+    }
+
+    #[test]
+    fn continuous_seam_leaves_linearized_wrap_untouched() {
+        let source = tone(48_000, 480, 12_000.0);
+        let total = source.len() / CHANNELS;
+        let clip = Clip::default();
+        clip.set_trim_start(false);
+        clip.append(&source);
+        assert!(clip.finish_with_seam(0, false, Playback::Loop, LoopSeam::Continuous, &[]));
+        let body = clip.read();
+        assert_eq!(body.loop_start(), 0);
+        assert_eq!(body.loop_crossfade_frames(), 0);
+        assert_eq!(
+            body.at(total - 1),
+            [
+                source[(total - 1) * CHANNELS],
+                source[(total - 1) * CHANNELS + 1]
+            ]
+        );
+        assert_eq!(body.frame(total - 1).map(|frame| frame.1), Some(0));
     }
 
     #[test]
@@ -680,7 +697,7 @@ mod tests {
         assert_eq!(notified, 1);
         let body = clip.read();
         assert_eq!(body.frames(), 48_000 - SPLICE_FRAMES);
-        let expected_loop_start = body.frames() / 4;
+        let expected_loop_start = SEAMLESS_LOOP_FRAMES;
         assert_eq!(body.loop_start(), expected_loop_start);
         assert_eq!(body.at(0), [tail_part[0], tail_part[1]]);
         assert_eq!(
@@ -769,7 +786,7 @@ mod tests {
     fn looping_clip_always_crossfades_continuously_into_loop_start() {
         let clip = Clip::new(&tone(48_000, 480, 12_000.0)).expect("a clean tone makes a clip");
         let body = clip.read();
-        let expected_xfade = body.frames() / 4;
+        let expected_xfade = SEAMLESS_LOOP_FRAMES;
         assert_eq!(body.loop_start(), expected_xfade);
         assert_eq!(
             body.frame(body.frames() - 1).map(|frame| frame.1),
@@ -832,7 +849,7 @@ mod tests {
                 clip.finish()
             })
         };
-        let expected_xfade = (total / 4).min(LOOP_CROSSFADE_FRAMES);
+        let expected_xfade = SEAMLESS_LOOP_FRAMES;
         let deadline = Instant::now() + Duration::from_mins(1);
         let (mut position, mut heard) = (0, 0);
         while heard < total {
@@ -893,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn long_track_gets_two_second_equal_power_loop_crossfade() {
+    fn explicit_crossfade_seam_blends_requested_window() {
         let natural = {
             let clean = Clip::new(&tone(48_000, 480, 10_000.0)).expect("a clean tone makes a clip");
             worst_step(&clean.read())
@@ -901,21 +918,28 @@ mod tests {
         let source = tone(10 * CHUNK_FRAMES + 137, 480, 10_000.0);
         let total = source.len() / CHANNELS;
         let base = CHUNK_FRAMES;
+        let xfade = CHUNK_FRAMES;
         let clip = Clip::default();
         clip.set_trim_start(false);
         clip.append(&source);
-        assert!(clip.finish_at(base, false, Playback::Loop));
+        assert!(clip.finish_with_seam(
+            base,
+            false,
+            Playback::Loop,
+            LoopSeam::Crossfade(xfade),
+            &[]
+        ));
         let body = clip.read();
         assert_eq!(body.frames(), total);
-        assert_eq!(body.loop_start(), base + LOOP_CROSSFADE_FRAMES);
-        let tail_start = total - LOOP_CROSSFADE_FRAMES;
+        assert_eq!(body.loop_start(), base + xfade);
+        let tail_start = total - xfade;
         for index in [0, base, tail_start - 1] {
             assert_eq!(
                 body.at(index),
                 [source[index * CHANNELS], source[index * CHANNELS + 1]]
             );
         }
-        let mid_offset = LOOP_CROSSFADE_FRAMES / 2;
+        let mid_offset = xfade / 2;
         let tail_sample = source[(tail_start + mid_offset) * CHANNELS];
         let head_sample = source[(base + mid_offset) * CHANNELS];
         let expected_mid = to_sample(
@@ -925,7 +949,7 @@ mod tests {
         let (jump, next) = step(&body, total - 1);
         drop(body);
         assert!((actual_mid - expected_mid).abs() <= 2);
-        assert_eq!(next, base + LOOP_CROSSFADE_FRAMES);
+        assert_eq!(next, base + xfade);
         assert!(jump <= natural + 2);
     }
 

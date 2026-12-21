@@ -330,13 +330,38 @@ mod tests {
         assert_eq!(outcome, super::super::decode::DecodeOutcome::Done);
         assert_eq!(notified, 1);
         assert_eq!(clip.read().frames(), 4 * 48_000);
+        assert_eq!(clip.read().loop_start(), 48_000);
+        assert_eq!(
+            clip.read().loop_crossfade_frames(),
+            super::super::pcm::SEAMLESS_LOOP_FRAMES
+        );
+
+        let zero_base_track = Track::looped("test_opus_same", 11_000, 11_000, 15_000);
+        let zero_base_clip = Clip::default();
+        let outcome = decode_track(
+            &trimmed_path,
+            zero_base_track,
+            &zero_base_clip,
+            || true,
+            || {},
+        )
+        .expect("same start/loop_start opus track decodes in one pass");
+        assert_eq!(outcome, super::super::decode::DecodeOutcome::Done);
+        assert_eq!(zero_base_clip.read().frames(), 4 * 48_000);
+        assert_eq!(zero_base_clip.read().loop_start(), 0);
+        assert_eq!(
+            zero_base_clip.read().loop_crossfade_frames(),
+            super::super::pcm::SEAMLESS_LOOP_FRAMES
+        );
 
         let wrapped_track = Track::looped("test_opus_1", 13_000, 11_000, 15_000);
         let wrapped_clip = Clip::default();
         let outcome = decode_track(&trimmed_path, wrapped_track, &wrapped_clip, || true, || {})
             .expect("b-then-a opus decode");
         assert_eq!(outcome, super::super::decode::DecodeOutcome::Done);
-        assert!(wrapped_clip.read().frames() > 3 * 48_000);
+        assert_eq!(wrapped_clip.read().frames(), 4 * 48_000);
+        assert_eq!(wrapped_clip.read().loop_start(), 0);
+        assert_eq!(wrapped_clip.read().loop_crossfade_frames(), 0);
 
         let stale_track = Track::looped("test_opus_2", 5_000, 5_000, 15_000);
         let stale_clip = Clip::default();
