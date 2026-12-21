@@ -315,7 +315,7 @@ mod tests {
         }
 
         let trimmed_path = dir.join("trimmed.opus");
-        let pcm = sine_pcm(6 * 48_000, 180);
+        let pcm = sine_pcm(6 * 48_000, 160);
         let window = CacheWindow {
             start_ms: 10_000,
             end_ms: 16_000,

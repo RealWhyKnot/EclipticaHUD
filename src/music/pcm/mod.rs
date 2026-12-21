@@ -3,9 +3,12 @@ mod seam;
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 pub(crate) use seam::LoopSeam;
+use seam::{
+    MICRO_ALIGN_HALF_FRAMES, apply_loop_seam, crossfade_slices, crossfade_slices_with_corr,
+    is_loud, micro_align_slices, trim_end,
+};
 #[cfg(test)]
 use seam::{SMART_TRIM_TAIL_FRAMES, SMART_TRIM_WINDOW_FRAMES};
-use seam::{apply_loop_seam, crossfade_slices, is_loud, trim_end};
 
 pub(crate) const RATE_HZ: u32 = 48_000;
 pub(crate) const CHANNELS: usize = 2;
@@ -16,6 +19,7 @@ pub(crate) const MIN_FRAMES: usize = 4 * SEAM_FRAMES;
 const CHUNK_FRAMES: usize = 48_000;
 pub(crate) const SEAMLESS_LOOP_MS: u32 = 40;
 pub(crate) const SEAMLESS_LOOP_FRAMES: usize = 1_920;
+pub(crate) const MICRO_ALIGN_PAD_MS: u32 = 1;
 pub(crate) const SPLICE_FRAMES: usize = CHUNK_FRAMES / 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -278,6 +282,7 @@ pub(crate) struct ClipSplicer<'clip, OnAudio> {
     pending: Vec<i16>,
     tail: Vec<i16>,
     is_splicing: bool,
+    splice_pad_frames: usize,
     head: Vec<i16>,
     on_audio: OnAudio,
 }
@@ -297,6 +302,7 @@ impl<'clip, OnAudio: FnMut()> ClipSplicer<'clip, OnAudio> {
             pending: Vec::new(),
             tail: Vec::new(),
             is_splicing: false,
+            splice_pad_frames: 0,
             head: Vec::new(),
             on_audio,
         }
@@ -313,14 +319,35 @@ impl<'clip, OnAudio: FnMut()> ClipSplicer<'clip, OnAudio> {
             if self.head.len() < self.tail.len() {
                 return;
             }
-            let overlap_frames = self.tail.len() / CHANNELS;
-            let mut blended = std::mem::take(&mut self.tail);
-            crossfade_slices(&mut blended, &self.head[..overlap_frames * CHANNELS]);
-            self.emit(&blended);
+            let pad = self.splice_pad_frames;
+            self.splice_pad_frames = 0;
+            let mut tail = std::mem::take(&mut self.tail);
+            let mut head = std::mem::take(&mut self.head);
             self.is_splicing = false;
-            let mut rest = std::mem::take(&mut self.head);
-            rest.drain(..overlap_frames * CHANNELS);
-            self.push_plain(&rest);
+            if pad > 0 && tail.len() / CHANNELS > pad {
+                let xfade = tail.len() / CHANNELS - pad;
+                let (trim, head_back, corr) = micro_align_slices(&tail, &head, xfade, pad);
+                let tail_keep = pad - trim;
+                if tail_keep > 0 {
+                    self.emit(&tail[..tail_keep * CHANNELS]);
+                }
+                let head_start = pad - head_back;
+                let blended = &mut tail[tail_keep * CHANNELS..(tail_keep + xfade) * CHANNELS];
+                crossfade_slices_with_corr(
+                    blended,
+                    &head[head_start * CHANNELS..(head_start + xfade) * CHANNELS],
+                    corr,
+                );
+                self.emit(blended);
+                head.drain(..(head_start + xfade) * CHANNELS);
+                self.push_plain(&head);
+            } else {
+                let overlap_frames = tail.len() / CHANNELS;
+                crossfade_slices(&mut tail, &head[..overlap_frames * CHANNELS]);
+                self.emit(&tail);
+                head.drain(..overlap_frames * CHANNELS);
+                self.push_plain(&head);
+            }
         } else {
             self.push_plain(samples);
         }
@@ -331,10 +358,27 @@ impl<'clip, OnAudio: FnMut()> ClipSplicer<'clip, OnAudio> {
     }
 
     pub(crate) fn begin_splice_with(&mut self, overlap_frames: usize) {
+        self.begin_splice_padded(overlap_frames, 0);
+    }
+
+    pub(crate) fn begin_aligned_splice(&mut self, overlap_frames: usize) -> bool {
+        let tail_frames = self.tail.len() / CHANNELS;
+        let pad = if tail_frames >= overlap_frames + MICRO_ALIGN_HALF_FRAMES {
+            MICRO_ALIGN_HALF_FRAMES
+        } else {
+            0
+        };
+        self.begin_splice_padded(overlap_frames, pad);
+        self.splice_pad_frames == MICRO_ALIGN_HALF_FRAMES
+    }
+
+    fn begin_splice_padded(&mut self, overlap_frames: usize, pad_frames: usize) {
         if self.is_splicing {
             self.flush_pending_splice();
         }
-        let max_samples = overlap_frames.saturating_mul(CHANNELS);
+        let max_samples = overlap_frames
+            .saturating_add(pad_frames)
+            .saturating_mul(CHANNELS);
         if max_samples == 0 {
             let tail = std::mem::take(&mut self.tail);
             if !tail.is_empty() {
@@ -349,6 +393,11 @@ impl<'clip, OnAudio: FnMut()> ClipSplicer<'clip, OnAudio> {
         }
         if !self.tail.is_empty() {
             self.is_splicing = true;
+            self.splice_pad_frames = if self.tail.len() == max_samples {
+                pad_frames
+            } else {
+                0
+            };
             self.head.clear();
         }
     }
@@ -416,7 +465,13 @@ impl<'clip, OnAudio: FnMut()> ClipSplicer<'clip, OnAudio> {
     }
 
     fn flush_pending_splice(&mut self) {
+        let pad = self.splice_pad_frames;
+        self.splice_pad_frames = 0;
         let tail_frames = self.tail.len() / CHANNELS;
+        let head_frames = self.head.len() / CHANNELS;
+        if pad > 0 && head_frames > pad {
+            self.head.drain(..pad * CHANNELS);
+        }
         let head_frames = self.head.len() / CHANNELS;
         let overlap_frames = tail_frames.min(head_frames);
         if overlap_frames > 0 {
@@ -739,9 +794,7 @@ mod tests {
         let mid_offset = SPLICE_FRAMES / 2;
         let mid_tail = 100 + crate::numeric::to_i16(segment_frames - SPLICE_FRAMES + mid_offset);
         let mid_head = 15_000 + crate::numeric::to_i16(mid_offset);
-        let expected_mid = to_sample(
-            (f32::from(mid_tail) + f32::from(mid_head)) * std::f32::consts::FRAC_1_SQRT_2,
-        );
+        let expected_mid = to_sample(f32::midpoint(f32::from(mid_tail), f32::from(mid_head)));
         let actual_mid = body.at(segment_frames - SPLICE_FRAMES + mid_offset)[0];
         let splice_end = body.at(segment_frames - 1)[0];
         drop(body);
@@ -965,6 +1018,154 @@ mod tests {
         let expected = 10 * CHUNK_FRAMES + SMART_TRIM_TAIL_FRAMES;
         assert!(frames >= expected - SMART_TRIM_WINDOW_FRAMES);
         assert!(frames <= expected + SMART_TRIM_WINDOW_FRAMES);
+    }
+
+    #[test]
+    fn micro_align_snaps_phase_offset_loop_and_keeps_constant_energy() {
+        let period = 100usize;
+        let phase_error = 21usize;
+        let base = 4_000usize;
+        let total = base + 20_000 + phase_error;
+        let wave = |index: usize| -> [i16; CHANNELS] {
+            let phase = crate::numeric::to_f32(index) * std::f32::consts::TAU
+                / crate::numeric::to_f32(period);
+            let left = to_sample(phase.sin() * 14_000.0);
+            let right = to_sample((phase + 0.6).sin() * 14_000.0);
+            [left, right]
+        };
+        let samples: Vec<i16> = (0..total).flat_map(wave).collect();
+        let clip = Clip::default();
+        clip.set_trim_start(false);
+        clip.append(&samples);
+        assert!(clip.finish_with_seam(base, false, Playback::Loop, LoopSeam::Seamless, &[]));
+        let body = clip.read();
+        assert_eq!(body.loop_crossfade_frames(), SEAMLESS_LOOP_FRAMES);
+        let last_before_wrap = body.at(body.frames() - 1);
+        let first_after_wrap = body.at(body.loop_start());
+        let expected_step = (wave(base)[0] - wave(base - 1)[0]).abs();
+        let actual_step = (first_after_wrap[0] - last_before_wrap[0]).abs();
+        assert!(
+            actual_step <= expected_step + 400,
+            "wrap step should stay smooth after micro-alignment: actual={actual_step}, expected={expected_step}"
+        );
+        let seam_start = body.frames() - SEAMLESS_LOOP_FRAMES;
+        let mid_rms = {
+            let mut sum = 0.0_f64;
+            for offset in (SEAMLESS_LOOP_FRAMES / 4)..(3 * SEAMLESS_LOOP_FRAMES / 4) {
+                let frame = body.at(seam_start + offset);
+                sum += f64::from(frame[0]).powi(2) + f64::from(frame[1]).powi(2);
+            }
+            (sum / crate::numeric::to_f64(SEAMLESS_LOOP_FRAMES)).sqrt()
+        };
+        drop(body);
+        let ref_rms = 14_000.0 / std::f64::consts::SQRT_2;
+        let bump_db = (20.0 * (mid_rms / ref_rms).log10()).abs();
+        assert!(
+            bump_db < 0.25,
+            "correlated seam must keep constant energy without +3 dB equal-power bump: {bump_db:.3} dB"
+        );
+    }
+
+    #[test]
+    fn split_pre_loop_and_short_intro_stays_zero_drift() {
+        let base = 960usize;
+        let pre_count = SEAMLESS_LOOP_FRAMES - base;
+        let pre_loop: Vec<[i16; CHANNELS]> = (0..pre_count).map(|_| [6_000, -6_000]).collect();
+        let samples: Vec<i16> = (0..20_000)
+            .flat_map(|index| {
+                if index < base {
+                    [6_000, -6_000]
+                } else {
+                    [10_000, -10_000]
+                }
+            })
+            .collect();
+        let clip = Clip::default();
+        clip.set_trim_start(false);
+        clip.append(&samples);
+        assert!(clip.finish_with_seam(base, false, Playback::Loop, LoopSeam::Seamless, &pre_loop));
+        let body = clip.read();
+        assert_eq!(body.loop_start(), base);
+        assert_eq!(body.loop_crossfade_frames(), SEAMLESS_LOOP_FRAMES);
+    }
+
+    #[test]
+    fn orthogonal_splice_preserves_equal_power_level() {
+        let frames = 2_000usize;
+        let mut tail: Vec<i16> = (0..frames)
+            .flat_map(|index| {
+                let phase = crate::numeric::to_f32(index) * std::f32::consts::TAU / 40.0;
+                let value = to_sample(phase.sin() * 12_000.0);
+                [value, value]
+            })
+            .collect();
+        let head: Vec<i16> = (0..frames)
+            .flat_map(|index| {
+                let phase = crate::numeric::to_f32(index) * std::f32::consts::TAU / 40.0;
+                let value = to_sample(phase.cos() * 12_000.0);
+                [value, value]
+            })
+            .collect();
+        crossfade_slices(&mut tail, &head);
+        let mid_start = (frames / 2 - 200) * CHANNELS;
+        let mid_end = (frames / 2 + 200) * CHANNELS;
+        let sum: f64 = tail[mid_start..mid_end]
+            .iter()
+            .map(|&sample| f64::from(sample).powi(2))
+            .sum();
+        let mid_rms = (sum / crate::numeric::to_f64(mid_end - mid_start)).sqrt();
+        let ref_rms = 12_000.0 / std::f64::consts::SQRT_2;
+        let dip_db = (20.0 * (mid_rms / ref_rms).log10()).abs();
+        assert!(
+            dip_db < 0.25,
+            "uncorrelated splice must preserve equal-power level: {dip_db:.3} dB"
+        );
+    }
+
+    #[test]
+    fn aligned_splice_micro_aligns_phase_offset_wrapped_loop() {
+        let period = 100usize;
+        let phase_error = 24usize;
+        let wave = |index: usize| -> [i16; CHANNELS] {
+            let phase = crate::numeric::to_f32(index) * std::f32::consts::TAU
+                / crate::numeric::to_f32(period);
+            let left = to_sample(phase.sin() * 14_000.0);
+            let right = to_sample((phase + 0.5).sin() * 14_000.0);
+            [left, right]
+        };
+        let tail_frames = 10_000 + phase_error;
+        let head_frames = 10_000usize;
+        let tail: Vec<i16> = (0..tail_frames).flat_map(wave).collect();
+        let pad = MICRO_ALIGN_HALF_FRAMES;
+        let head_start = 2_000usize;
+        let head: Vec<i16> = (head_start - SEAMLESS_LOOP_FRAMES - pad..head_start + head_frames)
+            .flat_map(wave)
+            .collect();
+        let clip = Clip::default();
+        let mut splicer = ClipSplicer::new(&clip, false, 0, || {});
+        splicer.push(&tail);
+        splicer.begin_aligned_splice(SEAMLESS_LOOP_FRAMES);
+        splicer.push(&head);
+        assert_eq!(
+            splicer.finish_with_seam(0, false, Playback::Loop, LoopSeam::Continuous, &[]),
+            SpliceOutcome::Done
+        );
+        let body = clip.read();
+        assert_eq!(body.frames(), 10_000 + head_frames);
+        let seam_start = 10_000 - SEAMLESS_LOOP_FRAMES;
+        let mut sum = 0.0_f64;
+        for offset in (SEAMLESS_LOOP_FRAMES / 4)..(3 * SEAMLESS_LOOP_FRAMES / 4) {
+            let frame = body.at(seam_start + offset);
+            sum += f64::from(frame[0]).powi(2) + f64::from(frame[1]).powi(2);
+        }
+        drop(body);
+        let mid_rms = (sum / crate::numeric::to_f64(SEAMLESS_LOOP_FRAMES)).sqrt();
+        let ref_rms = 14_000.0 / std::f64::consts::SQRT_2;
+        let bump_db = (20.0 * (mid_rms / ref_rms).log10()).abs();
+        assert!(
+            bump_db < 0.25,
+            "aligned wrapped splice must preserve constant energy: {bump_db:.3} dB"
+        );
     }
 
     #[test]

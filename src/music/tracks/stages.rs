@@ -1,71 +1,71 @@
 use super::Track;
 
-pub(crate) const LOBBY: Track = Track::looped("C6Ir95oKIzg", 22_610, 32_977, 281_420);
+pub(crate) const LOBBY: Track = Track::looped("C6Ir95oKIzg", 22_610, 42_594, 313_051);
 
 pub(crate) const INTERMISSION: &[Track] = &[
     Track::looped("so2jp2gtVnk", 0, 45_209, 174_807),
-    Track::looped("M3S5hhvpDDg", 0, 46_835, 142_883),
+    Track::looped("M3S5hhvpDDg", 0, 87_454, 162_917),
     Track::looped("0-jvmh_lMXI", 17_360, 135_091, 214_052),
     Track::looped("fOzvP1I5tLU", 10_400, 208_843, 353_759),
 ];
 
 pub(crate) const STAGE_EARLY: &[Track] = &[
-    Track::looped("dSpYUpBYhwA", 20, 52_477, 147_728),
-    Track::looped("VOvAN-b2nJI", 4_230, 48_655, 148_593),
-    Track::looped("v3a2d4LxeVY", 11_830, 88_932, 210_414),
-    Track::looped("aNq4t6ECNW4", 7_870, 21_037, 97_058),
+    Track::looped("dSpYUpBYhwA", 20, 23_617, 128_879),
+    Track::looped("VOvAN-b2nJI", 4_230, 24_179, 168_680),
+    Track::looped("v3a2d4LxeVY", 11_830, 35_137, 204_026),
+    Track::looped("aNq4t6ECNW4", 7_870, 57_577, 189_623),
     Track::looped("Okh-AFhiMaY", 134_100, 249_697, 345_697),
 ];
 
 pub(crate) const STAGE_MIDDLE: &[Track] = &[
-    Track::looped("s_n5FREXbhc", 3_390, 71_198, 139_845),
-    Track::looped("lvPTvb5yKeo", 18_800, 106_758, 177_779),
-    Track::looped("0OAPf23pw8g", 1_600, 15_209, 216_722),
-    Track::looped("zW3pe375HR0", 9_760, 23_488, 357_775),
+    Track::looped("s_n5FREXbhc", 3_390, 132_332, 166_621),
+    Track::looped("lvPTvb5yKeo", 18_800, 106_968, 177_995),
+    Track::looped("0OAPf23pw8g", 1_600, 31_987, 170_783),
+    Track::looped("zW3pe375HR0", 9_760, 118_601, 380_040),
     Track::looped("wPbiCNlBVZ0", 640, 139_849, 294_928),
 ];
 
 pub(crate) const STAGE_LATE: &[Track] = &[
     Track::looped("n_Bcd9GL66s", 65_290, 137_440, 329_440),
-    Track::looped("ysPtBjY8o_A", 2_180, 244_741, 322_093),
-    Track::looped("DR9fDT0T_H8", 33_780, 82_129, 306_312),
+    Track::looped("ysPtBjY8o_A", 2_180, 33_421, 76_088),
+    Track::looped("DR9fDT0T_H8", 33_780, 81_993, 301_313),
     Track::looped("IYk5sZJxFtM", 880, 83_757, 187_142),
-    Track::looped("AiHXaMT9x7s", 384_430, 436_929, 617_121),
+    Track::looped("AiHXaMT9x7s", 384_430, 406_583, 478_583),
 ];
 
-pub(crate) const BRINGER_DESERT: Track = Track::looped("yVXwqsJHHFA", 400, 70_112, 185_724);
+pub(crate) const BRINGER_DESERT: Track = Track::looped("yVXwqsJHHFA", 400, 119_842, 176_337);
 pub(crate) const JIM_ENDING: Track = Track::one_shot("6lCwwTUl2d0", 406_590, 483_760);
-pub(crate) const END_OF_TIME: Track = Track::looped("1Yl9jtK8fc4", 280, 112_391, 193_979);
+pub(crate) const END_OF_TIME: Track = Track::looped("1Yl9jtK8fc4", 280, 30_689, 62_201);
 pub(crate) const GILGAMESH_CLIMAX: Track =
     Track::looped("fmuyHQHXlxA", 14_000, 55_407, 271_407).with_entry(3_300, 1_000);
 
 const TRACK_SCATTERED_AND_LOST: Track = Track::looped("0etenwnI1wo", 0, 216_689, 314_648);
-const TRACK_COPIED_CITY: Track = Track::looped("bwsRRx69mOE", 800, 106_572, 208_845);
+const TRACK_COPIED_CITY: Track = Track::looped("bwsRRx69mOE", 800, 59_507, 161_780);
 const TRACK_BIRTH_OF_A_WISH: Track = Track::looped("xDiKoRfelnU", 900, 61_672, 200_467);
 const TRACK_DEREZZED: Track = Track::looped("m4lkg-vdsgY", 1_100, 59_179, 98_177);
 const TRACK_THE_CYBER_GRIND: Track = Track::looped("e9EqU9y69vU", 100, 15_743, 273_427);
-const TRACK_AIR: Track = Track::looped("BR9LWCpVnzs", 0, 31_626, 140_737);
+const TRACK_AIR: Track = Track::looped("BR9LWCpVnzs", 0, 27_904, 137_006);
 const TRACK_THE_REBEL_PATH: Track = Track::looped("EegPbRtmzXY", 500, 71_350, 178_016);
 const TRACK_CYBERS_WORLD: Track = Track::looped("EM8WM9hUFO8", 0, 20_317, 157_753);
 const TRACK_CONCEPT_OF_LOVE: Track = Track::looped("bN02S54hHI4", 100, 73_654, 172_021);
 const TRACK_KILLER_QUEEN: Track = Track::looped("XR2QQMfeJbg", 0, 45_999, 99_332);
-const TRACK_CP_VIOLATION: Track = Track::looped("2ZwDAGPx1fA", 100, 4_598, 100_676);
-const TRACK_VORTAL_COMBAT: Track = Track::looped("T33aDfHzmpc", 100, 5_666, 183_986);
-const TRACK_RAZORMIND: Track = Track::looped("_Fl_LJBixfg", 86_000, 95_572, 261_257);
+const TRACK_CP_VIOLATION: Track = Track::looped("2ZwDAGPx1fA", 100, 30_677, 59_512);
+const TRACK_VORTAL_COMBAT: Track = Track::looped("T33aDfHzmpc", 100, 32_535, 168_278);
+const TRACK_RAZORMIND: Track = Track::looped("_Fl_LJBixfg", 86_000, 175_977, 226_886);
 const TRACK_ADRENALINE_GUITAR: Track = Track::looped("ps6UfOBAJN0", 4_000, 34_354, 78_662);
 const TRACK_LIGHTS_CAMERA_ACTION: Track = Track::looped("PvuYSybooLg", 700, 56_317, 136_317);
 const TRACK_DUNE_ETERNAL: Track = Track::looped("LApHljz629M", 0, 89_049, 222_977);
 const TRACK_SANDS_OF_TIDE: Track = Track::looped("57_w7YocZpk", 0, 35_712, 150_912);
 const TRACK_DANSE_MACABRE: Track = Track::looped("AjGb1w88Lr0", 50, 38_429, 142_733);
 const TRACK_THE_GRIMM_TROUPE: Track = Track::looped("qmsjvBivRkU", 400, 54_113, 119_256);
-const TRACK_NIGHTMARE_KING: Track = Track::looped("GGhZsiRCvYc", 0, 4_156, 122_508);
+const TRACK_NIGHTMARE_KING: Track = Track::looped("GGhZsiRCvYc", 0, 79_680, 152_602);
 const TRACK_DEEP_BLUE: Track = Track::looped("CzTCqW89Pxs", 600, 95_086, 232_417);
 const TRACK_ANTARCTIC_OSCILLATION: Track = Track::looped("8KmiS1VyUgA", 200, 167_950, 271_242);
 const TRACK_SCOURGE_OF_THE_UNIVERSE: Track = Track::looped("-Syn1mJVt7U", 100, 75_024, 282_182);
-const TRACK_THE_EXALTED_EARLY: Track = Track::looped("FLK0pr3r3XA", 5_800, 59_792, 205_790);
-const TRACK_THE_EXALTED_COMBAT: Track = Track::looped("FLK0pr3r3XA", 255_000, 274_460, 432_471);
-const TRACK_THE_UNSEEN_ONES: Track = Track::looped("6NBl9NXBT3g", 200, 40_380, 219_362);
-const TRACK_RAIN_FORMERLY_PURPLE: Track = Track::looped("EGXPAoyP_cg", 250, 31_184, 186_498);
+const TRACK_THE_EXALTED_EARLY: Track = Track::looped("FLK0pr3r3XA", 5_800, 45_204, 191_180);
+const TRACK_THE_EXALTED_COMBAT: Track = Track::looped("FLK0pr3r3XA", 255_000, 276_941, 414_934);
+const TRACK_THE_UNSEEN_ONES: Track = Track::looped("6NBl9NXBT3g", 200, 19_981, 194_903);
+const TRACK_RAIN_FORMERLY_PURPLE: Track = Track::looped("EGXPAoyP_cg", 250, 83_870, 142_947);
 const TRACK_A_LONG_FALL: Track = Track::looped("4W2UVwG55Fs", 3_300, 5_465, 138_171);
 const TRACK_GLORY: Track = Track::looped("kzbbO_lyZ94", 0, 14_512, 69_370);
 const TRACK_CASTLE_VEIN: Track = Track::looped("AX9pqyjYZBM", 0, 76_997, 236_997);
@@ -74,7 +74,7 @@ const TRACK_THE_TRAGIC_PRINCE: Track = Track::looped("hGUJcqxbRLo", 800, 25_419,
 const TRACK_WRETCHED_WEAPONRY: Track = Track::looped("wanAbsG1o0I", 800, 19_435, 391_849);
 const TRACK_ALTARS_OF_APOSTASY: Track = Track::looped("m5ra-w1xct8", 0, 44_048, 160_848);
 const TRACK_ONLY_THING_THEY_FEAR: Track = Track::looped("kpnW68Q8ltc", 300, 30_700, 161_186);
-const TRACK_CONTACT_WITH_YOU: Track = Track::looped("aCu93MKq7ec", 16_000, 28_405, 116_866);
+const TRACK_CONTACT_WITH_YOU: Track = Track::looped("aCu93MKq7ec", 16_000, 43_893, 148_967);
 const TRACK_WAR_WITHOUT_REASON: Track = Track::looped("Elj4zDLqJvw", 0, 318_113, 394_114);
 
 pub(crate) const REDONE_STAGE_TRACKS: &[Track] = &[

@@ -4,8 +4,8 @@ mod reader;
 
 use super::com::Hresult;
 use super::pcm::{
-    CHANNELS, Clip, ClipSplicer, LoopSeam, MIN_FRAMES, Playback, SEAM_FRAMES, SEAMLESS_LOOP_FRAMES,
-    SEAMLESS_LOOP_MS, SpliceOutcome,
+    CHANNELS, Clip, ClipSplicer, LoopSeam, MICRO_ALIGN_PAD_MS, MIN_FRAMES, Playback, SEAM_FRAMES,
+    SEAMLESS_LOOP_FRAMES, SEAMLESS_LOOP_MS, SpliceOutcome,
 };
 use super::tracks::{CacheWindow, Track};
 use opus_reader::OpusSource;
@@ -357,14 +357,28 @@ fn decode_wrapped_loop<OnAudio: FnMut()>(
         ));
     }
     let splice_ms = loop_splice_ms(track);
-    splicer.begin_splice_with(ms_to_frames(splice_ms));
+    let can_aligned_pre = track.loop_fade_ms == 0
+        && !track.has_skip()
+        && body_frames >= ms_to_frames(splice_ms + MICRO_ALIGN_PAD_MS)
+        && track.loop_start_ms
+            >= source
+                .origin_ms()
+                .saturating_add(splice_ms + MICRO_ALIGN_PAD_MS);
     let can_pre_align = track.loop_fade_ms == 0
         && track.loop_start_ms >= source.origin_ms().saturating_add(splice_ms);
-    let second_start_ms = if can_pre_align {
-        track.loop_start_ms - splice_ms
-    } else {
-        track.loop_start_ms
-    };
+    let second_start_ms =
+        if can_aligned_pre && splicer.begin_aligned_splice(ms_to_frames(splice_ms)) {
+            track.loop_start_ms - splice_ms - MICRO_ALIGN_PAD_MS
+        } else {
+            if !can_aligned_pre {
+                splicer.begin_splice_with(ms_to_frames(splice_ms));
+            }
+            if can_pre_align {
+                track.loop_start_ms - splice_ms
+            } else {
+                track.loop_start_ms
+            }
+        };
     let expected_second = ms_to_frames(track.start_ms.saturating_sub(second_start_ms));
     let (second_status, second_frames) = read_segment(
         source,

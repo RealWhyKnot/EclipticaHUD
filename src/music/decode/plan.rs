@@ -406,4 +406,15 @@ mod tests {
         );
         assert_eq!(empty_clip.read().frames(), 0);
     }
+
+    #[test]
+    fn loop_seam_and_splice_respect_explicit_loop_fade() {
+        let plain = Track::looped("test_fade00", 1_000, 5_000, 20_000);
+        assert_eq!(loop_seam(plain), LoopSeam::Seamless);
+        assert_eq!(loop_splice_ms(plain), SEAMLESS_LOOP_MS);
+
+        let faded = plain.with_loop_fade(350);
+        assert_eq!(loop_seam(faded), LoopSeam::Crossfade(ms_to_frames(350)));
+        assert_eq!(loop_splice_ms(faded), 250);
+    }
 }

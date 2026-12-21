@@ -1,7 +1,7 @@
 use super::super::com::Apartment;
 use super::super::compress::{CompressError, compress_m4a_to_opus, lower_thread_priority};
 use super::super::decode::{
-    DecodeError, DecodeOutcome, MediaFoundation, decode_track, is_opus_file,
+    DecodeError, DecodeOutcome, MediaFoundation, decode_track, is_opus_file, opus_cache_window,
 };
 use super::super::fetch::{Cancel, FetchError, cached, fetch, is_media};
 use super::super::pcm::Clip;
@@ -114,7 +114,13 @@ fn load(
     jobs: &Sender<Job>,
 ) -> Result<(), LoadError> {
     let directory = directory.ok_or(LoadError::Fetch(FetchError::NoFolder))?;
-    let path = fetch(directory, track.id, cancel).map_err(LoadError::Fetch)?;
+    let mut path = fetch(directory, track.id, cancel).map_err(LoadError::Fetch)?;
+    if is_opus_file(&path)
+        && !opus_cache_window(&path).is_some_and(|window| window.covers(track.needed_window()))
+    {
+        let _ = std::fs::remove_file(&path);
+        path = fetch(directory, track.id, cancel).map_err(LoadError::Fetch)?;
+    }
     let _media = if is_opus_file(&path) {
         None
     } else {

@@ -565,9 +565,9 @@ mod tests {
     const FIRST: Track =
         Track::looped("_ysPpT7-f4o", 6_920, 9_921, 144_841).with_entry(3_200, 2_200);
     const SECOND: Track =
-        Track::looped("_ysPpT7-f4o", 254_500, 257_863, 380_573).with_entry(3_200, 2_200);
+        Track::looped("_ysPpT7-f4o", 254_500, 313_417, 388_004).with_entry(3_200, 2_200);
     const OTHER: Track =
-        Track::looped("-3rqQ2FshHE", 4_390, 59_211, 147_698).with_entry(12_700, 1_200);
+        Track::looped("-3rqQ2FshHE", 4_390, 43_234, 165_689).with_entry(12_700, 1_200);
 
     struct TestDirectory(PathBuf);
 
