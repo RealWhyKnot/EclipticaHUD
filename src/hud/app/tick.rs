@@ -65,7 +65,10 @@ impl App {
             .with(Flag::UsageFailing, self.flags.has(Flag::UsageFailing))
             .with(Flag::Board, self.flags.has(Flag::Board))
             .with(Flag::Music, self.flags.has(Flag::Music))
-            .with(Flag::MoreStageMusic, self.flags.has(Flag::MoreStageMusic))
+            .with(
+                Flag::RedoneStageMusic,
+                self.flags.has(Flag::RedoneStageMusic),
+            )
             .with(Flag::MusicFailing, self.flags.has(Flag::MusicFailing))
             .with(
                 Flag::MusicDeviceFailing,

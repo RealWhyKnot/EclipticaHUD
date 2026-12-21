@@ -17,7 +17,7 @@ pub(crate) struct LoadId(pub(super) u64);
 pub(crate) enum Job {
     Need(Track),
     Warm(Track),
-    SetMoreStageMusic(bool),
+    SetRedoneStageMusic(bool),
     Resume,
     Pause,
     ClearCache,

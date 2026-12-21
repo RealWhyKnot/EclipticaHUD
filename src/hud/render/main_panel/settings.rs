@@ -141,11 +141,11 @@ fn write_audio_settings_html(out: &mut String, frame: &Frame) {
             out,
             frame,
             &ToggleSpec {
-                label: "MORE STAGE MUSIC",
-                hit: Hit::MoreStageMusic,
-                hit_name: "more-stage-music",
+                label: "REDONE STAGE MUSIC",
+                hit: Hit::RedoneStageMusic,
+                hit_name: "redone-stage-music",
                 dot_class: None,
-                is_on: frame.flags.has(Flag::MoreStageMusic),
+                is_on: frame.flags.has(Flag::RedoneStageMusic),
             },
         );
     }
@@ -397,14 +397,14 @@ mod tests {
     }
 
     #[test]
-    fn more_stage_music_toggle_only_renders_when_old_music_is_on() {
+    fn redone_stage_music_toggle_only_renders_when_old_music_is_on() {
         let mut hidden = String::new();
         write_settings_html(
             &mut hidden,
-            &test_frame(Flags::default().with(Flag::MoreStageMusic, true)),
+            &test_frame(Flags::default().with(Flag::RedoneStageMusic, true)),
         );
-        assert!(!hidden.contains("MORE STAGE MUSIC"));
-        assert!(!hidden.contains("hit-more-stage-music"));
+        assert!(!hidden.contains("REDONE STAGE MUSIC"));
+        assert!(!hidden.contains("hit-redone-stage-music"));
 
         let mut shown_on = String::new();
         write_settings_html(
@@ -412,12 +412,12 @@ mod tests {
             &test_frame(
                 Flags::default()
                     .with(Flag::Music, true)
-                    .with(Flag::MoreStageMusic, true),
+                    .with(Flag::RedoneStageMusic, true),
             ),
         );
-        assert!(shown_on.contains("MORE STAGE MUSIC"));
+        assert!(shown_on.contains("REDONE STAGE MUSIC"));
         assert!(shown_on.contains(
-            "id=\"hit-more-stage-music\" data-hit=\"more-stage-music\" class=\"btn btn-md ctrl-on\""
+            "id=\"hit-redone-stage-music\" data-hit=\"redone-stage-music\" class=\"btn btn-md ctrl-on\""
         ));
 
         let mut shown_off = String::new();
@@ -425,7 +425,7 @@ mod tests {
             &mut shown_off,
             &test_frame(Flags::default().with(Flag::Music, true)),
         );
-        assert!(shown_off.contains("MORE STAGE MUSIC"));
-        assert!(shown_off.contains("id=\"hit-more-stage-music\" data-hit=\"more-stage-music\" class=\"btn btn-md ctrl-rest\""));
+        assert!(shown_off.contains("REDONE STAGE MUSIC"));
+        assert!(shown_off.contains("id=\"hit-redone-stage-music\" data-hit=\"redone-stage-music\" class=\"btn btn-md ctrl-rest\""));
     }
 }

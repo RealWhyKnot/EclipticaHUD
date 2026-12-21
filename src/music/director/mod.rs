@@ -2,7 +2,7 @@ mod pool;
 
 use super::scene::{Ending, Scene, SceneCues};
 use super::timing;
-use super::tracks::{self, Track};
+use super::tracks::{self, StageId, StageTier, Track};
 use crate::game::run::{base_name, phase_number};
 use crate::game::state::Mode;
 
@@ -15,11 +15,11 @@ pub(crate) const BOSS_DOWN_FADE_MS: u32 = 1500;
 pub(crate) const LEAVE_FADE_MS: u32 = 1500;
 
 pub(crate) use pool::{Cue, PoolUpdate};
-use pool::{DesiredCue, RerollZone, Tier, normalize_stage, pick_from_pool, tier_for};
+use pool::{DesiredCue, PoolCursors, RerollZone, normalize_stage, phase_tier, tier_for};
 
 pub(crate) struct Director {
     is_enabled: bool,
-    use_more_stage_music: bool,
+    use_redone_stage_music: bool,
     reroll_zone: Option<RerollZone>,
     failed_in_pool: Vec<Track>,
     base: Option<String>,
@@ -28,21 +28,20 @@ pub(crate) struct Director {
     track: Option<Track>,
     follow_up: Option<Track>,
     warmed: Option<Track>,
-    intermission_cursor: usize,
     intermission_track: Option<Track>,
     stage_key: Option<(u64, String)>,
     stage_track: Option<Track>,
-    stage_tier: Option<Tier>,
-    early_cursor: Option<usize>,
-    middle_cursor: Option<usize>,
-    late_cursor: Option<usize>,
+    stage_tier: Option<StageTier>,
+    stage_phase_tier: Option<StageTier>,
+    stage_id: Option<StageId>,
+    cursors: PoolCursors,
 }
 
 impl Default for Director {
     fn default() -> Director {
         Director {
             is_enabled: false,
-            use_more_stage_music: true,
+            use_redone_stage_music: true,
             reroll_zone: None,
             failed_in_pool: Vec::new(),
             base: None,
@@ -51,14 +50,13 @@ impl Default for Director {
             track: None,
             follow_up: None,
             warmed: None,
-            intermission_cursor: 0,
             intermission_track: None,
             stage_key: None,
             stage_track: None,
             stage_tier: None,
-            early_cursor: None,
-            middle_cursor: None,
-            late_cursor: None,
+            stage_phase_tier: None,
+            stage_id: None,
+            cursors: PoolCursors::default(),
         }
     }
 }
@@ -76,6 +74,8 @@ impl Director {
         self.stage_key = None;
         self.stage_track = None;
         self.stage_tier = None;
+        self.stage_phase_tier = None;
+        self.stage_id = None;
     }
 
     fn set_reroll_zone(&mut self, zone: Option<RerollZone>) {
@@ -85,105 +85,64 @@ impl Director {
         }
     }
 
-    fn pool_tracks(&self, zone: RerollZone) -> &'static [Track] {
-        match (zone, self.use_more_stage_music) {
-            (RerollZone::Intermission, _) => tracks::INTERMISSION,
-            (RerollZone::Stage(Tier::Early), true) => tracks::STAGE_EARLY_MORE,
-            (RerollZone::Stage(Tier::Early), false) => tracks::STAGE_EARLY,
-            (RerollZone::Stage(Tier::Middle), true) => tracks::STAGE_MIDDLE_MORE,
-            (RerollZone::Stage(Tier::Middle), false) => tracks::STAGE_MIDDLE,
-            (RerollZone::Stage(Tier::Late), true) => tracks::STAGE_LATE_MORE,
-            (RerollZone::Stage(Tier::Late), false) => tracks::STAGE_LATE,
-        }
-    }
-
-    fn pool_len(&self, zone: RerollZone) -> usize {
-        self.pool_tracks(zone).len()
-    }
-
-    fn zone_cursor(&self, zone: RerollZone) -> usize {
-        let len = self.pool_len(zone);
-        match zone {
-            RerollZone::Intermission => self.intermission_cursor % len,
-            RerollZone::Stage(Tier::Early) => self.early_cursor.unwrap_or(0) % len,
-            RerollZone::Stage(Tier::Middle) => self.middle_cursor.unwrap_or(0) % len,
-            RerollZone::Stage(Tier::Late) => self.late_cursor.unwrap_or(0) % len,
-        }
-    }
-
-    fn set_zone_cursor(&mut self, zone: RerollZone, next_index: usize) {
-        let wrapped = next_index % self.pool_len(zone);
-        match zone {
-            RerollZone::Intermission => self.intermission_cursor = wrapped,
-            RerollZone::Stage(Tier::Early) => self.early_cursor = Some(wrapped),
-            RerollZone::Stage(Tier::Middle) => self.middle_cursor = Some(wrapped),
-            RerollZone::Stage(Tier::Late) => self.late_cursor = Some(wrapped),
-        }
-    }
-
     fn next_pool_follow_up(&self, zone: RerollZone, current: Track) -> Option<Track> {
-        let pool = self.pool_tracks(zone);
-        let start = self.zone_cursor(zone);
-        for offset in 0..pool.len() {
-            let candidate = pool[(start + offset) % pool.len()];
-            if candidate != current && !self.failed_in_pool.contains(&candidate) {
-                return Some(candidate);
-            }
-        }
-        None
+        self.cursors
+            .next_follow_up(zone, current, &self.failed_in_pool)
     }
 
-    fn next_intermission_track(&mut self) -> Track {
-        let chosen = tracks::INTERMISSION[self.intermission_cursor % tracks::INTERMISSION.len()];
-        self.intermission_cursor = self.intermission_cursor.wrapping_add(1);
-        chosen
+    pub(crate) fn is_redone_stage_music_enabled(&self) -> bool {
+        self.use_redone_stage_music
     }
 
-    fn pick_tier_track(&mut self, tier: Tier, seed: u64) -> Track {
-        let pool = self.pool_tracks(RerollZone::Stage(tier));
-        match tier {
-            Tier::Early => pick_from_pool(&mut self.early_cursor, pool, seed),
-            Tier::Middle => pick_from_pool(&mut self.middle_cursor, pool, seed),
-            Tier::Late => pick_from_pool(&mut self.late_cursor, pool, seed),
-        }
-    }
-
-    pub(crate) fn is_more_stage_music_enabled(&self) -> bool {
-        self.use_more_stage_music
-    }
-
-    pub(crate) fn set_more_stage_music(&mut self, is_enabled: bool) -> PoolUpdate {
-        if self.use_more_stage_music == is_enabled {
+    pub(crate) fn set_redone_stage_music(&mut self, is_enabled: bool) -> PoolUpdate {
+        if self.use_redone_stage_music == is_enabled {
             return PoolUpdate::None;
         }
-        self.use_more_stage_music = is_enabled;
-        if !is_enabled {
-            if let Some(cursor) = self.early_cursor.as_mut() {
-                *cursor %= tracks::STAGE_EARLY.len();
-            }
-            if let Some(cursor) = self.middle_cursor.as_mut() {
-                *cursor %= tracks::STAGE_MIDDLE.len();
-            }
-            if let Some(cursor) = self.late_cursor.as_mut() {
-                *cursor %= tracks::STAGE_LATE.len();
-            }
-            if let (Some(tier), Some(staged)) = (self.stage_tier, self.stage_track)
-                && !self.pool_tracks(RerollZone::Stage(tier)).contains(&staged)
-            {
-                self.stage_track = None;
-            }
-        }
-        let Some(zone @ RerollZone::Stage(tier)) = self.reroll_zone else {
+        self.use_redone_stage_music = is_enabled;
+        let Some(stage_id) = self.stage_id else {
             return PoolUpdate::None;
         };
-        let pool = self.pool_tracks(zone);
-        self.failed_in_pool
-            .retain(|candidate| pool.contains(candidate));
+        if self.track.is_none() || self.base.is_some() {
+            return PoolUpdate::None;
+        }
+        let tier = self.stage_tier.unwrap_or(StageTier::Early);
+        if is_enabled {
+            let redone_tier = self.stage_phase_tier.unwrap_or(tier);
+            let zone = RerollZone::StageCurated(stage_id, redone_tier);
+            self.set_reroll_zone(Some(zone));
+            self.cursors.reset_curated(stage_id, redone_tier);
+            let next = self.cursors.pick_curated(stage_id, redone_tier);
+            let follow_up = self.next_pool_follow_up(zone, next);
+            self.stage_track = Some(next);
+            self.track = Some(next);
+            self.follow_up = follow_up;
+            self.warmed = None;
+            return PoolUpdate::Cue(Cue {
+                track: Some(next),
+                fade_ms: CROSSFADE_MS,
+                follow_up,
+                warm: None,
+            });
+        }
+        if stage_id == StageId::BringerMothership {
+            self.set_reroll_zone(None);
+            self.stage_track = Some(tracks::BRINGER_DESERT);
+            self.follow_up = None;
+            self.warmed = None;
+            if self.track == Some(tracks::BRINGER_DESERT) {
+                return PoolUpdate::None;
+            }
+            self.track = Some(tracks::BRINGER_DESERT);
+            return PoolUpdate::Cue(Cue::new(tracks::BRINGER_DESERT, CROSSFADE_MS));
+        }
+        let zone = RerollZone::StageTier(tier);
+        self.set_reroll_zone(Some(zone));
+        let pool = zone.tracks();
         let Some(current) = self.track else {
             return PoolUpdate::None;
         };
         if !pool.contains(&current) {
-            let next = self.pick_tier_track(tier, 0);
+            let next = self.cursors.pick_tier(tier, 0);
             let follow_up = self.next_pool_follow_up(zone, next);
             self.stage_track = Some(next);
             self.track = Some(next);
@@ -215,34 +174,64 @@ impl Director {
                 self.stage_key = None;
                 self.stage_track = None;
                 self.stage_tier = None;
+                self.stage_phase_tier = None;
+                self.stage_id = None;
                 None
             }
-            "bringer" | "bringersdesert" | "bringermothership" => {
+            "bringer" | "bringersdesert" | "jim" => {
                 self.set_reroll_zone(None);
                 self.stage_key = None;
                 self.stage_track = None;
                 self.stage_tier = None;
+                self.stage_phase_tier = None;
+                self.stage_id = None;
+                Some(tracks::BRINGER_DESERT)
+            }
+            "bringermothership" if !self.use_redone_stage_music => {
+                self.set_reroll_zone(None);
+                self.stage_key = Some((scene.stage_start_timestamp, scene.stage.to_string()));
+                self.stage_track = Some(tracks::BRINGER_DESERT);
+                self.stage_tier = Some(tier_for(scene.progress, scene.stage_number));
+                self.stage_phase_tier = Some(phase_tier(scene.progress));
+                self.stage_id = Some(StageId::BringerMothership);
                 Some(tracks::BRINGER_DESERT)
             }
             _ => {
+                let stage_id = StageId::from_normalized(&normalized);
+                let base_tier = tier_for(scene.progress, scene.stage_number);
+                let redone_tier = phase_tier(scene.progress);
                 let is_current_stage =
                     self.stage_key
                         .as_ref()
                         .is_some_and(|(start_timestamp, name)| {
                             *start_timestamp == scene.stage_start_timestamp && name == scene.stage
-                        });
+                        })
+                        && if self.use_redone_stage_music && stage_id.is_some() {
+                            self.stage_phase_tier == Some(redone_tier)
+                        } else {
+                            self.stage_tier == Some(base_tier)
+                        };
                 if !is_current_stage || self.stage_track.is_none() {
-                    let tier = tier_for(scene.progress, scene.stage_number);
-                    let chosen = self.pick_tier_track(tier, scene.stage_start_timestamp);
+                    let chosen = match (self.use_redone_stage_music, stage_id) {
+                        (true, Some(id)) => self.cursors.pick_curated(id, redone_tier),
+                        _ => self
+                            .cursors
+                            .pick_tier(base_tier, scene.stage_start_timestamp),
+                    };
                     self.stage_key = Some((scene.stage_start_timestamp, scene.stage.to_string()));
                     self.stage_track = Some(chosen);
-                    self.stage_tier = Some(tier);
+                    self.stage_tier = Some(base_tier);
+                    self.stage_phase_tier = Some(redone_tier);
+                    self.stage_id = stage_id;
                     self.failed_in_pool.clear();
                 }
-                let active_tier = self
-                    .stage_tier
-                    .unwrap_or_else(|| tier_for(scene.progress, scene.stage_number));
-                self.set_reroll_zone(Some(RerollZone::Stage(active_tier)));
+                let active_base_tier = self.stage_tier.unwrap_or(base_tier);
+                let active_redone_tier = self.stage_phase_tier.unwrap_or(redone_tier);
+                let zone = match (self.use_redone_stage_music, self.stage_id) {
+                    (true, Some(id)) => RerollZone::StageCurated(id, active_redone_tier),
+                    _ => RerollZone::StageTier(active_base_tier),
+                };
+                self.set_reroll_zone(Some(zone));
                 self.stage_track
             }
         }
@@ -354,10 +343,12 @@ impl Director {
                 self.stage_key = None;
                 self.stage_track = None;
                 self.stage_tier = None;
+                self.stage_phase_tier = None;
+                self.stage_id = None;
                 let zone = RerollZone::Intermission;
                 self.set_reroll_zone(Some(zone));
                 if self.intermission_track.is_none() {
-                    self.intermission_track = Some(self.next_intermission_track());
+                    self.intermission_track = Some(self.cursors.next_intermission());
                 }
                 let chosen = self.intermission_track;
                 DesiredCue {
@@ -468,11 +459,13 @@ impl Director {
         self.track = Some(follow_up);
         match zone {
             RerollZone::Intermission => self.intermission_track = Some(follow_up),
-            RerollZone::Stage(_) => self.stage_track = Some(follow_up),
+            RerollZone::StageTier(_) | RerollZone::StageCurated(_, _) => {
+                self.stage_track = Some(follow_up);
+            }
         }
-        let pool = self.pool_tracks(zone);
+        let pool = zone.tracks();
         if let Some(index) = pool.iter().position(|candidate| *candidate == follow_up) {
-            self.set_zone_cursor(zone, index + 1);
+            self.cursors.set_cursor(zone, index + 1);
         }
         let next = self.next_pool_follow_up(zone, follow_up);
         self.follow_up = next;
@@ -511,7 +504,7 @@ impl Director {
             self.failed_in_pool.push(current);
         }
         let zone = self.reroll_zone?;
-        if self.failed_in_pool.len() >= self.pool_len(zone) {
+        if self.failed_in_pool.len() >= zone.len() {
             return None;
         }
         let failed = self.failed_in_pool.clone();
@@ -529,16 +522,21 @@ impl Director {
     }
 
     fn advance_pool(&mut self, zone: RerollZone, accept: impl Fn(Track) -> bool) -> Option<Track> {
-        let count = self.pool_len(zone);
+        let count = zone.len();
         for _ in 0..count {
             let chosen = match zone {
-                RerollZone::Intermission => self.next_intermission_track(),
-                RerollZone::Stage(tier) => self.pick_tier_track(tier, 0),
+                RerollZone::Intermission => self.cursors.next_intermission(),
+                RerollZone::StageTier(tier) => self.cursors.pick_tier(tier, 0),
+                RerollZone::StageCurated(stage_id, tier) => {
+                    self.cursors.pick_curated(stage_id, tier)
+                }
             };
             if accept(chosen) {
                 match zone {
                     RerollZone::Intermission => self.intermission_track = Some(chosen),
-                    RerollZone::Stage(_) => self.stage_track = Some(chosen),
+                    RerollZone::StageTier(_) | RerollZone::StageCurated(_, _) => {
+                        self.stage_track = Some(chosen);
+                    }
                 }
                 return Some(chosen);
             }
@@ -669,7 +667,10 @@ mod tests {
             .cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.4 as class: Blade")
             .expect("stage music starts");
         assert_eq!(stage_cue.fade_ms, FADE_IN_MS);
-        assert!(tracks::STAGE_MIDDLE_MORE.contains(&stage_cue.track.expect("mid stage track")));
+        assert_eq!(
+            stage_cue.track.expect("outer heven track"),
+            StageId::OuterHeven.tracks_for(StageTier::Middle)[0]
+        );
         assert_eq!(
             feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4"),
             Some(play(corus_phase_one(), CROSSFADE_MS))
@@ -856,7 +857,7 @@ mod tests {
             .cue("ECLIPTICA - now in stage: Stage_Garden on phase: 0.5 as class: Blade")
             .expect("new stage starts music instead of going silent");
         assert_eq!(stage_cue.fade_ms, CROSSFADE_MS);
-        assert!(tracks::STAGE_MIDDLE_MORE.contains(&stage_cue.track.expect("stage track")));
+        assert!(tracks::STAGE_MIDDLE.contains(&stage_cue.track.expect("stage track")));
     }
 
     #[test]
@@ -939,15 +940,15 @@ mod tests {
 
     #[test]
     fn stage_tiers_follow_stage_number_when_known_and_fall_back_to_progress() {
-        assert_eq!(tier_for(0.31, Some(5)), Tier::Middle);
-        assert_eq!(tier_for(0.698, Some(8)), Tier::Middle);
-        assert_eq!(tier_for(0.65, Some(9)), Tier::Late);
-        assert_eq!(tier_for(0.50, Some(4)), Tier::Early);
-        assert_eq!(tier_for(0.0, None), Tier::Early);
-        assert_eq!(tier_for(0.32, None), Tier::Early);
-        assert_eq!(tier_for(0.33, None), Tier::Middle);
-        assert_eq!(tier_for(0.66, None), Tier::Middle);
-        assert_eq!(tier_for(0.67, None), Tier::Late);
+        assert_eq!(tier_for(0.31, Some(5)), StageTier::Middle);
+        assert_eq!(tier_for(0.698, Some(8)), StageTier::Middle);
+        assert_eq!(tier_for(0.65, Some(9)), StageTier::Late);
+        assert_eq!(tier_for(0.50, Some(4)), StageTier::Early);
+        assert_eq!(tier_for(0.0, None), StageTier::Early);
+        assert_eq!(tier_for(0.32, None), StageTier::Early);
+        assert_eq!(tier_for(0.33, None), StageTier::Middle);
+        assert_eq!(tier_for(0.66, None), StageTier::Middle);
+        assert_eq!(tier_for(0.67, None), StageTier::Late);
 
         let mut feed = Feed::new();
         assert_eq!(feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
@@ -956,7 +957,7 @@ mod tests {
             .expect("stage 1 starts")
             .track
             .expect("early track");
-        assert!(tracks::STAGE_EARLY_MORE.contains(&early_one));
+        assert!(tracks::STAGE_EARLY.contains(&early_one));
         assert_eq!(
             feed.cue("ECLIPTICA - now in stage: Stage_S1 on phase: 0.1 as class: Blade"),
             None
@@ -967,7 +968,7 @@ mod tests {
             .expect("stage 2 starts")
             .track
             .expect("early track 2");
-        assert!(tracks::STAGE_EARLY_MORE.contains(&early_two));
+        assert!(tracks::STAGE_EARLY.contains(&early_two));
         assert_ne!(early_one, early_two);
 
         let _ = feed.cue("ECLIPTICA - now in stage: Stage_S3 on phase: 0.25 as class: Blade");
@@ -977,20 +978,116 @@ mod tests {
             .cue("ECLIPTICA - now in stage: Stage_S5 on phase: 0.31 as class: Blade")
             .expect("stage 5 starts");
         assert_eq!(middle_cue.fade_ms, CROSSFADE_MS);
-        assert!(tracks::STAGE_MIDDLE_MORE.contains(&middle_cue.track.expect("mid track")));
+        assert!(tracks::STAGE_MIDDLE.contains(&middle_cue.track.expect("mid track")));
 
         let _ = feed.cue("ECLIPTICA - now in stage: Stage_S6 on phase: 0.45 as class: Blade");
         let _ = feed.cue("ECLIPTICA - now in stage: Stage_S7 on phase: 0.55 as class: Blade");
         let stage_eight = feed
             .cue("ECLIPTICA - now in stage: Stage_S8 on phase: 0.698 as class: Blade")
             .expect("stage 8 starts");
-        assert!(tracks::STAGE_MIDDLE_MORE.contains(&stage_eight.track.expect("stage 8 mid track")));
+        assert!(tracks::STAGE_MIDDLE.contains(&stage_eight.track.expect("stage 8 mid track")));
 
         let late_cue = feed
             .cue("ECLIPTICA - now in stage: Stage_S9 on phase: 0.65 as class: Blade")
             .expect("stage 9 starts");
         assert_eq!(late_cue.fade_ms, CROSSFADE_MS);
-        assert!(tracks::STAGE_LATE_MORE.contains(&late_cue.track.expect("late track")));
+        assert!(tracks::STAGE_LATE.contains(&late_cue.track.expect("late track")));
+    }
+
+    #[test]
+    fn every_known_stage_and_alias_maps_to_its_curated_flagship() {
+        let cases = [
+            ("Stage_Hall of Beginnings", StageId::HallOfBeginnings),
+            ("Stage_CopiedCity", StageId::CopiedCity),
+            ("Stage_Geometric Citadel", StageId::GeometricCitadel),
+            ("Stage_GeometricCitadel", StageId::GeometricCitadel),
+            ("Stage_ProtoColony", StageId::ProtoColony),
+            ("Stage_VRCHub", StageId::VrcHub),
+            ("Stage_GMBigcity", StageId::GmBigCity),
+            ("Stage_GMBigcity2", StageId::GmBigCity),
+            ("Stage_GMFuncFlat", StageId::GmFuncFlat),
+            ("Stage_GMFuncFlat3", StageId::GmFuncFlat),
+            ("Stage_GMCarcon", StageId::GmCarCon),
+            ("Stage_GMCarCon", StageId::GmCarCon),
+            ("Stage_BalboaRuins", StageId::BalboaRuins),
+            ("Stage_Hallow", StageId::Hallow),
+            ("Stage_CrystalMines", StageId::HalramMines),
+            ("Stage_HalramMines", StageId::HalramMines),
+            ("Stage_LostElysia", StageId::LostElysia),
+            ("Stage_OuterHeven", StageId::OuterHeven),
+            ("Stage_OuterHeaven", StageId::OuterHeven),
+            ("Stage_CalamityPalace", StageId::CalamityPalace),
+            ("Stage_CalamityPalaceV2", StageId::CalamityPalace2),
+            ("Stage_AltarOfDestruction", StageId::AltarOfDestruction),
+            ("Stage_GroundZero", StageId::GroundZero),
+            ("Stage_BringerMothership", StageId::BringerMothership),
+        ];
+        for (stage_raw, expected_stage) in cases {
+            for (phase, tier) in [
+                ("0.1", StageTier::Early),
+                ("0.5", StageTier::Middle),
+                ("0.9", StageTier::Late),
+            ] {
+                let mut feed = Feed::new();
+                let cue = feed
+                    .cue(&format!(
+                        "ECLIPTICA - now in stage: {stage_raw} on phase: {phase} as class: Blade"
+                    ))
+                    .expect(stage_raw);
+                assert_eq!(
+                    cue.track,
+                    Some(expected_stage.tracks_for(tier)[0]),
+                    "{stage_raw} {tier:?} should cue flagship"
+                );
+                assert_eq!(
+                    cue.follow_up,
+                    Some(expected_stage.tracks_for(tier)[1]),
+                    "{stage_raw} {tier:?} should queue paired track"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn full_run_from_hall_of_beginnings_escalates_by_phase_even_on_revisited_stages() {
+        let mut feed = Feed::new();
+        assert_eq!(feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
+        let hall = feed
+            .cue("ECLIPTICA - now in stage: Stage_Hall of Beginnings on phase: 0 as class: Blade")
+            .expect("stage 1 hall")
+            .track
+            .expect("hall track");
+        assert_eq!(
+            hall,
+            StageId::HallOfBeginnings.tracks_for(StageTier::Early)[0]
+        );
+
+        let _ = feed.cue("ECLIPTICA - now in intermission");
+        let early = feed
+            .cue("ECLIPTICA - now in stage: Stage_ProtoColony on phase: 0.18 as class: Blade")
+            .expect("early proto colony")
+            .track
+            .expect("early track");
+        assert_eq!(early, StageId::ProtoColony.tracks_for(StageTier::Early)[0]);
+
+        let _ = feed.cue("ECLIPTICA - now in intermission");
+        let mid = feed
+            .cue("ECLIPTICA - now in stage: Stage_ProtoColony on phase: 0.50 as class: Blade")
+            .expect("mid proto colony")
+            .track
+            .expect("mid track");
+        assert_eq!(mid, StageId::ProtoColony.tracks_for(StageTier::Middle)[0]);
+        assert_ne!(early, mid);
+
+        let _ = feed.cue("ECLIPTICA - now in intermission");
+        let late = feed
+            .cue("ECLIPTICA - now in stage: Stage_ProtoColony on phase: 0.72 as class: Blade")
+            .expect("late proto colony")
+            .track
+            .expect("late track");
+        assert_eq!(late, StageId::ProtoColony.tracks_for(StageTier::Late)[0]);
+        assert_ne!(mid, late);
+        assert_ne!(early, late);
     }
 
     #[test]
@@ -1362,40 +1459,32 @@ mod tests {
             seen_intermission.iter().copied().collect();
         assert_eq!(unique_intermission.len(), tracks::INTERMISSION.len());
 
+        let copied_pool = StageId::CopiedCity.tracks_for(StageTier::Middle);
         let first_stage = feed
-            .cue("ECLIPTICA - now in stage: Stage_Mid on phase: 0.4 as class: Blade")
+            .cue("ECLIPTICA - now in stage: Stage_CopiedCity on phase: 0.4 as class: Blade")
             .expect("stage starts")
             .track
-            .expect("mid track");
-        assert!(tracks::STAGE_MIDDLE_MORE.contains(&first_stage));
-        let mut seen_stage = vec![first_stage];
-        for _ in 0..tracks::STAGE_MIDDLE_MORE.len() - 1 {
-            let cue = feed.director.reroll().expect("stage rerolls");
-            assert_eq!(cue.fade_ms, CROSSFADE_MS);
-            let next = cue.track.expect("next stage track");
-            assert!(tracks::STAGE_MIDDLE_MORE.contains(&next));
-            assert_ne!(Some(&next), seen_stage.last());
-            assert_eq!(feed.director.active_track(), Some(next));
-            assert_eq!(feed.tick(true), None);
-            seen_stage.push(next);
-        }
-        assert_eq!(seen_stage.len(), tracks::STAGE_MIDDLE_MORE.len());
-        let unique_stage: std::collections::HashSet<_> = seen_stage.iter().copied().collect();
-        assert_eq!(unique_stage.len(), tracks::STAGE_MIDDLE_MORE.len());
+            .expect("copied city flagship");
+        assert_eq!(first_stage, copied_pool[0]);
+        let second_cue = feed.director.reroll().expect("stage rerolls");
+        assert_eq!(second_cue.fade_ms, CROSSFADE_MS);
+        let second_stage = second_cue.track.expect("paired original track");
+        assert_eq!(second_stage, copied_pool[1]);
+        assert_eq!(second_cue.follow_up, Some(copied_pool[0]));
+        assert_eq!(feed.director.active_track(), Some(second_stage));
+        assert_eq!(feed.tick(true), None);
 
-        let mut extra_hit = feed.director.active_track().expect("stage track");
-        while tracks::STAGE_MIDDLE.contains(&extra_hit) {
-            extra_hit = feed
-                .director
-                .reroll()
-                .expect("reroll onto extra")
-                .track
-                .expect("extra track");
-        }
-        assert!(tracks::STAGE_MIDDLE_EXTRA.contains(&extra_hit));
-        let switched = match feed.director.set_more_stage_music(false) {
+        let wrapped = feed
+            .director
+            .reroll()
+            .expect("wraps back to flagship")
+            .track
+            .expect("flagship again");
+        assert_eq!(wrapped, copied_pool[0]);
+
+        let switched = match feed.director.set_redone_stage_music(false) {
             PoolUpdate::Cue(cue) => cue.track.expect("fallback base track"),
-            _ => panic!("turning off more stage music during extra track should switch to base"),
+            _ => panic!("turning off redone stage music during added track should switch to base"),
         };
         assert!(tracks::STAGE_MIDDLE.contains(&switched));
         for _ in 0..tracks::STAGE_MIDDLE.len() {
@@ -1408,6 +1497,19 @@ mod tests {
             assert!(tracks::STAGE_MIDDLE.contains(&next));
         }
 
+        let switched_back = match feed.director.set_redone_stage_music(true) {
+            PoolUpdate::Cue(cue) => cue.track.expect("redone flagship track"),
+            _ => panic!("turning on redone stage music should cue the stage flagship"),
+        };
+        assert_eq!(switched_back, copied_pool[0]);
+
+        let unknown_first = feed
+            .cue("ECLIPTICA - now in stage: Stage_FutureMap on phase: 0.4 as class: Blade")
+            .expect("unknown stage starts")
+            .track
+            .expect("tier fallback track");
+        assert!(tracks::STAGE_MIDDLE.contains(&unknown_first));
+
         assert!(
             feed.cue("ECLIPTICA - now fighting boss: Corus(Clone) on phase: 0.4")
                 .is_some()
@@ -1416,13 +1518,31 @@ mod tests {
     }
 
     #[test]
-    fn bringer_mothership_plays_bringer_desert() {
+    fn bringer_mothership_uses_curated_pool_when_redone_and_desert_when_original() {
         let mut feed = Feed::new();
         assert_eq!(feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
+        let mothership_pool = StageId::BringerMothership.tracks_for(StageTier::Late);
+        let cue = feed
+            .cue("ECLIPTICA - now in stage: Stage_BringerMothership on phase: 0.9 as class: Blade")
+            .expect("mothership starts");
+        assert_eq!(cue.track, Some(mothership_pool[0]));
+        assert_eq!(cue.follow_up, Some(tracks::BRINGER_DESERT));
+        assert!(feed.director.can_reroll());
+
+        let PoolUpdate::Cue(switched) = feed.director.set_redone_stage_music(false) else {
+            panic!("turning off redone stage music on mothership should switch to desert");
+        };
+        assert_eq!(switched.track, Some(tracks::BRINGER_DESERT));
+        assert!(!feed.director.can_reroll());
+
+        let PoolUpdate::Cue(switched_on) = feed.director.set_redone_stage_music(true) else {
+            panic!("turning on redone stage music on mothership should cue mothership track");
+        };
+        assert_eq!(switched_on.track, Some(mothership_pool[0]));
+        assert!(feed.director.can_reroll());
+
         assert_eq!(
-            feed.cue(
-                "ECLIPTICA - now in stage: Stage_BringerMothership on phase: 0.9 as class: Blade"
-            ),
+            feed.cue("ECLIPTICA - now in stage: Stage_Bringer on phase: 0.9 as class: Blade"),
             Some(play(tracks::BRINGER_DESERT, CROSSFADE_MS))
         );
         assert!(!feed.director.can_reroll());

@@ -101,11 +101,11 @@ impl Hit {
                 "Playing the old Ecliptica music; click to stop",
             )),
             Hit::Music => Some(Cow::Borrowed("Play the old Ecliptica music")),
-            Hit::MoreStageMusic if context.flags.has(Flag::MoreStageMusic) => Some(Cow::Borrowed(
-                "Extra stage tracks mixed into early, mid and late stages; click to use original tracks only",
-            )),
-            Hit::MoreStageMusic => Some(Cow::Borrowed(
-                "Add extra tracks to the early, mid and late stage music pools",
+            Hit::RedoneStageMusic if context.flags.has(Flag::RedoneStageMusic) => Some(
+                Cow::Borrowed("Stage-matched music with originals; click for original v0.5 only"),
+            ),
+            Hit::RedoneStageMusic => Some(Cow::Borrowed(
+                "Use stage-matched music tailored to each map instead of v0.5 pools",
             )),
             Hit::MusicVolume => Some(Cow::Borrowed(
                 "Old music volume; drag, click or scroll to change it",
@@ -136,7 +136,12 @@ impl Hit {
                     .music_track
                     .and_then(crate::music::track_info)
                     .map_or(Cow::Borrowed("Old music is muted"), |info| {
-                        Cow::Owned(format!("{} by {} (muted)", info.title, info.artist))
+                        Cow::Owned(format!(
+                            "{} by {} ({}, muted)",
+                            info.title,
+                            info.artist,
+                            info.origin_summary(),
+                        ))
                     }),
             ),
             Hit::Info(Info::MusicTrack) if context.flags.has(Flag::MusicLoading) => Some(
@@ -144,7 +149,12 @@ impl Hit {
                     .music_track
                     .and_then(crate::music::track_info)
                     .map_or(Cow::Borrowed("Loading track"), |info| {
-                        Cow::Owned(format!("Loading {} by {}", info.title, info.artist))
+                        Cow::Owned(format!(
+                            "Loading {} by {} ({})",
+                            info.title,
+                            info.artist,
+                            info.origin_summary(),
+                        ))
                     }),
             ),
             Hit::Info(Info::MusicTrack) => Some(
@@ -152,7 +162,12 @@ impl Hit {
                     .music_track
                     .and_then(crate::music::track_info)
                     .map_or(Cow::Borrowed("No old music plays in this zone"), |info| {
-                        Cow::Owned(format!("{} by {}", info.title, info.artist))
+                        Cow::Owned(format!(
+                            "{} by {} ({})",
+                            info.title,
+                            info.artist,
+                            info.origin_summary(),
+                        ))
                     }),
             ),
             _ => None,
@@ -282,7 +297,7 @@ impl Hit {
             | Hit::VrHand
             | Hit::VrPlace
             | Hit::Music
-            | Hit::MoreStageMusic
+            | Hit::RedoneStageMusic
             | Hit::MusicVolume
             | Hit::MusicCacheClear
             | Hit::MusicMute

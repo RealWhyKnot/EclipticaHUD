@@ -3,403 +3,274 @@ mod stage;
 use stage::STAGE_TITLES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TrackOrigin {
+    Original,
+    Added,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TrackInfo {
     pub title: &'static str,
     pub artist: &'static str,
+    pub origin: TrackOrigin,
+    origin_note: &'static str,
+}
+
+impl TrackInfo {
+    pub(super) const fn original(title: &'static str, artist: &'static str) -> TrackInfo {
+        TrackInfo {
+            title,
+            artist,
+            origin: TrackOrigin::Original,
+            origin_note: "Original OST",
+        }
+    }
+
+    pub(super) const fn added_boss(title: &'static str, artist: &'static str) -> TrackInfo {
+        TrackInfo {
+            title,
+            artist,
+            origin: TrackOrigin::Added,
+            origin_note: "Added boss theme",
+        }
+    }
+
+    pub(super) const fn added_stage(
+        title: &'static str,
+        artist: &'static str,
+        note: &'static str,
+    ) -> TrackInfo {
+        TrackInfo {
+            title,
+            artist,
+            origin: TrackOrigin::Added,
+            origin_note: note,
+        }
+    }
+
+    pub(crate) const fn origin_summary(self) -> &'static str {
+        self.origin_note
+    }
 }
 
 const BOSS_TITLES: &[(&str, TrackInfo)] = &[
     (
         "wc1s_OhhMsc",
-        TrackInfo {
-            title: "World's End (with chanting)",
-            artist: "Tea Common Shark",
-        },
+        TrackInfo::original("World's End (with chanting)", "Tea Common Shark"),
     ),
     (
         "FOrPd81RicU",
-        TrackInfo {
-            title: "Rules of Nature",
-            artist: "Jamie Christopherson",
-        },
+        TrackInfo::original("Rules of Nature", "Jamie Christopherson"),
     ),
     (
         "Sqhi0qWnftk",
-        TrackInfo {
-            title: "KILL YOU",
-            artist: "Ecliptica OST",
-        },
+        TrackInfo::original("KILL YOU", "Ecliptica OST"),
     ),
     (
         "UQVOQPBXiJM",
-        TrackInfo {
-            title: "Sloprano",
-            artist: "Conker's Bad Fur Day",
-        },
+        TrackInfo::original("Sloprano", "Conker's Bad Fur Day"),
     ),
     (
         "5uA_RdV2_-E",
-        TrackInfo {
-            title: "Second Rendez-Vous",
-            artist: "Glenn Main",
-        },
+        TrackInfo::original("Second Rendez-Vous", "Glenn Main"),
     ),
     (
         "a2xDbnK65cc",
-        TrackInfo {
-            title: "RAOKIMERATERESIA",
-            artist: "Xenoblade Chronicles X",
-        },
+        TrackInfo::original("RAOKIMERATERESIA", "Xenoblade Chronicles X"),
     ),
     (
         "0bOUOCo6NLQ",
-        TrackInfo {
-            title: "Моя голова винтом",
-            artist: "Kostromin",
-        },
+        TrackInfo::original("Моя голова винтом", "Kostromin"),
     ),
     (
         "4d6WNmJo--E",
-        TrackInfo {
-            title: "Lightning to Heaven",
-            artist: "TETRA-FANG",
-        },
+        TrackInfo::original("Lightning to Heaven", "TETRA-FANG"),
     ),
     (
         "MeZ6ECW4tWk",
-        TrackInfo {
-            title: "嗚呼、我が浪漫の道よ",
-            artist: "PelleK",
-        },
+        TrackInfo::original("嗚呼、我が浪漫の道よ", "PelleK"),
     ),
     (
         "_ysPpT7-f4o",
-        TrackInfo {
-            title: "No Devil Lived On",
-            artist: "Heaven Pierce Her",
-        },
+        TrackInfo::original("No Devil Lived On", "Heaven Pierce Her"),
     ),
     (
         "XSwD3qXC0Do",
-        TrackInfo {
-            title: "Combat Cocktail",
-            artist: "Consumer Softproducts",
-        },
+        TrackInfo::original("Combat Cocktail", "Consumer Softproducts"),
     ),
     (
         "oLhpO7cxEyI",
-        TrackInfo {
-            title: "Veiled Knives I",
-            artist: "Go Younghwa",
-        },
+        TrackInfo::original("Veiled Knives I", "Go Younghwa"),
     ),
     (
         "tSSSxEuwvE4",
-        TrackInfo {
-            title: "Bride of Despair II",
-            artist: "Go Younghwa",
-        },
+        TrackInfo::original("Bride of Despair II", "Go Younghwa"),
     ),
     (
         "eCf5RFjRy7M",
-        TrackInfo {
-            title: "Armor-Clad Faith",
-            artist: "Daisuke Ishiwatari",
-        },
+        TrackInfo::added_boss("Armor-Clad Faith", "Daisuke Ishiwatari"),
     ),
     (
         "pvy9km7g6fw",
-        TrackInfo {
-            title: "Bury the Light",
-            artist: "Casey Edwards",
-        },
+        TrackInfo::added_boss("Bury the Light", "Casey Edwards"),
     ),
     (
         "L5q4uYj-gyg",
-        TrackInfo {
-            title: "Tenebre Rosso Sangue",
-            artist: "Keygen Church",
-        },
+        TrackInfo::added_boss("Tenebre Rosso Sangue", "Keygen Church"),
     ),
     (
         "9E0xFvFCUTM",
-        TrackInfo {
-            title: "ORDER",
-            artist: "Heaven Pierce Her",
-        },
+        TrackInfo::added_boss("ORDER", "Heaven Pierce Her"),
     ),
     (
         "opvuEVpl_PM",
-        TrackInfo {
-            title: "Universal Collapse",
-            artist: "DM DOKURO",
-        },
+        TrackInfo::added_boss("Universal Collapse", "DM DOKURO"),
     ),
     (
         "fmuyHQHXlxA",
-        TrackInfo {
-            title: "God-Shattering Star (Rain)",
-            artist: "Takeru Kanazaki",
-        },
+        TrackInfo::added_boss("God-Shattering Star (Rain)", "Takeru Kanazaki"),
     ),
     (
         "eICijnr1k_I",
-        TrackInfo {
-            title: "Devil Trigger",
-            artist: "Casey Edwards",
-        },
+        TrackInfo::original("Devil Trigger", "Casey Edwards"),
     ),
     (
         "8rEw9sCwo8E",
-        TrackInfo {
-            title: "Roar of the Jungle Dragon",
-            artist: "DM DOKURO",
-        },
+        TrackInfo::added_boss("Roar of the Jungle Dragon", "DM DOKURO"),
     ),
     (
         "6EMGkxH2PcY",
-        TrackInfo {
-            title: "A Part Falling",
-            artist: "Heaven Pierce Her",
-        },
+        TrackInfo::original("A Part Falling", "Heaven Pierce Her"),
     ),
     (
         "qtqRVmMvgps",
-        TrackInfo {
-            title: "Dead Heat Pulse",
-            artist: "Heaven Pierce Her",
-        },
+        TrackInfo::original("Dead Heat Pulse", "Heaven Pierce Her"),
     ),
     (
         "8nW-IPrzM1g",
-        TrackInfo {
-            title: "The Vengeful One",
-            artist: "Disturbed",
-        },
+        TrackInfo::original("The Vengeful One", "Disturbed"),
     ),
     (
         "j4xCb_OU_lM",
-        TrackInfo {
-            title: "Blackwater Park",
-            artist: "Opeth",
-        },
+        TrackInfo::original("Blackwater Park", "Opeth"),
     ),
     (
         "gFaC-RJv_z8",
-        TrackInfo {
-            title: "The Bishop of Lufford",
-            artist: "Arena",
-        },
+        TrackInfo::original("The Bishop of Lufford", "Arena"),
     ),
     (
         "kxrsAVfW4Nw",
-        TrackInfo {
-            title: "The Call",
-            artist: "Beyond the Bridge",
-        },
+        TrackInfo::original("The Call", "Beyond the Bridge"),
     ),
-    (
-        "FTRsxfE1WIU",
-        TrackInfo {
-            title: "Alien Song",
-            artist: "Solaris",
-        },
-    ),
+    ("FTRsxfE1WIU", TrackInfo::original("Alien Song", "Solaris")),
     (
         "WpY2nk_oN_c",
-        TrackInfo {
-            title: "Arise from the Shadow",
-            artist: "Hiroyuki Sawano",
-        },
+        TrackInfo::original("Arise from the Shadow", "Hiroyuki Sawano"),
     ),
     (
         "E-ioB0f0Ot0",
-        TrackInfo {
-            title: "HOWL",
-            artist: "Hiroyuki Sawano",
-        },
+        TrackInfo::original("HOWL", "Hiroyuki Sawano"),
     ),
     (
         "Oj6m8sJfbdU",
-        TrackInfo {
-            title: "The Voyage",
-            artist: "The Moody Blues",
-        },
+        TrackInfo::original("The Voyage", "The Moody Blues"),
     ),
     (
         "X6y7BR5EcpA",
-        TrackInfo {
-            title: "Berdly Battle",
-            artist: "Andy's Toy",
-        },
+        TrackInfo::original("Berdly Battle", "Andy's Toy"),
     ),
     (
         "GKje6sxXszQ",
-        TrackInfo {
-            title: "Canto IX Boss 4",
-            artist: "Limbus Company OST",
-        },
+        TrackInfo::original("Canto IX Boss 4", "Limbus Company OST"),
     ),
     (
         "oKW7QUVavsE",
-        TrackInfo {
-            title: "The Mastermind",
-            artist: "Jamie Christopherson",
-        },
+        TrackInfo::original("The Mastermind", "Jamie Christopherson"),
     ),
     (
         "KetDSVHQU7Y",
-        TrackInfo {
-            title: "Might Makes Right",
-            artist: "Jamie Christopherson",
-        },
+        TrackInfo::original("Might Makes Right", "Jamie Christopherson"),
     ),
     (
         "rOmD2CQGgt4",
-        TrackInfo {
-            title: "It Has to Be This Way",
-            artist: "Jamie Christopherson",
-        },
+        TrackInfo::original("It Has to Be This Way", "Jamie Christopherson"),
     ),
     (
         "kRN-DYgSOeQ",
-        TrackInfo {
-            title: "Mob Kanjou no Bakuhatsu",
-            artist: "Mob Psycho 100 OST",
-        },
+        TrackInfo::original("Mob Kanjou no Bakuhatsu", "Mob Psycho 100 OST"),
     ),
     (
         "9C6TPDgpvJs",
-        TrackInfo {
-            title: "Chronology, Pt. 2",
-            artist: "Jean-Michel Jarre",
-        },
+        TrackInfo::original("Chronology, Pt. 2", "Jean-Michel Jarre"),
     ),
     (
         "-3rqQ2FshHE",
-        TrackInfo {
-            title: "The Middleman",
-            artist: "Ecliptica OST",
-        },
+        TrackInfo::original("The Middleman", "Ecliptica OST"),
     ),
     (
         "XlILSmGtT64",
-        TrackInfo {
-            title: "Event Horizon",
-            artist: "Heaven Pierce Her",
-        },
+        TrackInfo::original("Event Horizon", "Heaven Pierce Her"),
     ),
     (
         "OP63BRzKmB0",
-        TrackInfo {
-            title: "Blade Runner (End Titles)",
-            artist: "Vangelis",
-        },
+        TrackInfo::original("Blade Runner (End Titles)", "Vangelis"),
     ),
     (
         "xOeb7StJlRc",
-        TrackInfo {
-            title: "Uncontrollable",
-            artist: "Xenoblade Chronicles X",
-        },
+        TrackInfo::original("Uncontrollable", "Xenoblade Chronicles X"),
     ),
     (
         "VKfyq_hOL0c",
-        TrackInfo {
-            title: "Self-Embodiment of Perfection",
-            artist: "Alisa Okehazama",
-        },
+        TrackInfo::original("Self-Embodiment of Perfection", "Alisa Okehazama"),
     ),
     (
         "_D0YiIzjzyg",
-        TrackInfo {
-            title: "Transformation",
-            artist: "Yoshimasa Terui",
-        },
+        TrackInfo::original("Transformation", "Yoshimasa Terui"),
     ),
     (
         "FkGcXc4XeIA",
-        TrackInfo {
-            title: "Steel Haze (Rusted Pride)",
-            artist: "Kota Hoshino",
-        },
+        TrackInfo::added_boss("Steel Haze (Rusted Pride)", "Kota Hoshino"),
     ),
     (
         "RycVMzNnt0c",
-        TrackInfo {
-            title: "Bipolar Nightmare",
-            artist: "Keigo Hoashi",
-        },
+        TrackInfo::added_boss("Bipolar Nightmare", "Keigo Hoashi"),
     ),
     (
         "BQ9KWyufjCU",
-        TrackInfo {
-            title: "Dawnseeker Battle Theme",
-            artist: "Arknights",
-        },
+        TrackInfo::original("Dawnseeker Battle Theme", "Arknights"),
     ),
-    (
-        "BJU0E1KHjzk",
-        TrackInfo {
-            title: "Cryptarithm",
-            artist: "Sakuzyo",
-        },
-    ),
+    ("BJU0E1KHjzk", TrackInfo::original("Cryptarithm", "Sakuzyo")),
     (
         "xxqnL7Or2m0",
-        TrackInfo {
-            title: "The Malevolent Hero",
-            artist: "Robert Russell",
-        },
+        TrackInfo::original("The Malevolent Hero", "Robert Russell"),
     ),
     (
         "zsCD5XCu6CM",
-        TrackInfo {
-            title: "Somewhere I Belong",
-            artist: "Linkin Park",
-        },
+        TrackInfo::original("Somewhere I Belong", "Linkin Park"),
     ),
     (
         "rgnSmH3lU84",
-        TrackInfo {
-            title: "Voices",
-            artist: "Monster Siren Records",
-        },
+        TrackInfo::original("Voices", "Monster Siren Records"),
     ),
     (
         "egKdBc1Ukrw",
-        TrackInfo {
-            title: "Intervallo VI-EX Boss 1",
-            artist: "Limbus Company OST",
-        },
+        TrackInfo::original("Intervallo VI-EX Boss 1", "Limbus Company OST"),
     ),
     (
         "E-xg-GO73-Q",
-        TrackInfo {
-            title: "Ptolemy",
-            artist: "Rocket Scientists",
-        },
+        TrackInfo::original("Ptolemy", "Rocket Scientists"),
     ),
     (
         "LwrbjsO1su0",
-        TrackInfo {
-            title: "The Comrade's Song - One",
-            artist: "Drakengard 3 OST",
-        },
+        TrackInfo::original("The Comrade's Song - One", "Drakengard 3 OST"),
     ),
     (
         "h-rj8HVW3PQ",
-        TrackInfo {
-            title: "A Stranger I Remain",
-            artist: "Jamie Christopherson",
-        },
+        TrackInfo::original("A Stranger I Remain", "Jamie Christopherson"),
     ),
     (
         "xRHVX2A8L5s",
-        TrackInfo {
-            title: "eScape",
-            artist: "Masayoshi Soken",
-        },
+        TrackInfo::added_boss("eScape", "Masayoshi Soken"),
     ),
 ];
 
@@ -416,14 +287,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_catalog_track_has_title_and_artist() {
+    fn every_catalog_track_has_title_artist_and_origin() {
         let all_ids = super::super::tracks::all();
         assert_eq!(all_ids.len(), STAGE_TITLES.len() + BOSS_TITLES.len());
+        let mut original_count = 0usize;
+        let mut added_count = 0usize;
         for track_id in all_ids {
             let info = track_info(track_id).expect("every track has title metadata");
             assert!(!info.title.is_empty(), "{track_id} title empty");
             assert!(!info.artist.is_empty(), "{track_id} artist empty");
+            match info.origin {
+                TrackOrigin::Original => {
+                    original_count += 1;
+                    assert_eq!(info.origin_summary(), "Original OST");
+                }
+                TrackOrigin::Added => {
+                    added_count += 1;
+                    assert!(info.origin_summary().starts_with("Added"));
+                }
+            }
         }
+        assert_eq!(original_count, 69);
+        assert_eq!(added_count, 46);
         assert_eq!(track_info("nonexistent"), None);
+    }
+
+    #[test]
+    fn added_stage_and_boss_provenance_are_distinct() {
+        let original = track_info("Okh-AFhiMaY").expect("original stage");
+        assert_eq!(original.origin, TrackOrigin::Original);
+        assert_eq!(original.origin_summary(), "Original OST");
+
+        let added_stage = track_info("bwsRRx69mOE").expect("copied city");
+        assert_eq!(added_stage.origin, TrackOrigin::Added);
+        assert_eq!(added_stage.origin_summary(), "Added for Copied City");
+
+        let added_late = track_info("GGhZsiRCvYc").expect("nightmare king");
+        assert_eq!(added_late.origin, TrackOrigin::Added);
+        assert_eq!(added_late.origin_summary(), "Added for Hallow (Late)");
+
+        let added_boss = track_info("pvy9km7g6fw").expect("bury the light");
+        assert_eq!(added_boss.origin, TrackOrigin::Added);
+        assert_eq!(added_boss.origin_summary(), "Added boss theme");
     }
 }

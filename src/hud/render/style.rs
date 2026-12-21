@@ -302,7 +302,32 @@ body.vr-mode .hud-shell { border-radius: var(--radius-vr); border: 1px solid rgb
     align-items: center;
     gap: 8px;
 }
+.music-track-info { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 100%; }
 .music-track { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-origin {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: var(--radius-xs);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.music-origin-ost {
+    color: var(--dim);
+    background: rgba(148, 148, 172, 0.10);
+    border: 1px solid rgba(148, 148, 172, 0.22);
+}
+.music-origin-added {
+    color: var(--amber);
+    background: rgba(255, 200, 87, 0.12);
+    border: 1px solid rgba(255, 200, 87, 0.32);
+}
+.music-origin.is-loading { opacity: 0.65; }
 
 .footer { height: 32px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--dim); }
 .footer-dots { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; }

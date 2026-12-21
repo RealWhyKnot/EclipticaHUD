@@ -130,9 +130,9 @@ impl App {
         }
     }
 
-    pub(crate) fn set_more_stage_music(&mut self, is_on: bool) {
-        self.flags.set(Flag::MoreStageMusic, is_on);
-        self.music.set_more_stage_music(is_on);
+    pub(crate) fn set_redone_stage_music(&mut self, is_on: bool) {
+        self.flags.set(Flag::RedoneStageMusic, is_on);
+        self.music.set_redone_stage_music(is_on);
         self.drive_music();
     }
 
@@ -414,8 +414,8 @@ impl App {
                 self.set_music(!self.flags.has(Flag::Music));
                 Some(true)
             }
-            Hit::MoreStageMusic => {
-                self.set_more_stage_music(!self.flags.has(Flag::MoreStageMusic));
+            Hit::RedoneStageMusic => {
+                self.set_redone_stage_music(!self.flags.has(Flag::RedoneStageMusic));
                 Some(true)
             }
             Hit::MusicMute => {

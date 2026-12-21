@@ -164,12 +164,18 @@ pub(super) fn save_music(is_on: bool) {
     save_flag("music.txt", is_on);
 }
 
-pub(super) fn load_more_stage_music() -> bool {
-    load_text("more-stage-music.txt").is_none_or(|text| is_sound_on_in(&text))
+fn redone_stage_music_from(redone: Option<&str>, legacy: Option<&str>) -> bool {
+    redone.or(legacy).is_none_or(is_sound_on_in)
 }
 
-pub(super) fn save_more_stage_music(is_on: bool) {
-    save_flag("more-stage-music.txt", is_on);
+pub(super) fn load_redone_stage_music() -> bool {
+    let redone = load_text("redone-stage-music.txt");
+    let legacy = load_text("more-stage-music.txt");
+    redone_stage_music_from(redone.as_deref(), legacy.as_deref())
+}
+
+pub(super) fn save_redone_stage_music(is_on: bool) {
+    save_flag("redone-stage-music.txt", is_on);
 }
 
 pub(super) fn volume_from_with_default(text: &str, default: u8) -> u8 {
@@ -288,6 +294,15 @@ mod tests {
     }
 
     #[test]
+    fn redone_stage_music_migrates_legacy_setting_and_defaults_on() {
+        assert!(redone_stage_music_from(None, None));
+        assert!(!redone_stage_music_from(None, Some("0")));
+        assert!(redone_stage_music_from(None, Some("1")));
+        assert!(redone_stage_music_from(Some("1"), Some("0")));
+        assert!(!redone_stage_music_from(Some("0"), Some("1")));
+    }
+
+    #[test]
     fn scale_and_alpha_parse() {
         assert_eq!(scale_from("150"), 1.5);
         assert_eq!(scale_from("garbage"), 1.0);
@@ -362,6 +377,10 @@ mod tests {
         assert_eq!(volume_text(200), "100");
         assert!(
             data_file("music-volume.txt").is_some_and(|path| path.ends_with("music-volume.txt"))
+        );
+        assert!(
+            data_file("redone-stage-music.txt")
+                .is_some_and(|path| path.ends_with("redone-stage-music.txt"))
         );
         assert!(
             data_file("more-stage-music.txt")

@@ -138,7 +138,7 @@ fn start_flags() -> Flags {
         .with(Flag::Tracking, false)
         .with(Flag::Sound, true)
         .with(Flag::Music, false)
-        .with(Flag::MoreStageMusic, true)
+        .with(Flag::RedoneStageMusic, true)
         .with(Flag::Topmost, true)
         .with(Flag::Discord, false)
         .with(Flag::Usage, false)
@@ -380,7 +380,7 @@ impl App {
             | Hit::VrPlace
             | Hit::Usage
             | Hit::Board => self.flags.has(Flag::SettingsOpen),
-            Hit::MoreStageMusic => {
+            Hit::RedoneStageMusic => {
                 self.flags.has(Flag::SettingsOpen) && self.flags.has(Flag::Music)
             }
             Hit::MusicCacheClear => {
@@ -533,7 +533,7 @@ impl App {
             | Hit::Info(_)
             | Hit::Discord
             | Hit::Music
-            | Hit::MoreStageMusic
+            | Hit::RedoneStageMusic
             | Hit::MusicMute
             | Hit::MusicCacheClear
             | Hit::MusicSkip

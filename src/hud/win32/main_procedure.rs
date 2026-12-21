@@ -9,10 +9,10 @@ use super::{
     WM_NCCREATE, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WPARAM,
     app_mut, apply_alpha, apply_min_max_info, apply_size, dpi_changed, drag_window, fit_windows,
     keep_all_on_screen, main_size_bounds, point, repaint, resize, save_alpha, save_board,
-    save_discord, save_log_position, save_main_size, save_more_stage_music, save_music,
-    save_music_volume, save_party_position, save_position, save_scale, save_skipped, save_sound,
-    save_sound_volume, save_topmost, save_usage, save_window, size_from_lparam, sync_log,
-    sync_party, sync_topmost, track_leave, update,
+    save_discord, save_log_position, save_main_size, save_music, save_music_volume,
+    save_party_position, save_position, save_redone_stage_music, save_scale, save_skipped,
+    save_sound, save_sound_volume, save_topmost, save_usage, save_window, size_from_lparam,
+    sync_log, sync_party, sync_topmost, track_leave, update,
 };
 use crate::hud::flags::Flag;
 
@@ -296,9 +296,9 @@ unsafe fn main_click(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
                                 fit_windows(app, hwnd);
                                 apply_size(app, hwnd);
                             }
-                            Hit::MoreStageMusic => {
+                            Hit::RedoneStageMusic => {
                                 app.activate(hit);
-                                save_more_stage_music(app.flags.has(Flag::MoreStageMusic));
+                                save_redone_stage_music(app.flags.has(Flag::RedoneStageMusic));
                             }
                             Hit::Usage | Hit::UsageYes | Hit::UsageNo => {
                                 app.activate(hit);

@@ -26,7 +26,7 @@ use status::Status;
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
-pub(crate) use titles::track_info;
+pub(crate) use titles::{TrackOrigin, track_info};
 pub(crate) use tracks::Track;
 
 struct Engine {
@@ -118,8 +118,8 @@ impl Player {
             self.engine = Engine::start(&self.status);
             if let Some(engine) = &self.engine {
                 self.is_enabled = true;
-                let _ = engine.library.send(Job::SetMoreStageMusic(
-                    self.director.is_more_stage_music_enabled(),
+                let _ = engine.library.send(Job::SetRedoneStageMusic(
+                    self.director.is_redone_stage_music_enabled(),
                 ));
                 let _ = engine.library.send(Job::Resume);
             }
@@ -127,11 +127,11 @@ impl Player {
         self.engine.as_ref()
     }
 
-    pub(crate) fn set_more_stage_music(&mut self, is_enabled: bool) {
+    pub(crate) fn set_redone_stage_music(&mut self, is_enabled: bool) {
         if let Some(engine) = &self.engine {
-            let _ = engine.library.send(Job::SetMoreStageMusic(is_enabled));
+            let _ = engine.library.send(Job::SetRedoneStageMusic(is_enabled));
         }
-        let update = self.director.set_more_stage_music(is_enabled);
+        let update = self.director.set_redone_stage_music(is_enabled);
         match update {
             PoolUpdate::None => {}
             PoolUpdate::Cue(cue) => {
@@ -597,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn set_more_stage_music_updates_library_and_replaces_active_extra_track() {
+    fn set_redone_stage_music_updates_library_and_switches_stage_tracks() {
         let (audio, audio_rx) = channel();
         let (library, library_rx) = channel();
         let mut player = Player {
@@ -606,11 +606,11 @@ mod tests {
             is_enabled: true,
             ..Player::default()
         };
-        player.set_more_stage_music(false);
-        assert!(!player.director.is_more_stage_music_enabled());
+        player.set_redone_stage_music(false);
+        assert!(!player.director.is_redone_stage_music_enabled());
         assert!(matches!(
             library_rx.try_recv(),
-            Ok(Job::SetMoreStageMusic(false))
+            Ok(Job::SetRedoneStageMusic(false))
         ));
 
         let mut stage_state = crate::game::state::GameState::default();
@@ -619,24 +619,20 @@ mod tests {
             "2026.11.30 18:00:02 Debug      -  [Behaviour] Joining wrld_1:1~hidden(usr_1)~region(use)",
         );
         stage_state.feed(
-            "2026.11.30 18:00:03 Debug      -  ECLIPTICA - now in stage: Stage_1 on phase: 0.1 as class: Blade",
+            "2026.11.30 18:00:03 Debug      -  ECLIPTICA - now in stage: Stage_Hall of Beginnings on phase: 0.0 as class: Blade",
         );
-        player.set_more_stage_music(true);
+        player.set_redone_stage_music(true);
         assert!(matches!(
             library_rx.try_recv(),
-            Ok(Job::SetMoreStageMusic(true))
+            Ok(Job::SetRedoneStageMusic(true))
         ));
         player.drive(&Scene::of(&stage_state, true), DEFAULT_VOLUME);
         let _ = audio_rx.try_iter().count();
-        for _ in 0..20 {
-            if tracks::STAGE_EARLY_EXTRA.contains(&player.active_track().expect("stage track")) {
-                break;
-            }
-            player.reroll();
-            let _ = audio_rx.try_iter().count();
-        }
-        assert!(tracks::STAGE_EARLY_EXTRA.contains(&player.active_track().expect("extra track")));
-        player.set_more_stage_music(false);
+        assert_eq!(
+            player.active_track(),
+            Some(tracks::StageId::HallOfBeginnings.tracks_for(tracks::StageTier::Early)[0])
+        );
+        player.set_redone_stage_music(false);
         let active = player.active_track().expect("base track");
         assert!(tracks::STAGE_EARLY.contains(&active));
         assert!(matches!(
@@ -645,7 +641,7 @@ mod tests {
         ));
         assert!(matches!(
             library_rx.try_recv(),
-            Ok(Job::SetMoreStageMusic(false))
+            Ok(Job::SetRedoneStageMusic(false))
         ));
     }
 }

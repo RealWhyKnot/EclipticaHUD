@@ -141,9 +141,8 @@ impl Track {
 
 use stages::non_boss_tracks;
 pub(crate) use stages::{
-    BRINGER_DESERT, END_OF_TIME, GILGAMESH_CLIMAX, INTERMISSION, JIM_ENDING, LOBBY, STAGE_EARLY,
-    STAGE_EARLY_EXTRA, STAGE_EARLY_MORE, STAGE_LATE, STAGE_LATE_EXTRA, STAGE_LATE_MORE,
-    STAGE_MIDDLE, STAGE_MIDDLE_EXTRA, STAGE_MIDDLE_MORE,
+    BRINGER_DESERT, END_OF_TIME, GILGAMESH_CLIMAX, INTERMISSION, JIM_ENDING, LOBBY,
+    REDONE_STAGE_TRACKS, STAGE_EARLY, STAGE_LATE, STAGE_MIDDLE, StageId, StageTier,
 };
 
 const TRACKS: &[(&str, &[Track])] = &[
@@ -509,25 +508,23 @@ pub(crate) fn prefetch_order() -> Vec<VideoId> {
     prefetch_order_for(true)
 }
 
-pub(crate) fn prefetch_order_for(include_more_stage: bool) -> Vec<VideoId> {
+pub(crate) fn prefetch_order_for(include_redone_stage: bool) -> Vec<VideoId> {
     let mut out: Vec<VideoId> = Vec::new();
-    let extras = if include_more_stage {
-        STAGE_EARLY_EXTRA
-            .iter()
-            .chain(STAGE_MIDDLE_EXTRA.iter())
-            .chain(STAGE_LATE_EXTRA.iter())
-            .copied()
-            .collect::<Vec<_>>()
+    let opener =
+        include_redone_stage.then_some(StageId::HallOfBeginnings.tracks_for(StageTier::Early)[0]);
+    let redone: &[Track] = if include_redone_stage {
+        REDONE_STAGE_TRACKS
     } else {
-        Vec::new()
+        &[]
     };
     for id in std::iter::once(LOBBY)
+        .chain(opener)
         .chain(STAGE_EARLY.iter().copied())
         .chain(INTERMISSION.iter().copied())
+        .chain(redone.iter().copied())
         .chain(STAGE_MIDDLE.iter().copied())
         .chain(STAGE_LATE.iter().copied())
         .chain(std::iter::once(BRINGER_DESERT))
-        .chain(extras)
         .chain(boss_tracks())
         .chain([JIM_ENDING, END_OF_TIME])
         .map(|track| track.id)
@@ -979,7 +976,7 @@ mod tests {
     #[test]
     fn every_id_is_a_youtube_id_and_safe_as_a_file_name() {
         let track_ids = all();
-        assert_eq!(track_ids.len(), 97);
+        assert_eq!(track_ids.len(), 115);
         assert!(track_ids.iter().all(|id| is_youtube_id(id)));
         let mut folded: Vec<String> = track_ids.iter().map(|id| id.to_ascii_lowercase()).collect();
         folded.sort();
@@ -989,8 +986,12 @@ mod tests {
         let ordered = prefetch_order();
         assert_eq!(ordered.len(), track_ids.len());
         assert_eq!(ordered[0], LOBBY.id);
-        assert_eq!(ordered[1], STAGE_EARLY[0].id);
-        assert_eq!(ordered[1 + STAGE_EARLY.len()], INTERMISSION[0].id);
+        assert_eq!(
+            ordered[1],
+            StageId::HallOfBeginnings.tracks_for(StageTier::Early)[0].id
+        );
+        assert_eq!(ordered[2], STAGE_EARLY[0].id);
+        assert_eq!(ordered[2 + STAGE_EARLY.len()], INTERMISSION[0].id);
         let mut sorted_ordered = ordered;
         sorted_ordered.sort_unstable();
         let mut sorted_all = track_ids;
@@ -999,12 +1000,45 @@ mod tests {
 
         let base_only = prefetch_order_for(false);
         assert_eq!(base_only.len(), 79);
-        for extra in STAGE_EARLY_EXTRA
+        assert_eq!(base_only[0], LOBBY.id);
+        assert_eq!(base_only[1], STAGE_EARLY[0].id);
+        for redone in REDONE_STAGE_TRACKS {
+            assert!(!base_only.contains(&redone.id));
+        }
+
+        for stage_id in StageId::ALL {
+            let early = stage_id.tracks_for(StageTier::Early);
+            let middle = stage_id.tracks_for(StageTier::Middle);
+            let late = stage_id.tracks_for(StageTier::Late);
+            for (tier, pool) in [
+                (StageTier::Early, early),
+                (StageTier::Middle, middle),
+                (StageTier::Late, late),
+            ] {
+                assert!(pool.len() >= 2, "{stage_id:?} {tier:?} needs >=2 tracks");
+                assert!(
+                    REDONE_STAGE_TRACKS.contains(&pool[0]),
+                    "{stage_id:?} {tier:?} flagship"
+                );
+            }
+            assert_ne!(early[0], middle[0], "{stage_id:?} early vs mid escalate");
+            assert_ne!(middle[0], late[0], "{stage_id:?} mid vs late escalate");
+            assert_ne!(early[0], late[0], "{stage_id:?} early vs late escalate");
+        }
+        for original in STAGE_EARLY
             .iter()
-            .chain(STAGE_MIDDLE_EXTRA)
-            .chain(STAGE_LATE_EXTRA)
+            .chain(STAGE_MIDDLE.iter())
+            .chain(STAGE_LATE.iter())
         {
-            assert!(!base_only.contains(&extra.id));
+            assert!(
+                StageId::ALL.iter().any(|stage_id| {
+                    StageTier::ALL
+                        .iter()
+                        .any(|tier| stage_id.tracks_for(*tier).contains(original))
+                }),
+                "original stage track {} preserved in redone pools",
+                original.id,
+            );
         }
     }
 
@@ -1040,15 +1074,29 @@ mod tests {
         );
         assert!(pandora.covers(track_for("Pandora", 1).unwrap().needed_window()));
 
-        let extra = cache_window(STAGE_EARLY_EXTRA[0].id);
+        let exalted = cache_window("FLK0pr3r3XA");
         assert_eq!(
-            extra,
+            exalted,
             CacheWindow {
-                start_ms: 0,
-                end_ms: 297_000 + TRIM_MARGIN_MS,
+                start_ms: 5_800 - TRIM_MARGIN_MS,
+                end_ms: 498_500 + TRIM_MARGIN_MS,
             }
         );
-        assert!(extra.covers(STAGE_EARLY_EXTRA[0].needed_window()));
+        assert!(
+            exalted.covers(StageId::LostElysia.tracks_for(StageTier::Early)[0].needed_window())
+        );
+        assert!(
+            exalted.covers(StageId::LostElysia.tracks_for(StageTier::Middle)[0].needed_window())
+        );
+
+        let razormind = cache_window("_Fl_LJBixfg");
+        assert_eq!(
+            razormind,
+            CacheWindow {
+                start_ms: 86_000 - TRIM_MARGIN_MS,
+                end_ms: 262_000 + TRIM_MARGIN_MS,
+            }
+        );
         assert_eq!(cache_window("unknown0000"), CacheWindow::FULL);
     }
 
@@ -1066,7 +1114,7 @@ mod tests {
         }
         assert_eq!(track_by_id(GILGAMESH_CLIMAX.id), Some(GILGAMESH_CLIMAX));
         for track in non_boss_tracks() {
-            assert_eq!(track_by_id(track.id), Some(track));
+            assert_eq!(track_by_id(track.id).map(|found| found.id), Some(track.id));
         }
     }
 

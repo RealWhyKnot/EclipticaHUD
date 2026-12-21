@@ -45,7 +45,7 @@ struct Library {
     queue: VecDeque<VideoId>,
     compress_queue: VecDeque<VideoId>,
     is_paused: bool,
-    use_more_stage_music: bool,
+    use_redone_stage_music: bool,
     has_pruned: bool,
     next_at: Instant,
     failed_at: HashMap<VideoId, Instant>,
@@ -65,7 +65,7 @@ impl Library {
             queue: VecDeque::new(),
             compress_queue: VecDeque::new(),
             is_paused: true,
-            use_more_stage_music: true,
+            use_redone_stage_music: true,
             has_pruned: false,
             next_at: Instant::now(),
             failed_at: HashMap::new(),
@@ -83,7 +83,7 @@ impl Library {
         match job {
             Job::Need(track) => return self.need(track, audio),
             Job::Warm(track) => return self.warm(track),
-            Job::SetMoreStageMusic(is_enabled) => self.set_more_stage_music(is_enabled),
+            Job::SetRedoneStageMusic(is_enabled) => self.set_redone_stage_music(is_enabled),
             Job::Resume => self.resume(),
             Job::Pause => self.pause(),
             Job::ClearCache => self.clear_cache(status),
@@ -98,11 +98,11 @@ impl Library {
         None
     }
 
-    fn set_more_stage_music(&mut self, is_enabled: bool) {
-        if self.use_more_stage_music == is_enabled {
+    fn set_redone_stage_music(&mut self, is_enabled: bool) {
+        if self.use_redone_stage_music == is_enabled {
             return;
         }
-        self.use_more_stage_music = is_enabled;
+        self.use_redone_stage_music = is_enabled;
         if !self.is_paused {
             self.rebuild_prefetch_queue();
         }
@@ -113,7 +113,7 @@ impl Library {
             return;
         };
         let busy = self.prefetching.as_ref().map(|prefetch| prefetch.0);
-        let order = tracks::prefetch_order_for(self.use_more_stage_music);
+        let order = tracks::prefetch_order_for(self.use_redone_stage_music);
         self.queue = order
             .into_iter()
             .filter(|id| Some(*id) != busy && cached_ready(directory, id).is_none())

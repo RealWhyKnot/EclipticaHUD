@@ -59,11 +59,11 @@ use placement::{
 pub(crate) use store::data_file;
 use store::{
     alpha_from, board_forgotten, board_from, board_key, is_usage_answered, load_board,
-    load_discord, load_log_size, load_main_size, load_more_stage_music, load_music,
-    load_music_volume, load_party, load_party_size, load_skipped, load_sound, load_sound_volume,
+    load_discord, load_log_size, load_main_size, load_music, load_music_volume, load_party,
+    load_party_size, load_redone_stage_music, load_skipped, load_sound, load_sound_volume,
     load_text, load_topmost, load_usage, save_alpha, save_board, save_discord, save_log_size,
-    save_main_size, save_more_stage_music, save_music, save_music_volume, save_party,
-    save_party_size, save_scale, save_skipped, save_sound, save_sound_volume, save_topmost,
+    save_main_size, save_music, save_music_volume, save_party, save_party_size,
+    save_redone_stage_music, save_scale, save_skipped, save_sound, save_sound_volume, save_topmost,
     save_usage, save_window, scale_from, window_from, write_data,
 };
 use window::{
@@ -107,7 +107,7 @@ pub(crate) fn run() {
         app.flags.set(Flag::Sound, load_sound());
         app.set_sound_volume(load_sound_volume());
         app.flags.set(Flag::Topmost, load_topmost());
-        app.set_more_stage_music(load_more_stage_music());
+        app.set_redone_stage_music(load_redone_stage_music());
         app.set_music(load_music());
         app.set_music_volume(load_music_volume());
         app.set_scale(load_text("scale.txt").map_or(1.0, |text| scale_from(&text)));

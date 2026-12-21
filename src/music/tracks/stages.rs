@@ -17,58 +17,12 @@ pub(crate) const STAGE_EARLY: &[Track] = &[
     Track::looped("Okh-AFhiMaY", 134_100, 131_920, 402_600),
 ];
 
-pub(crate) const STAGE_EARLY_EXTRA: &[Track] = &[
-    Track::looped("aGb-6wwDrpc", 250, 250, 297_000),
-    Track::looped("8FlsEBR6GD8", 300, 300, 454_400),
-    Track::looped("iyX_qouAmfE", 1_050, 1_050, 274_000),
-    Track::looped("HaMBmBeNvtM", 2_800, 2_800, 344_600),
-    Track::looped("N8OHSXvneOE", 150, 150, 217_600),
-    Track::looped("WhnuFB6Pg54", 400, 400, 294_000),
-];
-
-pub(crate) const STAGE_EARLY_MORE: &[Track] = &[
-    STAGE_EARLY[0],
-    STAGE_EARLY[1],
-    STAGE_EARLY[2],
-    STAGE_EARLY[3],
-    STAGE_EARLY[4],
-    STAGE_EARLY_EXTRA[0],
-    STAGE_EARLY_EXTRA[1],
-    STAGE_EARLY_EXTRA[2],
-    STAGE_EARLY_EXTRA[3],
-    STAGE_EARLY_EXTRA[4],
-    STAGE_EARLY_EXTRA[5],
-];
-
 pub(crate) const STAGE_MIDDLE: &[Track] = &[
     Track::looped("s_n5FREXbhc", 3_390, 3_390, 179_400),
     Track::looped("lvPTvb5yKeo", 18_800, 16_520, 199_600),
     Track::looped("0OAPf23pw8g", 1_600, 180, 228_000),
     Track::looped("zW3pe375HR0", 9_760, 9_760, 425_400),
     Track::looped("wPbiCNlBVZ0", 640, 640, 310_800),
-];
-
-pub(crate) const STAGE_MIDDLE_EXTRA: &[Track] = &[
-    Track::looped("EGXPAoyP_cg", 250, 250, 470_000),
-    Track::looped("KEqMGuTOB5Q", 150, 150, 344_200),
-    Track::looped("CzTCqW89Pxs", 600, 600, 318_400),
-    Track::looped("AX9pqyjYZBM", 0, 0, 336_400),
-    Track::looped("Rv_a6rlRjZk", 900, 900, 301_500),
-    Track::looped("wanAbsG1o0I", 800, 800, 415_000),
-];
-
-pub(crate) const STAGE_MIDDLE_MORE: &[Track] = &[
-    STAGE_MIDDLE[0],
-    STAGE_MIDDLE[1],
-    STAGE_MIDDLE[2],
-    STAGE_MIDDLE[3],
-    STAGE_MIDDLE[4],
-    STAGE_MIDDLE_EXTRA[0],
-    STAGE_MIDDLE_EXTRA[1],
-    STAGE_MIDDLE_EXTRA[2],
-    STAGE_MIDDLE_EXTRA[3],
-    STAGE_MIDDLE_EXTRA[4],
-    STAGE_MIDDLE_EXTRA[5],
 ];
 
 pub(crate) const STAGE_LATE: &[Track] = &[
@@ -79,43 +33,345 @@ pub(crate) const STAGE_LATE: &[Track] = &[
     Track::looped("AiHXaMT9x7s", 384_430, 377_480, 690_000),
 ];
 
-pub(crate) const STAGE_LATE_EXTRA: &[Track] = &[
-    Track::looped("Nn9trJXUrp0", 2_000, 2_000, 281_000),
-    Track::looped("VTJcLE_VVX8", 1_500, 1_500, 270_000),
-    Track::looped("m5ra-w1xct8", 0, 0, 334_800),
-    Track::looped("OR6olLu61u8", 50, 50, 399_000),
-    Track::looped("AjGb1w88Lr0", 50, 50, 213_800),
-    Track::looped("36bUoh0HMIE", 0, 0, 216_800),
-];
-
-pub(crate) const STAGE_LATE_MORE: &[Track] = &[
-    STAGE_LATE[0],
-    STAGE_LATE[1],
-    STAGE_LATE[2],
-    STAGE_LATE[3],
-    STAGE_LATE[4],
-    STAGE_LATE_EXTRA[0],
-    STAGE_LATE_EXTRA[1],
-    STAGE_LATE_EXTRA[2],
-    STAGE_LATE_EXTRA[3],
-    STAGE_LATE_EXTRA[4],
-    STAGE_LATE_EXTRA[5],
-];
-
 pub(crate) const BRINGER_DESERT: Track = Track::looped("yVXwqsJHHFA", 400, 48_000, 187_000);
 pub(crate) const JIM_ENDING: Track = Track::one_shot("6lCwwTUl2d0", 406_590, 483_760);
 pub(crate) const END_OF_TIME: Track = Track::looped("1Yl9jtK8fc4", 280, 280, 199_600);
 pub(crate) const GILGAMESH_CLIMAX: Track =
     Track::looped("fmuyHQHXlxA", 14_000, 17_000, 288_800).with_entry(3_300, 1_000);
 
+const TRACK_SCATTERED_AND_LOST: Track = Track::looped("0etenwnI1wo", 0, 0, 346_000);
+const TRACK_COPIED_CITY: Track = Track::looped("bwsRRx69mOE", 800, 800, 222_600);
+const TRACK_BIRTH_OF_A_WISH: Track = Track::looped("xDiKoRfelnU", 900, 900, 269_000);
+const TRACK_DEREZZED: Track = Track::looped("m4lkg-vdsgY", 1_100, 1_100, 103_000);
+const TRACK_THE_CYBER_GRIND: Track = Track::looped("e9EqU9y69vU", 100, 100, 295_000);
+const TRACK_AIR: Track = Track::looped("BR9LWCpVnzs", 0, 0, 170_500);
+const TRACK_THE_REBEL_PATH: Track = Track::looped("EegPbRtmzXY", 500, 500, 238_800);
+const TRACK_CYBERS_WORLD: Track = Track::looped("EM8WM9hUFO8", 0, 0, 162_500);
+const TRACK_CONCEPT_OF_LOVE: Track = Track::looped("bN02S54hHI4", 100, 100, 218_500);
+const TRACK_KILLER_QUEEN: Track = Track::looped("XR2QQMfeJbg", 0, 0, 118_800);
+const TRACK_CP_VIOLATION: Track = Track::looped("2ZwDAGPx1fA", 100, 100, 101_800);
+const TRACK_VORTAL_COMBAT: Track = Track::looped("T33aDfHzmpc", 100, 100, 193_500);
+const TRACK_RAZORMIND: Track = Track::looped("_Fl_LJBixfg", 86_000, 86_000, 262_000);
+const TRACK_ADRENALINE_GUITAR: Track = Track::looped("ps6UfOBAJN0", 4_000, 4_000, 101_500);
+const TRACK_LIGHTS_CAMERA_ACTION: Track = Track::looped("PvuYSybooLg", 700, 700, 184_800);
+const TRACK_DUNE_ETERNAL: Track = Track::looped("LApHljz629M", 0, 0, 277_500);
+const TRACK_SANDS_OF_TIDE: Track = Track::looped("57_w7YocZpk", 0, 0, 229_800);
+const TRACK_DANSE_MACABRE: Track = Track::looped("AjGb1w88Lr0", 50, 50, 213_800);
+const TRACK_THE_GRIMM_TROUPE: Track = Track::looped("qmsjvBivRkU", 400, 400, 131_800);
+const TRACK_NIGHTMARE_KING: Track = Track::looped("GGhZsiRCvYc", 0, 0, 163_800);
+const TRACK_DEEP_BLUE: Track = Track::looped("CzTCqW89Pxs", 600, 600, 318_400);
+const TRACK_ANTARCTIC_OSCILLATION: Track = Track::looped("8KmiS1VyUgA", 200, 200, 378_000);
+const TRACK_SCOURGE_OF_THE_UNIVERSE: Track = Track::looped("-Syn1mJVt7U", 100, 100, 454_000);
+const TRACK_THE_EXALTED_EARLY: Track = Track::looped("FLK0pr3r3XA", 5_800, 5_800, 250_000);
+const TRACK_THE_EXALTED_COMBAT: Track = Track::looped("FLK0pr3r3XA", 255_000, 255_000, 498_500);
+const TRACK_THE_UNSEEN_ONES: Track = Track::looped("6NBl9NXBT3g", 200, 200, 253_800);
+const TRACK_RAIN_FORMERLY_PURPLE: Track = Track::looped("EGXPAoyP_cg", 250, 250, 470_000);
+const TRACK_A_LONG_FALL: Track = Track::looped("4W2UVwG55Fs", 3_300, 3_300, 281_500);
+const TRACK_GLORY: Track = Track::looped("kzbbO_lyZ94", 0, 0, 121_500);
+const TRACK_CASTLE_VEIN: Track = Track::looped("AX9pqyjYZBM", 0, 0, 336_400);
+const TRACK_WORLD_LOOKS_RED: Track = Track::looped("OR6olLu61u8", 50, 50, 399_000);
+const TRACK_THE_TRAGIC_PRINCE: Track = Track::looped("hGUJcqxbRLo", 800, 800, 240_500);
+const TRACK_WRETCHED_WEAPONRY: Track = Track::looped("wanAbsG1o0I", 800, 800, 415_000);
+const TRACK_ALTARS_OF_APOSTASY: Track = Track::looped("m5ra-w1xct8", 0, 0, 334_800);
+const TRACK_ONLY_THING_THEY_FEAR: Track = Track::looped("kpnW68Q8ltc", 300, 300, 404_800);
+const TRACK_CONTACT_WITH_YOU: Track = Track::looped("aCu93MKq7ec", 16_000, 16_000, 238_000);
+const TRACK_WAR_WITHOUT_REASON: Track = Track::looped("Elj4zDLqJvw", 0, 0, 405_000);
+
+pub(crate) const REDONE_STAGE_TRACKS: &[Track] = &[
+    TRACK_SCATTERED_AND_LOST,
+    TRACK_COPIED_CITY,
+    TRACK_DEREZZED,
+    TRACK_CYBERS_WORLD,
+    TRACK_CP_VIOLATION,
+    TRACK_LIGHTS_CAMERA_ACTION,
+    TRACK_DUNE_ETERNAL,
+    TRACK_DANSE_MACABRE,
+    TRACK_DEEP_BLUE,
+    TRACK_THE_EXALTED_EARLY,
+    TRACK_RAIN_FORMERLY_PURPLE,
+    TRACK_CASTLE_VEIN,
+    TRACK_THE_TRAGIC_PRINCE,
+    TRACK_WRETCHED_WEAPONRY,
+    TRACK_WORLD_LOOKS_RED,
+    TRACK_AIR,
+    TRACK_CONCEPT_OF_LOVE,
+    TRACK_VORTAL_COMBAT,
+    TRACK_SANDS_OF_TIDE,
+    TRACK_THE_GRIMM_TROUPE,
+    TRACK_ANTARCTIC_OSCILLATION,
+    TRACK_THE_EXALTED_COMBAT,
+    TRACK_A_LONG_FALL,
+    TRACK_CONTACT_WITH_YOU,
+    TRACK_ALTARS_OF_APOSTASY,
+    TRACK_BIRTH_OF_A_WISH,
+    TRACK_THE_CYBER_GRIND,
+    TRACK_THE_REBEL_PATH,
+    TRACK_KILLER_QUEEN,
+    TRACK_RAZORMIND,
+    TRACK_ADRENALINE_GUITAR,
+    TRACK_NIGHTMARE_KING,
+    TRACK_SCOURGE_OF_THE_UNIVERSE,
+    TRACK_THE_UNSEEN_ONES,
+    TRACK_GLORY,
+    TRACK_ONLY_THING_THEY_FEAR,
+    TRACK_WAR_WITHOUT_REASON,
+];
+
+const HALL_EARLY: &[Track] = &[TRACK_SCATTERED_AND_LOST, STAGE_EARLY[4]];
+const HALL_MID: &[Track] = &[TRACK_A_LONG_FALL, STAGE_MIDDLE[4]];
+const HALL_LATE: &[Track] = &[TRACK_GLORY, STAGE_LATE[1]];
+
+const COPIED_EARLY: &[Track] = &[TRACK_COPIED_CITY, STAGE_EARLY[2]];
+const COPIED_MID: &[Track] = &[TRACK_WRETCHED_WEAPONRY, STAGE_MIDDLE[3]];
+const COPIED_LATE: &[Track] = &[TRACK_BIRTH_OF_A_WISH, STAGE_LATE[1]];
+
+const CITADEL_EARLY: &[Track] = &[TRACK_DEREZZED, STAGE_EARLY[3]];
+const CITADEL_MID: &[Track] = &[TRACK_AIR, STAGE_MIDDLE[2]];
+const CITADEL_LATE: &[Track] = &[TRACK_THE_CYBER_GRIND, STAGE_LATE[0]];
+
+const PROTO_EARLY: &[Track] = &[TRACK_DEEP_BLUE, STAGE_EARLY[2]];
+const PROTO_MID: &[Track] = &[TRACK_AIR, STAGE_MIDDLE[2]];
+const PROTO_LATE: &[Track] = &[TRACK_THE_REBEL_PATH, STAGE_LATE[0]];
+
+const HUB_EARLY: &[Track] = &[TRACK_CYBERS_WORLD, STAGE_EARLY[3]];
+const HUB_MID: &[Track] = &[TRACK_CONCEPT_OF_LOVE, STAGE_MIDDLE[4]];
+const HUB_LATE: &[Track] = &[TRACK_KILLER_QUEEN, STAGE_LATE[2]];
+
+const BIGCITY_EARLY: &[Track] = &[TRACK_CP_VIOLATION, STAGE_EARLY[4]];
+const BIGCITY_MID: &[Track] = &[TRACK_VORTAL_COMBAT, STAGE_MIDDLE[3]];
+const BIGCITY_LATE: &[Track] = &[TRACK_RAZORMIND, STAGE_LATE[3]];
+
+const FUNCFLAT_EARLY: &[Track] = &[TRACK_LIGHTS_CAMERA_ACTION, STAGE_EARLY[0]];
+const FUNCFLAT_MID: &[Track] = &[TRACK_VORTAL_COMBAT, STAGE_MIDDLE[1]];
+const FUNCFLAT_LATE: &[Track] = &[TRACK_ADRENALINE_GUITAR, STAGE_LATE[2]];
+
+const CARCON_EARLY: &[Track] = &[TRACK_LIGHTS_CAMERA_ACTION, STAGE_EARLY[3]];
+const CARCON_MID: &[Track] = &[TRACK_CONCEPT_OF_LOVE, STAGE_MIDDLE[4]];
+const CARCON_LATE: &[Track] = &[TRACK_RAZORMIND, STAGE_LATE[2]];
+
+const BALBOA_EARLY: &[Track] = &[TRACK_DUNE_ETERNAL, STAGE_EARLY[0], STAGE_EARLY[1]];
+const BALBOA_MID: &[Track] = &[TRACK_SANDS_OF_TIDE, STAGE_MIDDLE[0]];
+const BALBOA_LATE: &[Track] = &[TRACK_WAR_WITHOUT_REASON, STAGE_LATE[3]];
+
+const HALLOW_EARLY: &[Track] = &[TRACK_DANSE_MACABRE, STAGE_EARLY[4]];
+const HALLOW_MID: &[Track] = &[TRACK_THE_GRIMM_TROUPE, STAGE_MIDDLE[1]];
+const HALLOW_LATE: &[Track] = &[TRACK_NIGHTMARE_KING, STAGE_LATE[4]];
+
+const MINES_EARLY: &[Track] = &[TRACK_DEEP_BLUE, STAGE_EARLY[2]];
+const MINES_MID: &[Track] = &[TRACK_ANTARCTIC_OSCILLATION, STAGE_MIDDLE[2]];
+const MINES_LATE: &[Track] = &[TRACK_SCOURGE_OF_THE_UNIVERSE, STAGE_LATE[1]];
+
+const ELYSIA_EARLY: &[Track] = &[TRACK_THE_EXALTED_EARLY, STAGE_EARLY[2]];
+const ELYSIA_MID: &[Track] = &[TRACK_THE_EXALTED_COMBAT, STAGE_MIDDLE[4]];
+const ELYSIA_LATE: &[Track] = &[TRACK_THE_UNSEEN_ONES, STAGE_LATE[1]];
+
+const HEVEN_EARLY: &[Track] = &[TRACK_RAIN_FORMERLY_PURPLE, STAGE_EARLY[1]];
+const HEVEN_MID: &[Track] = &[TRACK_A_LONG_FALL, STAGE_MIDDLE[4]];
+const HEVEN_LATE: &[Track] = &[TRACK_GLORY, STAGE_LATE[1]];
+
+const CALAMITY_EARLY: &[Track] = &[TRACK_CASTLE_VEIN, STAGE_EARLY[4]];
+const CALAMITY_MID: &[Track] = &[TRACK_WORLD_LOOKS_RED, STAGE_MIDDLE[0]];
+const CALAMITY_LATE: &[Track] = &[TRACK_ALTARS_OF_APOSTASY, STAGE_LATE[4]];
+
+const CALAMITY2_EARLY: &[Track] = &[TRACK_THE_TRAGIC_PRINCE, STAGE_EARLY[4]];
+const CALAMITY2_MID: &[Track] = &[TRACK_CASTLE_VEIN, STAGE_MIDDLE[0]];
+const CALAMITY2_LATE: &[Track] = &[TRACK_ALTARS_OF_APOSTASY, STAGE_LATE[0]];
+
+const ALTAR_EARLY: &[Track] = &[TRACK_WRETCHED_WEAPONRY, STAGE_EARLY[4]];
+const ALTAR_MID: &[Track] = &[TRACK_ALTARS_OF_APOSTASY, STAGE_MIDDLE[0]];
+const ALTAR_LATE: &[Track] = &[TRACK_ONLY_THING_THEY_FEAR, STAGE_LATE[3]];
+
+const GROUNDZERO_EARLY: &[Track] = &[TRACK_WORLD_LOOKS_RED, STAGE_EARLY[0]];
+const GROUNDZERO_MID: &[Track] = &[TRACK_ALTARS_OF_APOSTASY, STAGE_MIDDLE[0]];
+const GROUNDZERO_LATE: &[Track] = &[TRACK_ONLY_THING_THEY_FEAR, STAGE_LATE[3]];
+
+const MOTHERSHIP_EARLY: &[Track] = &[TRACK_AIR, BRINGER_DESERT];
+const MOTHERSHIP_MID: &[Track] = &[TRACK_CONTACT_WITH_YOU, BRINGER_DESERT];
+const MOTHERSHIP_LATE: &[Track] = &[TRACK_WAR_WITHOUT_REASON, BRINGER_DESERT];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum StageTier {
+    Early,
+    Middle,
+    Late,
+}
+
+impl StageTier {
+    pub(crate) const COUNT: usize = 3;
+
+    #[cfg(test)]
+    pub(crate) const ALL: [StageTier; StageTier::COUNT] =
+        [StageTier::Early, StageTier::Middle, StageTier::Late];
+
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            StageTier::Early => 0,
+            StageTier::Middle => 1,
+            StageTier::Late => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum StageId {
+    HallOfBeginnings,
+    CopiedCity,
+    GeometricCitadel,
+    ProtoColony,
+    VrcHub,
+    GmBigCity,
+    GmFuncFlat,
+    GmCarCon,
+    BalboaRuins,
+    Hallow,
+    HalramMines,
+    LostElysia,
+    OuterHeven,
+    CalamityPalace,
+    CalamityPalace2,
+    AltarOfDestruction,
+    GroundZero,
+    BringerMothership,
+}
+
+impl StageId {
+    pub(crate) const COUNT: usize = 18;
+
+    #[cfg(test)]
+    pub(crate) const ALL: [StageId; StageId::COUNT] = [
+        StageId::HallOfBeginnings,
+        StageId::CopiedCity,
+        StageId::GeometricCitadel,
+        StageId::ProtoColony,
+        StageId::VrcHub,
+        StageId::GmBigCity,
+        StageId::GmFuncFlat,
+        StageId::GmCarCon,
+        StageId::BalboaRuins,
+        StageId::Hallow,
+        StageId::HalramMines,
+        StageId::LostElysia,
+        StageId::OuterHeven,
+        StageId::CalamityPalace,
+        StageId::CalamityPalace2,
+        StageId::AltarOfDestruction,
+        StageId::GroundZero,
+        StageId::BringerMothership,
+    ];
+
+    pub(crate) fn from_normalized(normalized: &str) -> Option<StageId> {
+        match normalized {
+            "hallofbeginnings" | "map1" => Some(StageId::HallOfBeginnings),
+            "copiedcity" => Some(StageId::CopiedCity),
+            "geometriccitadel" => Some(StageId::GeometricCitadel),
+            "protocolony" => Some(StageId::ProtoColony),
+            "vrchub" | "vrchathub" => Some(StageId::VrcHub),
+            "gmbigcity" | "gmbigcity2" => Some(StageId::GmBigCity),
+            "gmfuncflat" | "gmfuncflat3" => Some(StageId::GmFuncFlat),
+            "gmcarcon" | "carcon" => Some(StageId::GmCarCon),
+            "balboaruins" => Some(StageId::BalboaRuins),
+            "hallow" => Some(StageId::Hallow),
+            "halrammines" | "crystalmines" => Some(StageId::HalramMines),
+            "lostelysia" => Some(StageId::LostElysia),
+            "outerheven" | "outerheaven" => Some(StageId::OuterHeven),
+            "calamitypalace" => Some(StageId::CalamityPalace),
+            "calamitypalace2" | "calamitypalacev2" | "calpalace" => Some(StageId::CalamityPalace2),
+            "altarofdestruction" | "altardest" => Some(StageId::AltarOfDestruction),
+            "groundzero" => Some(StageId::GroundZero),
+            "bringermothership" => Some(StageId::BringerMothership),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            StageId::HallOfBeginnings => 0,
+            StageId::CopiedCity => 1,
+            StageId::GeometricCitadel => 2,
+            StageId::ProtoColony => 3,
+            StageId::VrcHub => 4,
+            StageId::GmBigCity => 5,
+            StageId::GmFuncFlat => 6,
+            StageId::GmCarCon => 7,
+            StageId::BalboaRuins => 8,
+            StageId::Hallow => 9,
+            StageId::HalramMines => 10,
+            StageId::LostElysia => 11,
+            StageId::OuterHeven => 12,
+            StageId::CalamityPalace => 13,
+            StageId::CalamityPalace2 => 14,
+            StageId::AltarOfDestruction => 15,
+            StageId::GroundZero => 16,
+            StageId::BringerMothership => 17,
+        }
+    }
+
+    pub(crate) const fn tracks_for(self, tier: StageTier) -> &'static [Track] {
+        match (self, tier) {
+            (StageId::HallOfBeginnings, StageTier::Early) => HALL_EARLY,
+            (StageId::HallOfBeginnings, StageTier::Middle) => HALL_MID,
+            (StageId::HallOfBeginnings, StageTier::Late) => HALL_LATE,
+            (StageId::CopiedCity, StageTier::Early) => COPIED_EARLY,
+            (StageId::CopiedCity, StageTier::Middle) => COPIED_MID,
+            (StageId::CopiedCity, StageTier::Late) => COPIED_LATE,
+            (StageId::GeometricCitadel, StageTier::Early) => CITADEL_EARLY,
+            (StageId::GeometricCitadel, StageTier::Middle) => CITADEL_MID,
+            (StageId::GeometricCitadel, StageTier::Late) => CITADEL_LATE,
+            (StageId::ProtoColony, StageTier::Early) => PROTO_EARLY,
+            (StageId::ProtoColony, StageTier::Middle) => PROTO_MID,
+            (StageId::ProtoColony, StageTier::Late) => PROTO_LATE,
+            (StageId::VrcHub, StageTier::Early) => HUB_EARLY,
+            (StageId::VrcHub, StageTier::Middle) => HUB_MID,
+            (StageId::VrcHub, StageTier::Late) => HUB_LATE,
+            (StageId::GmBigCity, StageTier::Early) => BIGCITY_EARLY,
+            (StageId::GmBigCity, StageTier::Middle) => BIGCITY_MID,
+            (StageId::GmBigCity, StageTier::Late) => BIGCITY_LATE,
+            (StageId::GmFuncFlat, StageTier::Early) => FUNCFLAT_EARLY,
+            (StageId::GmFuncFlat, StageTier::Middle) => FUNCFLAT_MID,
+            (StageId::GmFuncFlat, StageTier::Late) => FUNCFLAT_LATE,
+            (StageId::GmCarCon, StageTier::Early) => CARCON_EARLY,
+            (StageId::GmCarCon, StageTier::Middle) => CARCON_MID,
+            (StageId::GmCarCon, StageTier::Late) => CARCON_LATE,
+            (StageId::BalboaRuins, StageTier::Early) => BALBOA_EARLY,
+            (StageId::BalboaRuins, StageTier::Middle) => BALBOA_MID,
+            (StageId::BalboaRuins, StageTier::Late) => BALBOA_LATE,
+            (StageId::Hallow, StageTier::Early) => HALLOW_EARLY,
+            (StageId::Hallow, StageTier::Middle) => HALLOW_MID,
+            (StageId::Hallow, StageTier::Late) => HALLOW_LATE,
+            (StageId::HalramMines, StageTier::Early) => MINES_EARLY,
+            (StageId::HalramMines, StageTier::Middle) => MINES_MID,
+            (StageId::HalramMines, StageTier::Late) => MINES_LATE,
+            (StageId::LostElysia, StageTier::Early) => ELYSIA_EARLY,
+            (StageId::LostElysia, StageTier::Middle) => ELYSIA_MID,
+            (StageId::LostElysia, StageTier::Late) => ELYSIA_LATE,
+            (StageId::OuterHeven, StageTier::Early) => HEVEN_EARLY,
+            (StageId::OuterHeven, StageTier::Middle) => HEVEN_MID,
+            (StageId::OuterHeven, StageTier::Late) => HEVEN_LATE,
+            (StageId::CalamityPalace, StageTier::Early) => CALAMITY_EARLY,
+            (StageId::CalamityPalace, StageTier::Middle) => CALAMITY_MID,
+            (StageId::CalamityPalace, StageTier::Late) => CALAMITY_LATE,
+            (StageId::CalamityPalace2, StageTier::Early) => CALAMITY2_EARLY,
+            (StageId::CalamityPalace2, StageTier::Middle) => CALAMITY2_MID,
+            (StageId::CalamityPalace2, StageTier::Late) => CALAMITY2_LATE,
+            (StageId::AltarOfDestruction, StageTier::Early) => ALTAR_EARLY,
+            (StageId::AltarOfDestruction, StageTier::Middle) => ALTAR_MID,
+            (StageId::AltarOfDestruction, StageTier::Late) => ALTAR_LATE,
+            (StageId::GroundZero, StageTier::Early) => GROUNDZERO_EARLY,
+            (StageId::GroundZero, StageTier::Middle) => GROUNDZERO_MID,
+            (StageId::GroundZero, StageTier::Late) => GROUNDZERO_LATE,
+            (StageId::BringerMothership, StageTier::Early) => MOTHERSHIP_EARLY,
+            (StageId::BringerMothership, StageTier::Middle) => MOTHERSHIP_MID,
+            (StageId::BringerMothership, StageTier::Late) => MOTHERSHIP_LATE,
+        }
+    }
+}
+
 pub(super) fn non_boss_tracks() -> impl Iterator<Item = Track> {
     [LOBBY, BRINGER_DESERT, JIM_ENDING, END_OF_TIME]
         .into_iter()
         .chain(INTERMISSION.iter().copied())
         .chain(STAGE_EARLY.iter().copied())
-        .chain(STAGE_EARLY_EXTRA.iter().copied())
         .chain(STAGE_MIDDLE.iter().copied())
-        .chain(STAGE_MIDDLE_EXTRA.iter().copied())
         .chain(STAGE_LATE.iter().copied())
-        .chain(STAGE_LATE_EXTRA.iter().copied())
+        .chain(REDONE_STAGE_TRACKS.iter().copied())
 }
