@@ -3,11 +3,12 @@ use crate::game::run::{
     BossFight, KillSummary, Run, Split, StageStats, TakenEntry, Tally, TargetEntry, base_name,
 };
 use std::borrow::Cow;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 mod apply;
 mod catchup;
 mod meta;
+mod summons;
 
 pub(crate) use catchup::{MAX_MARKS, Mark, Summary};
 
@@ -151,7 +152,6 @@ impl KeptLines<'_> {
 #[derive(Default)]
 pub(crate) struct GameState {
     bosses: HashSet<String>,
-    enemy_names: HashSet<String>,
     stage_active_owners: HashSet<String>,
     pub mode: Mode,
     pub stage: String,
@@ -198,8 +198,8 @@ pub(crate) struct GameState {
     pub tokens_got: u32,
     last_save: Option<u64>,
     seen: Seen,
-    alive: HashSet<u32>,
-    summon_kinds: HashSet<u32>,
+    alive: HashMap<u32, u32>,
+    summons: summons::Summons,
     pending_spawns: VecDeque<(u32, u32, u64)>,
     held_clear: Option<u64>,
     is_pool_known: bool,

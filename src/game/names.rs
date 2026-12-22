@@ -17,10 +17,11 @@ pub(crate) fn phase_name(progress: f32) -> &'static str {
     }
 }
 
-pub(crate) fn is_player_summon(name: &str) -> bool {
-    name.strip_prefix("Neko").is_some_and(|suffix| {
-        !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
-    })
+pub(crate) fn summon_number(name: &str) -> Option<u32> {
+    name.strip_prefix("Neko")
+        .filter(|suffix| suffix.bytes().all(|byte| byte.is_ascii_digit()))?
+        .parse()
+        .ok()
 }
 
 pub(crate) fn clean_boss_name(raw_name: &str) -> &str {

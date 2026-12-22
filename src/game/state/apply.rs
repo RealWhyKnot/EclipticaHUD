@@ -1,6 +1,6 @@
 use super::{GameState, Mode, SessionOrigin, TOKEN_ALERT_SECS, WorldMetaTiming};
 use crate::game::event::Event;
-use crate::game::names::{clean_boss_name, is_player_summon};
+use crate::game::names::{clean_boss_name, summon_number};
 use crate::game::run::{
     BossFight, FightJoin, KillSummary, RunEnd, StageStats, TakenEntry, base_name, is_final_phase,
     is_next_phase, phase_number, tally,
@@ -82,7 +82,6 @@ impl GameState {
                     self.clear_roster();
                     self.is_spectating = false;
                     self.stage_active_owners.clear();
-                    self.enemy_names.clear();
                 }
                 self.location = Some(location);
             }
@@ -326,7 +325,6 @@ impl GameState {
             self.is_pool_known = std::mem::take(&mut self.seen.has_pool_reset);
             self.stage_roster = self.roster.len();
             self.stage_active_owners.clear();
-            self.enemy_names.clear();
             self.stage_stats = StageStats {
                 name: name.clone(),
                 start_timestamp: timestamp,
@@ -490,14 +488,14 @@ impl GameState {
         self.stage_roster = 0;
         self.fight_roster = 0;
         self.stage_active_owners.clear();
-        self.enemy_names.clear();
     }
 
     fn enemy_spawn(&mut self, timestamp: u64, slot: u32, kind: u32) {
+        self.summons.spawn(timestamp, kind);
+        let is_summon = self.summons.is_summon(kind);
         if self.boss.is_some()
             && slot != 0
-            && !(87..=90).contains(&kind)
-            && !self.summon_kinds.contains(&kind)
+            && !is_summon
             && let Some(fight) = self.open_fight()
         {
             fight.adds_spawned = fight.adds_spawned.saturating_add(1);
@@ -507,10 +505,10 @@ impl GameState {
             return;
         }
         self.pending_spawns.push_back((slot, kind, timestamp));
-        if self.summon_kinds.contains(&kind) {
+        if is_summon {
             return;
         }
-        self.alive.insert(slot);
+        self.alive.insert(slot, kind);
         self.seen.has_enemy = true;
         if let Some(clear) = self.clear_timestamp.take() {
             self.held_clear = Some(clear);
@@ -536,16 +534,13 @@ impl GameState {
     }
 
     fn enemy_name(&mut self, timestamp: u64, name: &str) {
-        if !is_player_summon(name) {
-            self.enemy_names.insert(name.to_string());
-        }
         self.expire_pending(timestamp);
         let Some((slot, kind, _)) = self.pending_spawns.pop_front() else {
             return;
         };
-        if is_player_summon(name) {
-            self.summon_kinds.insert(kind);
-            if self.alive.remove(&slot) && self.alive.is_empty() {
+        if summon_number(name).is_some() {
+            self.summons.name(kind);
+            if self.alive.remove(&slot).is_some() && self.alive.is_empty() {
                 self.clear_timestamp = self.held_clear;
                 self.seen.has_enemy &= self.last_clear.is_some();
             }
@@ -562,7 +557,7 @@ impl GameState {
             }
             return;
         }
-        if self.alive.remove(&slot) && self.alive.is_empty() {
+        if self.alive.remove(&slot).is_some() && self.alive.is_empty() {
             self.clear_timestamp = Some(timestamp);
             self.last_clear = Some(timestamp);
             self.token_clear = Some(timestamp);

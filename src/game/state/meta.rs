@@ -4,7 +4,7 @@ use super::{
     GameState, IntroLock, Mode, PENDING_INTRO_FADE_WINDOW_SECS, SessionOrigin, WorldMetaTiming,
 };
 use crate::game::names::{
-    class_id, clean_boss_name, has_next_phase, midfight_subphase_min_immobile_secs,
+    class_id, clean_boss_name, has_next_phase, midfight_subphase_min_immobile_secs, summon_number,
 };
 use crate::game::run::{Run, RunEnd, TargetEntry};
 use crate::relay::proto::{
@@ -159,10 +159,11 @@ impl GameState {
     }
 
     pub(super) fn ownership(&mut self, timestamp: u64, object: String, player: String) {
-        if object.starts_with("EnemyController")
-            || self.bosses.contains(&object)
-            || self.enemy_names.contains(&object)
-        {
+        if let Some(number) = summon_number(&object) {
+            if self.summons.owned(timestamp, number) {
+                self.drop_summons();
+            }
+        } else {
             self.stage_active_owners.insert(player.clone());
             if self.boss.is_some() {
                 let count = self.stage_active_owners.len();
@@ -238,6 +239,7 @@ impl GameState {
         self.pending_world_meta = None;
         self.world_meta_timing = WorldMetaTiming::Settled;
         self.leave_world(self.last_timestamp);
+        self.summons = super::summons::Summons::default();
         self.has_changed = true;
     }
 
