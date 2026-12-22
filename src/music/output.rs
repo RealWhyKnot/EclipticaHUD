@@ -89,7 +89,7 @@ struct SessionVt {
 
 pub(super) enum Command {
     Want(Cue),
-    FollowUp(Track, Track),
+    FollowUp(Track, Option<Track>),
     Gain(f32),
     Loaded(Track, Arc<Clip>),
     Failed(Track),
@@ -347,12 +347,20 @@ impl Output {
                 if self.mixer.is_active(current)
                     || self.pending.is_some_and(|(track, _)| track == current)
                 {
-                    self.pending_follow_up = Some((current, next));
+                    self.pending_follow_up = next.map(|next_track| (current, next_track));
                     if self.mixer.is_active(current) {
-                        self.mixer
-                            .set_early_finish(current, super::director::POOL_CROSSFADE_MS);
+                        self.mixer.set_early_finish(
+                            current,
+                            if next.is_some() {
+                                super::director::POOL_CROSSFADE_MS
+                            } else {
+                                0
+                            },
+                        );
                     }
-                    let _ = library.send(Job::Warm(next));
+                    if let Some(next_track) = next {
+                        let _ = library.send(Job::Warm(next_track));
+                    }
                 }
             }
             Command::Want(cue) => {
@@ -854,7 +862,7 @@ mod tests {
         output.handle(Command::Loaded(first, long_clip), &library, &status);
         let _ = jobs.try_iter().count();
 
-        output.handle(Command::FollowUp(first, second), &library, &status);
+        output.handle(Command::FollowUp(first, Some(second)), &library, &status);
         assert!(matches!(jobs.try_recv(), Ok(Job::Warm(warm)) if warm == second));
 
         let mut buffer = vec![0i16; 120_000 * CHANNELS];
@@ -870,6 +878,36 @@ mod tests {
         output.handle(Command::Loaded(second, clip()), &library, &status);
         assert_eq!(output.mixer.playing(), Some(second));
         assert!(!output.mixer.is_active(first));
+    }
+
+    #[test]
+    fn follow_up_none_cancels_pending_crossfade_so_track_keeps_looping() {
+        let (library, jobs) = channel();
+        let status = Status::default();
+        let mut output = offline();
+        let first = Track::from("yVXwqsJHHFA");
+        let second = Track::from("BR9LWCpVnzs");
+
+        let long_clip = Arc::new(Clip::new(&vec![2000; 240_000 * CHANNELS]).expect("5s loud clip"));
+        output.handle(
+            want(
+                Some(first),
+                super::super::director::FADE_IN_MS,
+                Some(second),
+            ),
+            &library,
+            &status,
+        );
+        output.handle(Command::Loaded(first, long_clip), &library, &status);
+        let _ = jobs.try_iter().count();
+
+        output.handle(Command::FollowUp(first, None), &library, &status);
+        assert!(output.pending_follow_up.is_none());
+        assert!(jobs.try_recv().is_err());
+
+        let mut buffer = vec![0i16; 180_000 * CHANNELS];
+        assert_eq!(output.mixer.render(&mut buffer), None);
+        assert!(output.mixer.is_active(first));
     }
 
     #[test]

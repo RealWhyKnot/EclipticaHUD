@@ -103,7 +103,7 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
     ),
     (
         "BR9LWCpVnzs",
-        TrackInfo::added_stage("Air", "Daniel Deluxe", "Added mid stage theme"),
+        TrackInfo::added_stage("Air", "Daniel Deluxe", "Added stage theme"),
     ),
     (
         "EegPbRtmzXY",
@@ -274,7 +274,7 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         TrackInfo::added_stage(
             "Altars of Apostasy",
             "Heaven Pierce Her",
-            "Added late stage theme",
+            "Added stage theme",
         ),
     ),
     (

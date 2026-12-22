@@ -203,5 +203,5 @@ fn pick_from_pool(cursor: &mut Option<usize>, pool: &[Track], seed: u64) -> Trac
 pub(crate) enum PoolUpdate {
     None,
     Cue(Cue),
-    FollowUp(Track, Track),
+    FollowUp(Track, Option<Track>),
 }

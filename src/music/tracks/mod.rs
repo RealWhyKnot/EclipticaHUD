@@ -535,15 +535,18 @@ pub(crate) fn prefetch_order() -> Vec<VideoId> {
 
 pub(crate) fn prefetch_order_for(include_redone_stage: bool) -> Vec<VideoId> {
     let mut out: Vec<VideoId> = Vec::new();
-    let opener =
-        include_redone_stage.then_some(StageId::HallOfBeginnings.tracks_for(StageTier::Early)[0]);
+    let opener: &[Track] = if include_redone_stage {
+        StageId::HallOfBeginnings.tracks_for(StageTier::Early)
+    } else {
+        &[]
+    };
     let redone: &[Track] = if include_redone_stage {
         REDONE_STAGE_TRACKS
     } else {
         &[]
     };
     for id in std::iter::once(LOBBY)
-        .chain(opener)
+        .chain(opener.iter().copied())
         .chain(STAGE_EARLY.iter().copied())
         .chain(INTERMISSION.iter().copied())
         .chain(redone.iter().copied())
@@ -1010,11 +1013,10 @@ mod tests {
         let ordered = prefetch_order();
         assert_eq!(ordered.len(), track_ids.len());
         assert_eq!(ordered[0], LOBBY.id);
-        assert_eq!(
-            ordered[1],
-            StageId::HallOfBeginnings.tracks_for(StageTier::Early)[0].id
-        );
-        assert_eq!(ordered[2], STAGE_EARLY[0].id);
+        let hall_early = StageId::HallOfBeginnings.tracks_for(StageTier::Early);
+        assert_eq!(ordered[1], hall_early[0].id);
+        assert_eq!(ordered[2], hall_early[1].id);
+        assert_eq!(ordered[3], STAGE_EARLY[0].id);
         assert_eq!(ordered[2 + STAGE_EARLY.len()], INTERMISSION[0].id);
         let mut sorted_ordered = ordered;
         sorted_ordered.sort_unstable();
@@ -1039,29 +1041,27 @@ mod tests {
                 (StageTier::Middle, middle),
                 (StageTier::Late, late),
             ] {
-                assert!(pool.len() >= 2, "{stage_id:?} {tier:?} needs >=2 tracks");
-                assert!(
-                    REDONE_STAGE_TRACKS.contains(&pool[0]),
-                    "{stage_id:?} {tier:?} flagship"
+                assert!(!pool.is_empty(), "{stage_id:?} {tier:?} needs >=1 track");
+                let unique: std::collections::HashSet<_> = pool.iter().copied().collect();
+                assert_eq!(
+                    unique.len(),
+                    pool.len(),
+                    "{stage_id:?} {tier:?} duplicate tracks"
                 );
             }
             assert_ne!(early[0], middle[0], "{stage_id:?} early vs mid escalate");
             assert_ne!(middle[0], late[0], "{stage_id:?} mid vs late escalate");
             assert_ne!(early[0], late[0], "{stage_id:?} early vs late escalate");
         }
-        for original in STAGE_EARLY
-            .iter()
-            .chain(STAGE_MIDDLE.iter())
-            .chain(STAGE_LATE.iter())
-        {
+        for redone in REDONE_STAGE_TRACKS {
             assert!(
                 StageId::ALL.iter().any(|stage_id| {
                     StageTier::ALL
                         .iter()
-                        .any(|tier| stage_id.tracks_for(*tier).contains(original))
+                        .any(|tier| stage_id.tracks_for(*tier).contains(redone))
                 }),
-                "original stage track {} preserved in redone pools",
-                original.id,
+                "redone stage track {} unused in stage playlists",
+                redone.id,
             );
         }
     }

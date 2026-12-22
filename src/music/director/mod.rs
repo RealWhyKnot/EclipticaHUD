@@ -109,6 +109,7 @@ impl Director {
         }
         let tier = self.stage_tier.unwrap_or(StageTier::Early);
         if is_enabled {
+            let prev_follow_up = self.follow_up;
             let redone_tier = self.stage_phase_tier.unwrap_or(tier);
             let zone = RerollZone::StageCurated(stage_id, redone_tier);
             self.set_reroll_zone(Some(zone));
@@ -116,9 +117,16 @@ impl Director {
             let next = self.cursors.pick_curated(stage_id, redone_tier);
             let follow_up = self.next_pool_follow_up(zone, next);
             self.stage_track = Some(next);
-            self.track = Some(next);
             self.follow_up = follow_up;
             self.warmed = None;
+            if self.track == Some(next) {
+                return if follow_up == prev_follow_up {
+                    PoolUpdate::None
+                } else {
+                    PoolUpdate::FollowUp(next, follow_up)
+                };
+            }
+            self.track = Some(next);
             return PoolUpdate::Cue(Cue {
                 track: Some(next),
                 fade_ms: CROSSFADE_MS,
@@ -127,12 +135,17 @@ impl Director {
             });
         }
         if stage_id == StageId::BringerMothership {
+            let prev_follow_up = self.follow_up;
             self.set_reroll_zone(None);
             self.stage_track = Some(tracks::BRINGER_DESERT);
             self.follow_up = None;
             self.warmed = None;
             if self.track == Some(tracks::BRINGER_DESERT) {
-                return PoolUpdate::None;
+                return if prev_follow_up.is_some() {
+                    PoolUpdate::FollowUp(tracks::BRINGER_DESERT, None)
+                } else {
+                    PoolUpdate::None
+                };
             }
             self.track = Some(tracks::BRINGER_DESERT);
             return PoolUpdate::Cue(Cue::new(tracks::BRINGER_DESERT, CROSSFADE_MS));
@@ -162,10 +175,7 @@ impl Director {
             return PoolUpdate::None;
         }
         self.follow_up = next;
-        match next {
-            Some(next_track) => PoolUpdate::FollowUp(current, next_track),
-            None => PoolUpdate::None,
-        }
+        PoolUpdate::FollowUp(current, next)
     }
 
     fn pick_stage_track(&mut self, scene: &Scene) -> Option<Track> {
@@ -465,7 +475,9 @@ impl Director {
     }
 
     pub(crate) fn can_reroll(&self) -> bool {
-        self.is_enabled && self.track.is_some() && self.reroll_zone.is_some()
+        self.is_enabled
+            && self.track.is_some()
+            && self.reroll_zone.is_some_and(|zone| zone.len() > 1)
     }
 
     pub(crate) fn accept_follow_up(&mut self, started_id: &str) -> Option<(Track, Track)> {
@@ -1055,15 +1067,21 @@ mod tests {
                         "ECLIPTICA - now in stage: {stage_raw} on phase: {phase} as class: Blade"
                     ))
                     .expect(stage_raw);
+                let pool = expected_stage.tracks_for(tier);
                 assert_eq!(
                     cue.track,
-                    Some(expected_stage.tracks_for(tier)[0]),
+                    Some(pool[0]),
                     "{stage_raw} {tier:?} should cue flagship"
                 );
                 assert_eq!(
                     cue.follow_up,
-                    Some(expected_stage.tracks_for(tier)[1]),
-                    "{stage_raw} {tier:?} should queue paired track"
+                    pool.get(1).copied(),
+                    "{stage_raw} {tier:?} follow_up should match slot count"
+                );
+                assert_eq!(
+                    feed.director.can_reroll(),
+                    pool.len() > 1,
+                    "{stage_raw} {tier:?} reroll availability should match slot count"
                 );
             }
         }
@@ -1400,6 +1418,12 @@ mod tests {
             feed.cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.1 as class: Blade")
                 .is_some()
         );
+        assert!(!feed.director.can_reroll());
+
+        assert!(
+            feed.cue("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.5 as class: Blade")
+                .is_some()
+        );
         assert!(feed.director.can_reroll());
 
         assert!(
@@ -1480,18 +1504,18 @@ mod tests {
             seen_intermission.iter().copied().collect();
         assert_eq!(unique_intermission.len(), tracks::INTERMISSION.len());
 
-        let copied_pool = StageId::CopiedCity.tracks_for(StageTier::Middle);
+        let citadel_pool = StageId::GeometricCitadel.tracks_for(StageTier::Middle);
         let first_stage = feed
-            .cue("ECLIPTICA - now in stage: Stage_CopiedCity on phase: 0.4 as class: Blade")
+            .cue("ECLIPTICA - now in stage: Stage_GeometricCitadel on phase: 0.4 as class: Blade")
             .expect("stage starts")
             .track
-            .expect("copied city flagship");
-        assert_eq!(first_stage, copied_pool[0]);
+            .expect("citadel flagship");
+        assert_eq!(first_stage, citadel_pool[0]);
         let second_cue = feed.director.reroll().expect("stage rerolls");
         assert_eq!(second_cue.fade_ms, CROSSFADE_MS);
-        let second_stage = second_cue.track.expect("paired original track");
-        assert_eq!(second_stage, copied_pool[1]);
-        assert_eq!(second_cue.follow_up, Some(copied_pool[0]));
+        let second_stage = second_cue.track.expect("paired stage track");
+        assert_eq!(second_stage, citadel_pool[1]);
+        assert_eq!(second_cue.follow_up, Some(citadel_pool[0]));
         assert_eq!(feed.director.active_track(), Some(second_stage));
         assert_eq!(feed.tick(true), None);
 
@@ -1501,7 +1525,16 @@ mod tests {
             .expect("wraps back to flagship")
             .track
             .expect("flagship again");
-        assert_eq!(wrapped, copied_pool[0]);
+        assert_eq!(wrapped, citadel_pool[0]);
+
+        let copied_pool = StageId::CopiedCity.tracks_for(StageTier::Middle);
+        let copied_cue = feed
+            .cue("ECLIPTICA - now in stage: Stage_CopiedCity on phase: 0.4 as class: Blade")
+            .expect("single-track stage starts");
+        assert_eq!(copied_cue.track, Some(copied_pool[0]));
+        assert_eq!(copied_cue.follow_up, None);
+        assert!(!feed.director.can_reroll());
+        assert_eq!(feed.director.reroll(), None);
 
         let switched = match feed.director.set_redone_stage_music(false) {
             PoolUpdate::Cue(cue) => cue.track.expect("fallback base track"),
@@ -1542,25 +1575,52 @@ mod tests {
     fn bringer_mothership_uses_curated_pool_when_redone_and_desert_when_original() {
         let mut feed = Feed::new();
         assert_eq!(feed.tick(true), Some(play(tracks::LOBBY, FADE_IN_MS)));
+
+        let early_pool = StageId::BringerMothership.tracks_for(StageTier::Early);
+        let early_cue = feed
+            .cue("ECLIPTICA - now in stage: Stage_BringerMothership on phase: 0.1 as class: Blade")
+            .expect("mothership early starts");
+        assert_eq!(early_cue.track, Some(tracks::BRINGER_DESERT));
+        assert_eq!(early_cue.follow_up, Some(early_pool[1]));
+        assert!(feed.director.can_reroll());
+
+        let PoolUpdate::FollowUp(kept, cleared) = feed.director.set_redone_stage_music(false)
+        else {
+            panic!("turning off redone on mothership early should keep desert and clear follow-up");
+        };
+        assert_eq!(kept, tracks::BRINGER_DESERT);
+        assert_eq!(cleared, None);
+        assert!(!feed.director.can_reroll());
+
+        let PoolUpdate::FollowUp(kept_on, restored) = feed.director.set_redone_stage_music(true)
+        else {
+            panic!(
+                "turning on redone on mothership early should keep desert and restore follow-up"
+            );
+        };
+        assert_eq!(kept_on, tracks::BRINGER_DESERT);
+        assert_eq!(restored, Some(early_pool[1]));
+        assert!(feed.director.can_reroll());
+
         let mothership_pool = StageId::BringerMothership.tracks_for(StageTier::Late);
         let cue = feed
             .cue("ECLIPTICA - now in stage: Stage_BringerMothership on phase: 0.9 as class: Blade")
-            .expect("mothership starts");
+            .expect("mothership late starts");
         assert_eq!(cue.track, Some(mothership_pool[0]));
-        assert_eq!(cue.follow_up, Some(tracks::BRINGER_DESERT));
-        assert!(feed.director.can_reroll());
+        assert_eq!(cue.follow_up, None);
+        assert!(!feed.director.can_reroll());
 
         let PoolUpdate::Cue(switched) = feed.director.set_redone_stage_music(false) else {
-            panic!("turning off redone stage music on mothership should switch to desert");
+            panic!("turning off redone stage music on mothership late should switch to desert");
         };
         assert_eq!(switched.track, Some(tracks::BRINGER_DESERT));
         assert!(!feed.director.can_reroll());
 
         let PoolUpdate::Cue(switched_on) = feed.director.set_redone_stage_music(true) else {
-            panic!("turning on redone stage music on mothership should cue mothership track");
+            panic!("turning on redone stage music on mothership late should cue mothership track");
         };
         assert_eq!(switched_on.track, Some(mothership_pool[0]));
-        assert!(feed.director.can_reroll());
+        assert!(!feed.director.can_reroll());
 
         assert_eq!(
             feed.cue("ECLIPTICA - now in stage: Stage_Bringer on phase: 0.9 as class: Blade"),

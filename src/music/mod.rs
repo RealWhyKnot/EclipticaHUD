@@ -207,7 +207,7 @@ impl Player {
         if let Some(cue) = cue {
             let _ = audio.send(Command::Want(cue));
         } else if let Some((current, next)) = follow_up_command {
-            let _ = audio.send(Command::FollowUp(current, next));
+            let _ = audio.send(Command::FollowUp(current, Some(next)));
         }
     }
 
@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(player.status.follow_up_track_id(), None);
         assert!(matches!(
             audio_rx.try_recv(),
-            Ok(Command::FollowUp(current, after)) if current == next_in_pool && after != next_in_pool
+            Ok(Command::FollowUp(current, Some(after))) if current == next_in_pool && after != next_in_pool
         ));
     }
 
@@ -631,6 +631,31 @@ mod tests {
         assert_eq!(
             player.active_track(),
             Some(tracks::StageId::HallOfBeginnings.tracks_for(tracks::StageTier::Early)[0])
+        );
+        player.set_redone_stage_music(false);
+        let kept = player.active_track().expect("original hall track kept");
+        assert!(tracks::STAGE_EARLY.contains(&kept));
+        assert!(matches!(
+            audio_rx.try_recv(),
+            Ok(Command::FollowUp(current, Some(next)))
+                if current == kept && tracks::STAGE_EARLY.contains(&next) && next != kept
+        ));
+        assert!(matches!(
+            library_rx.try_recv(),
+            Ok(Job::SetRedoneStageMusic(false))
+        ));
+
+        player.set_redone_stage_music(true);
+        let _ = library_rx.try_iter().count();
+        let _ = audio_rx.try_iter().count();
+        stage_state.feed(
+            "2026.11.30 18:01:00 Debug      -  ECLIPTICA - now in stage: Stage_CopiedCity on phase: 0.1 as class: Blade",
+        );
+        player.drive(&Scene::of(&stage_state, true), DEFAULT_VOLUME);
+        let _ = audio_rx.try_iter().count();
+        assert_eq!(
+            player.active_track(),
+            Some(tracks::StageId::CopiedCity.tracks_for(tracks::StageTier::Early)[0])
         );
         player.set_redone_stage_music(false);
         let active = player.active_track().expect("base track");
