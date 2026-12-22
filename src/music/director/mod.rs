@@ -1819,7 +1819,7 @@ mod tests {
                 false,
                 "ERNASlicer",
                 1,
-                25_700u64,
+                29_700u64,
             ),
             (
                 "ECLIPTICA - now fighting boss: YukiPhase2(Clone) on phase: 0.62",

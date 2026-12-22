@@ -19,7 +19,7 @@ const INTRO_DURATIONS_MS: &[(&str, u32)] = &[
     ("CorusPhase2", 11_000),
     ("DarkMouth", 10_000),
     ("DoctorBeefcake", 24_000),
-    ("ERNASlicer", 30_000),
+    ("ERNASlicer", 34_000),
     ("FlyLord", 17_000),
     ("Gilgamesh", 114_000),
     ("GilgameshPhase2", 51_000),
@@ -116,7 +116,7 @@ mod tests {
         );
         assert_eq!(intro_duration_ms("Amaziah"), Some(9_000));
         assert_eq!(intro_duration_ms("DoctorBeefcake(Clone)"), Some(24_000));
-        assert_eq!(intro_duration_ms("ERNASlicer(Clone)"), Some(30_000));
+        assert_eq!(intro_duration_ms("ERNASlicer(Clone)"), Some(34_000));
         assert_eq!(intro_duration_ms("  Gilgamesh(Clone)  "), Some(114_000));
         assert_eq!(intro_duration_ms("GilgameshPhase3(Clone)"), Some(55_000));
         assert_eq!(intro_duration_ms("JimBringer(Clone)"), Some(220_000));
