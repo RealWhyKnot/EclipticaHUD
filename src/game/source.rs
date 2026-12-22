@@ -58,6 +58,7 @@ pub(crate) fn pretty_attack(attack: &str) -> String {
     let text = text
         .strip_prefix("attack_")
         .or_else(|| text.strip_prefix("atk_"))
+        .or_else(|| text.strip_prefix("proj_"))
         .unwrap_or(text);
     let text = text.strip_suffix("_VFX").unwrap_or(text);
     let text = text.strip_suffix("Hitbox").unwrap_or(text);
@@ -84,6 +85,7 @@ fn attacker_name(who: &str) -> String {
         return match key {
             "VirtueBeam" => "Black Virtue".to_string(),
             "GravetenderOrb" => "Gravetender Orb".to_string(),
+            "M41DPillar" => "M-41-D Pillar".to_string(),
             other => words(other),
         };
     }
@@ -166,7 +168,11 @@ mod tests {
         assert_eq!(describe("(O-One) atk_dashSlash"), "O-One|Dash Slash");
         assert_eq!(describe("(Gilgamesh) airNuke"), "Gilgamesh|Air Nuke");
         assert_eq!(describe("(Gilgamesh) LegDrop2"), "Gilgamesh|Leg Drop 2");
-        assert_eq!(describe("proj_fireball"), "enemy|Proj Fireball");
+        assert_eq!(describe("proj_fireball"), "enemy|Fireball");
+        assert_eq!(
+            describe("([Missing Key \"e_M41DPillar\"]) damage2"),
+            "M-41-D Pillar|Damage 2"
+        );
         assert_eq!(describe("(Pandora) JetPierce"), "Pandora|Jet Pierce");
         assert_eq!(describe("(Zaveah) atk_PileRange"), "Zaveah|Pile Range");
         assert_eq!(describe("(Zaveah) atk_Crush"), "Zaveah|Crush");
