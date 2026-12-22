@@ -360,18 +360,38 @@ pub(crate) fn is_fresh(utc: u64, now: u64) -> bool {
     utc + FRESH >= now
 }
 
+fn live_stage(lines: &[(u64, String)], now: u64) -> usize {
+    let mut from = lines.len();
+    for (index, (utc, message)) in lines.iter().enumerate() {
+        match parse_message(message) {
+            Some(Event::Stage { .. }) => from = index,
+            Some(Event::Intermission | Event::Lobby | Event::RoomLeft) => from = lines.len(),
+            Some(Event::BossFight { .. }) if !is_fresh(*utc, now) => from = lines.len(),
+            _ => {}
+        }
+    }
+    from
+}
+
+pub(crate) fn sendable(mut lines: Vec<(u64, String)>, now: u64) -> Vec<(u64, String)> {
+    let mut current = lines.split_off(live_stage(&lines, now));
+    lines.retain(|(utc, _)| is_fresh(*utc, now));
+    lines.append(&mut current);
+    lines
+}
+
 pub(crate) fn feed(kept: &[(u64, String)], header: impl FnOnce() -> Header) {
     if !IS_ENABLED.load(Ordering::Relaxed) {
         return;
     }
     let now_ms = unix_ms();
     let now = now_ms / 1000;
-    let lines: Vec<(u64, String)> = kept
+    let lines = kept
         .iter()
         .filter(|(_, message)| is_streamed(message))
         .map(|(timestamp, message)| (crate::usage::utc_unix(*timestamp), clean(message)))
-        .filter(|(utc, _)| is_fresh(*utc, now))
         .collect();
+    let lines = sendable(lines, now);
     let key = KEY
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
