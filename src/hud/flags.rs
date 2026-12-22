@@ -17,6 +17,7 @@ pub(crate) enum Flag {
     Primed,
     WasDead,
     PromptOpen,
+    PromptDue,
     Tracking,
     LogOk,
     LogOpen,
@@ -68,6 +69,7 @@ impl Flags {
             Flag::MusicMuted => 1 << 27,
             Flag::MusicLoading => 1 << 28,
             Flag::RedoneStageMusic => 1 << 29,
+            Flag::PromptDue => 1 << 30,
         }
     }
 

@@ -32,6 +32,8 @@ pub(crate) const FLAG_SPECTATING: u8 = 0x08;
 pub(crate) const BOSS_END_FLAGS: u8 = FLAG_HAS_BOSS_TOTALS | FLAG_IS_LOST;
 pub(crate) const RUN: u8 = 0x07;
 pub(crate) const RUNS: u8 = 0x08;
+pub(crate) const RELEASE: u8 = 0x0B;
+pub(crate) const MAX_TAG_LEN: usize = 32;
 pub(crate) const RUN_VERSION: u8 = 1;
 pub(crate) const MAX_NAME: usize = 64;
 pub(crate) const MAX_RUN_LEN: usize = 7 + MAX_MARKS * (10 + MAX_NAME);
@@ -279,6 +281,7 @@ pub(crate) enum Message {
         held: u32,
         payload: Vec<u8>,
     },
+    Release(String),
 }
 
 impl Message {
@@ -312,6 +315,7 @@ impl Message {
             Message::End => vec![END],
             Message::Run(payload) => [&[RUN][..], payload].concat(),
             Message::Runs { held, payload } => [&[RUNS][..], &held.to_le_bytes(), payload].concat(),
+            Message::Release(tag) => [&[RELEASE][..], tag.as_bytes()].concat(),
             Message::Snapshot(entries) => {
                 if entries.iter().any(|(_, totals)| totals.has_v3_fields()) {
                     let mut out = Vec::with_capacity(1 + SNAPSHOT3_ENTRY * entries.len());
@@ -359,6 +363,12 @@ impl Message {
                         payload: payload.to_vec(),
                     }
                 })
+            }
+            RELEASE
+                if (1..=MAX_TAG_LEN).contains(&rest.len())
+                    && rest.iter().all(u8::is_ascii_graphic) =>
+            {
+                String::from_utf8(rest.to_vec()).ok().map(Message::Release)
             }
             DAMAGE if bytes.len() == DAMAGE_LEN => Totals::read(rest).map(Message::Damage),
             DAMAGE2 if bytes.len() == DAMAGE2_LEN => {

@@ -326,6 +326,7 @@ impl App {
     }
 
     pub(crate) fn skip_update(&mut self) -> Option<String> {
+        self.flags.set(Flag::PromptDue, false);
         self.flags.set(Flag::PromptOpen, false);
         let tag = crate::update::skip();
         self.badge = crate::update::badge();
@@ -512,6 +513,7 @@ impl App {
             Hit::WindowDown => self.step_window(false),
             Hit::WindowUp => self.step_window(true),
             Hit::Update => {
+                self.flags.set(Flag::PromptDue, false);
                 self.flags.set(Flag::PromptOpen, true);
                 true
             }

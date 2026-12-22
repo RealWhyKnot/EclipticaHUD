@@ -1,5 +1,5 @@
 use crate::relay::Url;
-use crate::relay::client::{Handle, open_session, send_http, status};
+use crate::relay::transport::{Handle, open_session, send_http, status};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};

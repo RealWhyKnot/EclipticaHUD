@@ -18,6 +18,8 @@ const HASH_TIMEOUT: Duration = Duration::from_secs(60);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(615);
 const POLL_STEP: Duration = Duration::from_millis(25);
 
+type Version = [u64; 4];
+
 pub(crate) struct UpdateInfo {
     pub tag: String,
     url: String,
@@ -33,6 +35,8 @@ enum Status {
 }
 
 static STATUS: Mutex<Status> = Mutex::new(Status::Idle);
+static SKIPPED: Mutex<Option<String>> = Mutex::new(None);
+static ANNOUNCED: Mutex<Option<Version>> = Mutex::new(None);
 
 #[derive(Clone, PartialEq, Default)]
 pub(crate) enum Badge {
@@ -43,10 +47,14 @@ pub(crate) enum Badge {
     Failed(String),
 }
 
-fn status() -> std::sync::MutexGuard<'static, Status> {
-    STATUS
+fn lock<Value>(mutex: &Mutex<Value>) -> std::sync::MutexGuard<'_, Value> {
+    mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn status() -> std::sync::MutexGuard<'static, Status> {
+    lock(&STATUS)
 }
 
 pub(crate) fn badge() -> Badge {
@@ -72,14 +80,59 @@ pub(crate) fn spawn_check(skipped: Option<String>) {
     if parse_version(VERSION).is_none() {
         return;
     }
-    std::thread::spawn(move || {
-        let found = retry(&CHECK_RETRY_SECS, std::thread::sleep, check)
-            .ok()
-            .flatten();
-        if let Some(info) = found.filter(|candidate| Some(&candidate.tag) != skipped.as_ref()) {
-            *status() = Status::Available(info);
-        }
+    *lock(&SKIPPED) = skipped;
+    spawn_lookup(check);
+}
+
+pub(crate) fn announce(tag: &str) {
+    let (Some(own), Some(announced)) = (parse_version(VERSION), parse_version(tag)) else {
+        return;
+    };
+    let mut known = lock(&ANNOUNCED);
+    if !is_news(announced, own, *known) {
+        return;
+    }
+    *known = Some(announced);
+    drop(known);
+    spawn_lookup(move || {
+        check()?
+            .filter(|info| parse_version(&info.tag) >= Some(announced))
+            .map(Some)
+            .ok_or(())
     });
+}
+
+fn is_news(announced: Version, own: Version, known: Option<Version>) -> bool {
+    announced > own && known.is_none_or(|version| announced > version)
+}
+
+fn spawn_lookup(lookup: impl FnMut() -> Result<Option<UpdateInfo>, ()> + Send + 'static) {
+    let _ = std::thread::Builder::new()
+        .name("update".into())
+        .spawn(move || {
+            let Ok(Some(info)) = retry(&CHECK_RETRY_SECS, std::thread::sleep, lookup) else {
+                return;
+            };
+            let mut known = lock(&ANNOUNCED);
+            *known = (*known).max(parse_version(&info.tag));
+            drop(known);
+            if lock(&SKIPPED).as_ref() != Some(&info.tag) {
+                offer(&mut status(), info);
+            }
+        });
+}
+
+fn offer(current: &mut Status, info: UpdateInfo) {
+    let is_open = match current {
+        Status::Idle => true,
+        Status::Available(known) | Status::Failed(known) => {
+            parse_version(&info.tag) > parse_version(&known.tag)
+        }
+        Status::Installing(_) | Status::Restart(_) => false,
+    };
+    if is_open {
+        *current = Status::Available(info);
+    }
 }
 
 pub(crate) fn spawn_install() {
@@ -108,7 +161,10 @@ pub(crate) fn spawn_install() {
 pub(crate) fn skip() -> Option<String> {
     let mut current = status();
     match std::mem::replace(&mut *current, Status::Idle) {
-        Status::Available(info) | Status::Failed(info) => Some(info.tag),
+        Status::Available(info) | Status::Failed(info) => {
+            *lock(&SKIPPED) = Some(info.tag.clone());
+            Some(info.tag)
+        }
         other => {
             *current = other;
             None
@@ -279,7 +335,7 @@ fn sha256(path: &Path) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
-fn parse_version(text: &str) -> Option<[u64; 4]> {
+fn parse_version(text: &str) -> Option<Version> {
     let text = text.trim_start_matches(['v', 'V']);
     let text = text.split('-').next()?;
     let mut parts = text.split('.').map(|part| part.parse().ok());
@@ -380,6 +436,68 @@ mod tests {
         assert_eq!(parse_version("v1.2.3"), None);
         assert_eq!(parse_version("v1.2.3.4.5"), None);
         assert!(parse_version("v2026.9.9.0").unwrap() > parse_version("v2026.9.8.11").unwrap());
+    }
+
+    #[test]
+    fn an_announcement_is_news_once_and_only_when_newer() {
+        let own = [2026, 12, 22, 0];
+        assert!(is_news([2026, 12, 22, 1], own, None));
+        assert!(!is_news(own, own, None));
+        assert!(!is_news([2026, 12, 21, 9], own, None));
+        assert!(!is_news([2026, 12, 23, 0], own, Some([2026, 12, 23, 0])));
+        assert!(!is_news([2026, 12, 23, 0], own, Some([2026, 12, 24, 0])));
+        assert!(is_news([2026, 12, 23, 1], own, Some([2026, 12, 23, 0])));
+    }
+
+    #[test]
+    fn an_offer_never_disturbs_an_install_or_goes_backwards() {
+        let info = |tag: &str| UpdateInfo {
+            tag: tag.to_string(),
+            url: String::new(),
+            digest: String::new(),
+        };
+        let shown = |status: &Status| match status {
+            Status::Idle => "idle".to_string(),
+            Status::Available(info) => format!("ready {}", info.tag),
+            Status::Failed(info) => format!("failed {}", info.tag),
+            Status::Installing(tag) | Status::Restart(tag) => format!("busy {tag}"),
+        };
+        for (mut before, tag, after) in [
+            (Status::Idle, "v2026.12.22.1", "ready v2026.12.22.1"),
+            (
+                Status::Available(info("v2026.12.22.1")),
+                "v2026.12.22.10",
+                "ready v2026.12.22.10",
+            ),
+            (
+                Status::Available(info("v2026.12.22.1")),
+                "v2026.12.22.0",
+                "ready v2026.12.22.1",
+            ),
+            (
+                Status::Failed(info("v2026.12.22.1")),
+                "v2026.12.22.1",
+                "failed v2026.12.22.1",
+            ),
+            (
+                Status::Failed(info("v2026.12.22.1")),
+                "v2026.12.22.2",
+                "ready v2026.12.22.2",
+            ),
+            (
+                Status::Installing("v2026.12.22.1".into()),
+                "v2026.12.22.2",
+                "busy v2026.12.22.1",
+            ),
+            (
+                Status::Restart("v2026.12.22.1".into()),
+                "v2026.12.22.2",
+                "busy v2026.12.22.1",
+            ),
+        ] {
+            offer(&mut before, info(tag));
+            assert_eq!(shown(&before), after);
+        }
     }
 
     #[test]

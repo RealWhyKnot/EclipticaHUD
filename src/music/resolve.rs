@@ -1,7 +1,7 @@
 use super::fetch::Cancel;
 use super::pipe::Pipe;
 use super::tracks::VideoId;
-use crate::relay::client::{Connection, GOING_AWAY, NORMAL, WebSocket};
+use crate::relay::transport::{Connection, GOING_AWAY, NORMAL, WebSocket};
 use crate::relay::{Url, random};
 use crate::update::json_str;
 use std::io::{BufRead, BufReader, Read, Write};

@@ -487,15 +487,24 @@ impl App {
     }
 
     pub(crate) fn poll_badge(&mut self) -> bool {
-        let badge = update::badge();
+        self.show_badge(update::badge())
+    }
+
+    pub(crate) fn show_badge(&mut self, badge: update::Badge) -> bool {
         let has_badge_changed = badge != self.badge;
         if has_badge_changed {
             if matches!(badge, update::Badge::Ready(_)) && self.badge == update::Badge::None {
-                self.flags.set(Flag::PromptOpen, true);
+                self.flags.set(Flag::PromptDue, true);
             }
             self.badge = badge;
         }
-        has_badge_changed
+        let is_due = self.flags.has(Flag::PromptDue)
+            && self.game_state.mode != crate::game::state::Mode::Stage;
+        if is_due {
+            self.flags.set(Flag::PromptDue, false);
+            self.flags.set(Flag::PromptOpen, true);
+        }
+        has_badge_changed || is_due
     }
 
     fn animate(&mut self, environment: Environment, now: u64) -> bool {

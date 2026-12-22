@@ -1,8 +1,9 @@
-pub(crate) mod client;
+mod client;
 mod key;
 pub(crate) mod party;
 pub(crate) mod proto;
 pub(crate) mod sha256;
+pub(crate) mod transport;
 
 pub(crate) use key::write_atomic;
 
@@ -504,18 +505,25 @@ pub(crate) fn usage_url(relay: &str) -> Option<Url> {
 }
 
 pub(crate) fn post_usage(body: &[u8]) -> Option<u32> {
-    client::post(&usage_url(relay_url())?, body)
+    posted(&transport::post(&usage_url(relay_url())?, body)?)
 }
 
 pub(crate) fn post_board(body: &[u8]) -> Option<u32> {
     let url = usage_url(relay_url())?;
-    client::post(
+    posted(&transport::post(
         &Url {
             path: "/board".to_string(),
             ..url
         },
         body,
-    )
+    )?)
+}
+
+fn posted(answer: &transport::Posted) -> Option<u32> {
+    if let Some(tag) = &answer.release {
+        crate::update::announce(tag);
+    }
+    answer.status
 }
 
 pub(crate) fn random() -> u64 {
