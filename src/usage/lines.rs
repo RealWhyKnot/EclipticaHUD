@@ -71,6 +71,7 @@ fn fields(event: &Event, scrub: &mut Scrub) -> Option<(&'static str, String)> {
         Event::RoomJoin(location) => return Some(("world", world(location, &scrub.salt)?)),
         Event::SessionSave(id) => scrub.clean(id),
         Event::MusicFade(channel) => channel.to_string(),
+        Event::Immobile(is_immobile) => u8::from(*is_immobile).to_string(),
         Event::WorldLine(text) => scrub.clean(text),
         Event::PlayerJoined { name, .. } => return Some(("player_join", scrub.who(name))),
         Event::PlayerLeft { name, .. } => return Some(("player_left", scrub.who(name))),
@@ -88,7 +89,7 @@ fn fields(event: &Event, scrub: &mut Scrub) -> Option<(&'static str, String)> {
         | Event::RoomLeft
         | Event::PlayerDead
         | Event::Spectator => String::new(),
-        Event::EnemyRetire(_) | Event::SelfName { .. } | Event::Immobile(_) => return None,
+        Event::EnemyRetire(_) | Event::SelfName { .. } => return None,
     };
     Some((event.label(), out))
 }

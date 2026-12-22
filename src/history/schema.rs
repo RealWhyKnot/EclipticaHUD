@@ -75,6 +75,11 @@ UPDATE usage_cursor
     WHERE name = '';
 ";
 
+pub(super) const TO_VERSION_5: &str = "
+UPDATE logs SET skew = NULL;
+PRAGMA user_version = 5;
+";
+
 pub(super) const REOPENED: &str = "
 UPDATE logs SET skew = NULL;
 INSERT INTO party_saves (at)

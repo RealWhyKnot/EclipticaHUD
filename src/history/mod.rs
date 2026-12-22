@@ -8,7 +8,7 @@ mod usage;
 
 mod schema;
 
-use schema::{REOPENED, SCHEMA, TO_VERSION_2, TO_VERSION_3, TO_VERSION_4_COLUMNS};
+use schema::{REOPENED, SCHEMA, TO_VERSION_2, TO_VERSION_3, TO_VERSION_4_COLUMNS, TO_VERSION_5};
 
 const BUSY_WAIT: Duration = Duration::from_secs(2);
 
@@ -138,9 +138,14 @@ impl History {
         if version < 4 {
             migrate_v4(&database).ok()?;
         }
+        if version < 5 || marked < 5 {
+            database
+                .execute_batch(&format!("BEGIN; {TO_VERSION_5} COMMIT;"))
+                .ok()?;
+        }
         database
             .execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '4')",
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '5')",
                 [],
             )
             .ok()?;

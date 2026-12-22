@@ -17,6 +17,7 @@ The HUD asks once whether you want to share fight data, and it stays off unless 
 With it on, the HUD sends the Ecliptica lines it reads from your log about every ten minutes, to help improve the HUD. That includes:
 
 - boss and enemy names, stages, the damage you dealt and took and what hit you
+- when the game locks your movement, like in boss cutscenes, and which enemy your homing shots follow
 - the player count, how many players were in the stage when it started, spectator status, the world ID, world version and Ecliptica version, the random per-run game session ID used to group teammates in the same run, the instance number and the HUD version
 - the run, fight and stage totals the HUD works out from those lines
 - saved shared fights, as numbers with no names attached

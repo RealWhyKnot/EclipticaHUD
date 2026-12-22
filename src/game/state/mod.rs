@@ -490,7 +490,8 @@ impl GameState {
         self.expire_pending(timestamp);
         self.poll_token_alert(timestamp);
         let event = parse_message(message);
-        let mut is_kept = event.is_some() && !matches!(event, Some(Event::Immobile(_)));
+        let mut is_kept = event.is_some()
+            && (self.is_in_ecliptica() || !matches!(event, Some(Event::Immobile(_))));
         if !matches!(event, Some(Event::PlayerDead | Event::Immobile(_)))
             && self.alive_since.is_none()
             && self.last_death.is_some_and(|death| timestamp > death)

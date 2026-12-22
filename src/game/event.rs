@@ -86,6 +86,7 @@ const WORLD_PREFIXES: &[&str] = &[
     "Retiring Enemy",
     "Removed player",
     "ownership of ",
+    "homing ",
     "[Behaviour] Restored player",
     "[Behaviour] I am MASTER",
     "[Behaviour] No targets to encode on ",
@@ -814,6 +815,7 @@ mod tests {
             "ECLIPTICA MASTER Setting SESSION ID to 2505",
             "spawn token, Maybe, 5",
             "Removed player Lena",
+            "homing M41D",
             "[Behaviour] I am MASTER",
         ] {
             assert_eq!(
