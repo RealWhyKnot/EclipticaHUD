@@ -445,7 +445,7 @@ pub(super) fn log_lines(
     scrub: &mut Scrub,
 ) -> u64 {
     let mut lines = Vec::new();
-    database.replay(name, |timestamp, message| {
+    let log_end = database.replay(name, |timestamp, message| {
         lines.push((timestamp, message.to_string()));
     });
     scrub.reset();
@@ -484,7 +484,11 @@ pub(super) fn log_lines(
     }
     let end = crate::numeric::to_u64(lines.len());
     if is_closed {
-        let timestamp = lines.last().map_or(0, |line| line.0);
+        let timestamp = lines.last().map_or(log_end, |line| line.0);
+        if timestamp == 0 {
+            out.flush();
+            return end + 1;
+        }
         if from <= end && !out.is_full() {
             if !is_marked {
                 out.push(
