@@ -120,6 +120,7 @@ pub(crate) struct MusicCues {
     pub ending_fading_out_since: Option<u64>,
     pub pending_intro_fade_since: Option<u64>,
     pub midfight_immobile_since: Option<u64>,
+    pub player_dead_at: Option<u64>,
     pub boss_subphase: u8,
     pub boss_cutscene: BossCutscene,
 }

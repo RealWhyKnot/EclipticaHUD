@@ -2102,4 +2102,149 @@ mod tests {
         );
         assert_eq!(feed.director.accept_follow_up(tracks::END_OF_TIME.id), None);
     }
+
+    #[test]
+    fn yuki_phase_two_same_second_immobile_bounce_keeps_intro_cutscene() {
+        let yuki_one = yuki_phase_one();
+        let yuki_two = track_for("Yuki", 2).expect("Yuki P2");
+        let mut feed = Feed::new();
+        feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.62 as class: Blade");
+        assert_eq!(
+            feed.cue("ECLIPTICA - now fighting boss: Yuki(Clone) on phase: 0.62"),
+            Some(play(yuki_one, yuki_one.effective_fade_in_ms(FADE_IN_MS)))
+        );
+        let ts = feed.state.last_timestamp() + 10;
+        feed.state
+            .feed_message(ts, "Boss Yuki dead, personal damage dealt: ");
+        feed.state.feed_message(ts, "fading out music 2");
+        feed.state.feed_message(
+            ts,
+            "ECLIPTICA - now fighting boss: YukiPhase2(Clone) on phase: 0.62",
+        );
+        assert_eq!(
+            feed.tick_at(true, ts),
+            Some(warm_stop(yuki_two, PHASE_CUTSCENE_FADE_OUT_MS))
+        );
+        feed.state.feed_message(ts, "fading out music 3");
+        feed.state.feed_message(
+            ts,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True",
+        );
+        assert_eq!(feed.tick_at(true, ts), None);
+        feed.state.feed_message(
+            ts,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: False",
+        );
+        assert_eq!(
+            feed.tick_at(true, ts),
+            None,
+            "same-second IK release bounce must not end YukiPhase2 intro"
+        );
+        feed.state.feed_message(
+            ts,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True",
+        );
+        assert_eq!(feed.tick_at(true, ts), None);
+        assert_eq!(feed.tick_at_ms(true, ts * 1000 + 3_799), None);
+        assert_eq!(
+            feed.tick_at_ms(true, ts * 1000 + 3_800),
+            Some(play(yuki_two, yuki_two.effective_fade_in_ms(FADE_IN_MS)))
+        );
+    }
+
+    #[test]
+    fn player_death_and_revive_during_subphase_boss_never_triggers_phase_two() {
+        let oone_one = track_for("Oone", 1).expect("Oone P1");
+        let oone_two = track_for("Oone", 2).expect("Oone P2");
+        let mut feed = Feed::new();
+        feed.line("ECLIPTICA - now in stage: Stage_OuterHeven on phase: 0.9 as class: Blade");
+        assert_eq!(
+            feed.cue("ECLIPTICA - now fighting boss: Oone(Clone) on phase: 0.9"),
+            Some(play(oone_one, oone_one.effective_fade_in_ms(FADE_IN_MS)))
+        );
+
+        let die_ts = feed.state.last_timestamp() + 5;
+        feed.state.feed_message(
+            die_ts,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True",
+        );
+        feed.state
+            .feed_message(die_ts, "Local controller dead, switching off.");
+        assert_eq!(
+            feed.tick_at_ms(true, die_ts * 1000 + 5_000),
+            None,
+            "player death must not fade out Oone P1 for a fake mid-fight cutscene"
+        );
+        feed.state.feed_message(
+            die_ts + 12,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: False",
+        );
+        assert_eq!(
+            feed.tick_at(true, die_ts + 12),
+            None,
+            "reviving after 12s dead must not flip Oone to P2"
+        );
+        assert_eq!(feed.state.boss_subphase(), 0);
+
+        let die_two = die_ts + 20;
+        feed.state
+            .feed_message(die_two, "Local controller dead, switching off.");
+        feed.state.feed_message(
+            die_two,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True",
+        );
+        assert_eq!(feed.tick_at_ms(true, die_two * 1000 + 2_000), None);
+        feed.state.feed_message(
+            die_two + 14,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: False",
+        );
+        assert_eq!(feed.tick_at(true, die_two + 14), None);
+        assert_eq!(feed.state.boss_subphase(), 0);
+
+        let real_p2 = die_two + 30;
+        feed.state.feed_message(
+            real_p2,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True",
+        );
+        assert_eq!(
+            feed.tick_at_ms(true, real_p2 * 1000 + 1_000),
+            Some(warm_stop(oone_two, PHASE_CUTSCENE_FADE_OUT_MS))
+        );
+        feed.state.feed_message(
+            real_p2 + 24,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: False",
+        );
+        assert_eq!(feed.state.boss_subphase(), 1);
+    }
+
+    #[test]
+    fn gilgamesh_stage_entry_warms_without_flashing_before_fade_seven() {
+        let gilgamesh = track_for("Gilgamesh", 1).expect("Gilgamesh P1");
+        let mut feed = Feed::new();
+        assert_eq!(
+            feed.cue("ECLIPTICA - now in stage: Stage_Gilgamesh on phase: 1.0 as class: Blade"),
+            None
+        );
+        let ts = feed.state.last_timestamp() + 10;
+        feed.state.feed_message(
+            ts,
+            "ECLIPTICA - now fighting boss: Gilgamesh(Clone) on phase: 1",
+        );
+        assert_eq!(
+            feed.tick_at(true, ts),
+            Some(warm_stop(gilgamesh, CUTSCENE_FADE_OUT_MS)),
+            "Gilgamesh P1 must warm immediately instead of flashing play before fade 7"
+        );
+        feed.state.feed_message(ts, "fading out music 7");
+        feed.state.feed_message(
+            ts,
+            "[VRCVrIkController] [IK Debug Log] Immobile status changed to: True",
+        );
+        assert_eq!(feed.tick_at(true, ts), None);
+        assert_eq!(feed.tick_at_ms(true, ts * 1000 + 97_599), None);
+        assert_eq!(
+            feed.tick_at_ms(true, ts * 1000 + 97_600),
+            Some(play(gilgamesh, gilgamesh.effective_fade_in_ms(FADE_IN_MS)))
+        );
+    }
 }

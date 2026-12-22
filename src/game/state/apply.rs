@@ -103,7 +103,8 @@ impl GameState {
             Event::EnemyName(name) => self.enemy_name(timestamp, &name),
             Event::MusicFade(channel) => self.music_fade(timestamp, channel),
             Event::Immobile(is_immobile) => self.immobile(timestamp, is_immobile),
-            Event::PlayerDead | Event::WorldLine(_) => {}
+            Event::PlayerDead => self.on_player_dead(timestamp),
+            Event::WorldLine(_) => {}
         }
     }
 
@@ -148,7 +149,7 @@ impl GameState {
         if self.boss.as_deref() == Some(&name) || is_echo {
             return;
         }
-        self.start_boss_cutscene(timestamp);
+        self.start_boss_cutscene(timestamp, &name);
         if let Some(parsed) = boss_progress
             && parsed > 0.0
             && (self.progress == 0.0 || self.stage.is_empty())
