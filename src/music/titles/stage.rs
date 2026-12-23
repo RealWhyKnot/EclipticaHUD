@@ -70,11 +70,27 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         TrackInfo::original("The Legend of Elijah Shade", "Arena"),
     ),
     (
-        "0etenwnI1wo",
+        "DcuEVjS6urk",
         TrackInfo::added_stage(
-            "Scattered and Lost",
+            "Restoring the Light, Facing the Dark",
+            "Gareth Coker",
+            "Added early stage theme",
+        ),
+    ),
+    (
+        "iDVM9KED46Q",
+        TrackInfo::added_stage(
+            "Reach for the Summit",
             "Lena Raine",
-            "Added for Hall of Beginnings",
+            "Added for Hall of Beginnings (Mid)",
+        ),
+    ),
+    (
+        "-atmoakW2W8",
+        TrackInfo::added_stage(
+            "Decisive Battle II",
+            "Yasunori Nishiki",
+            "Added for Hall of Beginnings (Late)",
         ),
     ),
     (
@@ -82,9 +98,25 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         TrackInfo::added_stage("Copied City", "Keigo Hoashi", "Added for Copied City"),
     ),
     (
-        "xDiKoRfelnU",
+        "LC5HsZt4oNc",
         TrackInfo::added_stage(
-            "Birth of a Wish",
+            "City Ruins - Rays of Light",
+            "Keiichi Okabe",
+            "Added for Copied City",
+        ),
+    ),
+    (
+        "wanAbsG1o0I",
+        TrackInfo::added_stage(
+            "Wretched Weaponry",
+            "Keiichi Okabe",
+            "Added for Copied City (Mid)",
+        ),
+    ),
+    (
+        "wgwDwu7uxF8",
+        TrackInfo::added_stage(
+            "Song of the Ancients (Atonement)",
             "Keiichi Okabe",
             "Added for Copied City (Late)",
         ),
@@ -94,16 +126,32 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         TrackInfo::added_stage("Derezzed", "Daft Punk", "Added for Geometric Citadel"),
     ),
     (
-        "e9EqU9y69vU",
+        "NOMa56y_Was",
+        TrackInfo::added_stage("End of Line", "Daft Punk", "Added early stage theme"),
+    ),
+    (
+        "BR9LWCpVnzs",
+        TrackInfo::added_stage("Air", "Daniel Deluxe", "Added for Geometric Citadel (Mid)"),
+    ),
+    (
+        "qFfybn_W8Ak",
         TrackInfo::added_stage(
-            "The Cyber Grind",
-            "meganeko",
+            "Roller Mobster",
+            "Carpenter Brut",
             "Added for Geometric Citadel (Late)",
         ),
     ),
     (
-        "BR9LWCpVnzs",
-        TrackInfo::added_stage("Air", "Daniel Deluxe", "Added stage theme"),
+        "SNE2oCZH_4k",
+        TrackInfo::added_stage("Hydrogen", "M|O|O|N", "Added for Proto Colony"),
+    ),
+    (
+        "1CGMk_roNaE",
+        TrackInfo::added_stage(
+            "Make This Right",
+            "The Toxic Avenger",
+            "Added for Proto Colony (Mid)",
+        ),
     ),
     (
         "EegPbRtmzXY",
@@ -114,22 +162,26 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         ),
     ),
     (
-        "EM8WM9hUFO8",
-        TrackInfo::added_stage("A CYBER'S WORLD?", "Toby Fox", "Added for VRChat Hub"),
+        "PvuYSybooLg",
+        TrackInfo::added_stage(
+            "Lights, Camera, Action!",
+            "Tee Lopes",
+            "Added for VRChat Hub",
+        ),
     ),
     (
         "bN02S54hHI4",
         TrackInfo::added_stage(
             "The Concept of Love",
             "Hideki Naganuma",
-            "Added mid stage theme",
+            "Added for VRChat Hub (Mid)",
         ),
     ),
     (
-        "XR2QQMfeJbg",
+        "nYEXlKdDhSU",
         TrackInfo::added_stage(
-            "Attack of the Killer Queen",
-            "Toby Fox",
+            "Life Will Change (Instrumental)",
+            "Shoji Meguro",
             "Added for VRChat Hub (Late)",
         ),
     ),
@@ -139,11 +191,39 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
     ),
     (
         "T33aDfHzmpc",
-        TrackInfo::added_stage("Vortal Combat", "Kelly Bailey", "Added mid stage theme"),
+        TrackInfo::added_stage(
+            "Vortal Combat",
+            "Kelly Bailey",
+            "Added for GM_BigCity (Mid)",
+        ),
     ),
     (
         "_Fl_LJBixfg",
-        TrackInfo::added_stage("Razormind", "Simon Viklund", "Added late stage theme"),
+        TrackInfo::added_stage("Razormind", "Simon Viklund", "Added for GM_BigCity (Late)"),
+    ),
+    (
+        "NWbySk6Vp84",
+        TrackInfo::added_stage(
+            "Playing With Danger",
+            "Valve Studio Orchestra",
+            "Added for GM_Func_Flat",
+        ),
+    ),
+    (
+        "41Y1XbXGX4o",
+        TrackInfo::added_stage(
+            "ROBOTS!",
+            "Valve Studio Orchestra",
+            "Added for GM_Func_Flat (Mid)",
+        ),
+    ),
+    (
+        "-6NQx4WRRg0",
+        TrackInfo::added_stage(
+            "MEDIC!",
+            "Valve Studio Orchestra",
+            "Added for GM_Func_Flat (Late)",
+        ),
     ),
     (
         "ps6UfOBAJN0",
@@ -154,32 +234,56 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         ),
     ),
     (
-        "PvuYSybooLg",
+        "Sj638HZS5L8",
+        TrackInfo::added_stage("Hot Pursuit", "Simon Viklund", "Added late stage theme"),
+    ),
+    (
+        "3nVbUd3E5DM",
+        TrackInfo::added_stage("Mute City", "Atsuko Asahi", "Added for GM_CarCon"),
+    ),
+    (
+        "xnTyqig1R7I",
         TrackInfo::added_stage(
-            "Lights, Camera, Action!",
-            "Tee Lopes",
-            "Added early stage theme",
+            "Rooftop Run (Modern)",
+            "Tomoya Ohtani",
+            "Added for GM_CarCon (Mid)",
         ),
     ),
     (
-        "LApHljz629M",
+        "QcS6p6Z2fr0",
+        TrackInfo::added_stage("Big Blue", "Atsuko Asahi", "Added for GM_CarCon (Late)"),
+    ),
+    (
+        "-gWGNqGDAyA",
         TrackInfo::added_stage(
-            "Dune Eternal",
-            "Heaven Pierce Her",
+            "The Days When My Mother Was There",
+            "Shoji Meguro",
             "Added for Balboa Ruins",
         ),
     ),
     (
-        "57_w7YocZpk",
+        "8cuv2fXQ9_M",
         TrackInfo::added_stage(
-            "Sands of Tide",
-            "Heaven Pierce Her",
+            "Gerudo Valley (Remix)",
+            "Koji Kondo",
             "Added for Balboa Ruins (Mid)",
         ),
     ),
     (
-        "AjGb1w88Lr0",
-        TrackInfo::added_stage("Danse Macabre", "Heaven Pierce Her", "Added for Hallow"),
+        "0k87HrWBIiM",
+        TrackInfo::added_stage(
+            "Rivers in the Desert (Instrumental)",
+            "Shoji Meguro",
+            "Added for Balboa Ruins (Late)",
+        ),
+    ),
+    (
+        "IrzjCwHbwF0",
+        TrackInfo::added_stage(
+            "Your Contract Has Expired",
+            "Pascal Michael Stiefel",
+            "Added for Hallow",
+        ),
     ),
     (
         "qmsjvBivRkU",
@@ -198,8 +302,8 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         ),
     ),
     (
-        "CzTCqW89Pxs",
-        TrackInfo::added_stage("Deep Blue", "Heaven Pierce Her", "Added early stage theme"),
+        "1rwAvUvvQzQ",
+        TrackInfo::added_stage("Resurrections", "Lena Raine", "Added for Halram Mines"),
     ),
     (
         "8KmiS1VyUgA",
@@ -210,16 +314,24 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         ),
     ),
     (
-        "-Syn1mJVt7U",
+        "JWuBGjHRxtI",
         TrackInfo::added_stage(
-            "Scourge of the Universe",
-            "DM DOKURO",
+            "Dance of the Dreadnought",
+            "Sophus Alf Agerbæk-Larsen",
             "Added for Halram Mines (Late)",
         ),
     ),
     (
         "FLK0pr3r3XA",
         TrackInfo::added_stage("The Exalted", "Darren Korb", "Added for Lost Elysia"),
+    ),
+    (
+        "NOJwOmiKavY",
+        TrackInfo::added_stage(
+            "The King and the Bull",
+            "Darren Korb",
+            "Added for Lost Elysia (Mid)",
+        ),
     ),
     (
         "6NBl9NXBT3g",
@@ -238,23 +350,35 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         ),
     ),
     (
-        "4W2UVwG55Fs",
-        TrackInfo::added_stage("A Long Fall", "Masayoshi Soken", "Added mid stage theme"),
-    ),
-    (
-        "kzbbO_lyZ94",
-        TrackInfo::added_stage("Glory", "Heaven Pierce Her", "Added late stage theme"),
-    ),
-    (
-        "AX9pqyjYZBM",
-        TrackInfo::added_stage("Castle Vein", "Heaven Pierce Her", "Added stage theme"),
-    ),
-    (
-        "OR6olLu61u8",
+        "5aPA7gBY1ek",
         TrackInfo::added_stage(
-            "The World Looks Red",
-            "Heaven Pierce Her",
-            "Added stage theme",
+            "You Will Know Our Names",
+            "ACE+",
+            "Added for Outer Heven (Mid)",
+        ),
+    ),
+    (
+        "cyWTgLf-piE",
+        TrackInfo::added_stage(
+            "Dracula's Castle",
+            "Michiru Yamane",
+            "Added for Calamity Palace",
+        ),
+    ),
+    (
+        "fZ1Pk8HBYJU",
+        TrackInfo::added_stage(
+            "Clock Tower",
+            "Yoann Laulan",
+            "Added for Calamity Palace (Mid)",
+        ),
+    ),
+    (
+        "f6cvU6r5jaI",
+        TrackInfo::added_stage(
+            "Bloody Tears / Monster Dance",
+            "Kenichi Matsubara",
+            "Added for Calamity Palace (Late)",
         ),
     ),
     (
@@ -266,40 +390,92 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         ),
     ),
     (
-        "wanAbsG1o0I",
-        TrackInfo::added_stage("Wretched Weaponry", "Keiichi Okabe", "Added stage theme"),
+        "dAAnOQxL5HI",
+        TrackInfo::added_stage(
+            "The 13th Struggle",
+            "Yoko Shimomura",
+            "Added for Calamity Palace 2 (Mid)",
+        ),
     ),
     (
-        "m5ra-w1xct8",
+        "Aa7SyxcKTbs",
         TrackInfo::added_stage(
-            "Altars of Apostasy",
-            "Heaven Pierce Her",
-            "Added stage theme",
+            "Rage Awakened",
+            "Yoko Shimomura",
+            "Added for Calamity Palace 2 (Late)",
         ),
+    ),
+    (
+        "ieSz7F8MgqA",
+        TrackInfo::added_stage(
+            "Hyrule Castle (Outside)",
+            "Manaka Kataoka",
+            "Added for Altar of Destruction",
+        ),
+    ),
+    (
+        "cS1yK05dty0",
+        TrackInfo::added_stage(
+            "The Opened Way",
+            "Ko Otani",
+            "Added for Altar of Destruction (Mid)",
+        ),
+    ),
+    (
+        "9jK4Lp63L1M",
+        TrackInfo::added_stage(
+            "The Airbuster",
+            "Nobuo Uematsu",
+            "Added for Altar of Destruction (Late)",
+        ),
+    ),
+    (
+        "QQCZIb0fbt8",
+        TrackInfo::added_stage("Magmoor Caverns", "Kenji Yamamoto", "Added for Ground Zero"),
+    ),
+    (
+        "qwaxTo2cy0w",
+        TrackInfo::added_stage("Through Asphodel", "Darren Korb", "Added stage theme"),
+    ),
+    (
+        "QHRuTYtSbJQ",
+        TrackInfo::added_stage("BFG Division", "Mick Gordon", "Added for Ground Zero (Mid)"),
     ),
     (
         "kpnW68Q8ltc",
         TrackInfo::added_stage(
             "The Only Thing They Fear Is You",
             "Mick Gordon",
-            "Added late stage theme",
+            "Added for Ground Zero (Late)",
         ),
     ),
     (
-        "aCu93MKq7ec",
+        "VTsD2FjmLsw",
         TrackInfo::added_stage(
-            "Contact With You",
-            "Kota Hoshino",
+            "Suicide Mission",
+            "Jack Wall",
+            "Added for Bringer Mothership",
+        ),
+    ),
+    (
+        "R3vQj9ECtcU",
+        TrackInfo::added_stage(
+            "Abandon Ship",
+            "Simon Chylinski",
             "Added for Bringer Mothership (Mid)",
         ),
     ),
     (
-        "Elj4zDLqJvw",
+        "Qz7EhV4t4Es",
         TrackInfo::added_stage(
-            "War Without Reason",
-            "Heaven Pierce Her",
-            "Added late stage theme",
+            "Halo Theme (Mjolnir Mix)",
+            "Martin O'Donnell",
+            "Added for Bringer Mothership (Late)",
         ),
+    ),
+    (
+        "wy9r2qeouiQ",
+        TrackInfo::added_stage("Turbo Killer", "Carpenter Brut", "Added late stage theme"),
     ),
     (
         "yVXwqsJHHFA",

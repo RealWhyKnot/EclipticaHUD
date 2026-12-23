@@ -308,8 +308,59 @@ mod tests {
             }
         }
         assert_eq!(original_count, 69);
-        assert_eq!(added_count, 46);
+        assert_eq!(added_count, 69);
         assert_eq!(track_info("nonexistent"), None);
+    }
+
+    #[test]
+    fn redone_stage_playlists_never_collide_with_boss_composers_or_nier_outside_copied_city() {
+        use super::super::tracks::{REDONE_STAGE_TRACKS, StageId, StageTier};
+        const EXTRA_FORBIDDEN_STAGE_ARTISTS: &[&str] = &["Toby Fox"];
+        const NIER_ARTISTS: &[&str] = &["Keigo Hoashi", "Keiichi Okabe"];
+
+        let boss_artists: std::collections::HashSet<&str> =
+            BOSS_TITLES.iter().map(|(_, info)| info.artist).collect();
+
+        for track in REDONE_STAGE_TRACKS {
+            let info = track_info(track.id).expect("redone track metadata");
+            let is_copied_city_nier = NIER_ARTISTS.contains(&info.artist);
+            assert!(
+                (!boss_artists.contains(info.artist) || is_copied_city_nier)
+                    && !EXTRA_FORBIDDEN_STAGE_ARTISTS.contains(&info.artist),
+                "redone stage track {} ({} - {}) collides with a boss composer",
+                track.id,
+                info.title,
+                info.artist
+            );
+        }
+
+        for stage_id in StageId::ALL {
+            for tier in StageTier::ALL {
+                for track in stage_id.tracks_for(tier) {
+                    let info = track_info(track.id).expect("stage track metadata");
+                    let is_allowed_overlap = (info.origin == TrackOrigin::Original
+                        && info.artist == "Solaris")
+                        || (stage_id == StageId::CopiedCity && NIER_ARTISTS.contains(&info.artist));
+                    assert!(
+                        (!boss_artists.contains(info.artist) || is_allowed_overlap)
+                            && !EXTRA_FORBIDDEN_STAGE_ARTISTS.contains(&info.artist),
+                        "{stage_id:?} {tier:?} track {} ({} - {}) collides with a boss composer",
+                        track.id,
+                        info.title,
+                        info.artist
+                    );
+                    if NIER_ARTISTS.contains(&info.artist) {
+                        assert_eq!(
+                            stage_id,
+                            StageId::CopiedCity,
+                            "NieR track {} ({}) should stay exclusive to CopiedCity",
+                            track.id,
+                            info.title
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

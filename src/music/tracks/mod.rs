@@ -1003,12 +1003,22 @@ mod tests {
     #[test]
     fn every_id_is_a_youtube_id_and_safe_as_a_file_name() {
         let track_ids = all();
-        assert_eq!(track_ids.len(), 115);
+        assert_eq!(track_ids.len(), 138);
         assert!(track_ids.iter().all(|id| is_youtube_id(id)));
         let mut folded: Vec<String> = track_ids.iter().map(|id| id.to_ascii_lowercase()).collect();
         folded.sort();
         folded.dedup();
         assert_eq!(folded.len(), track_ids.len());
+
+        let boss_id_set: std::collections::HashSet<VideoId> =
+            boss_tracks().map(|track| track.id).collect();
+        for track in non_boss_tracks() {
+            assert!(
+                !boss_id_set.contains(track.id),
+                "stage/non-boss track {} duplicates a boss video id",
+                track.id
+            );
+        }
 
         let ordered = prefetch_order();
         assert_eq!(ordered.len(), track_ids.len());
@@ -1032,27 +1042,42 @@ mod tests {
             assert!(!base_only.contains(&redone.id));
         }
 
+        let mut flagships = std::collections::HashSet::new();
         for stage_id in StageId::ALL {
             let early = stage_id.tracks_for(StageTier::Early);
             let middle = stage_id.tracks_for(StageTier::Middle);
             let late = stage_id.tracks_for(StageTier::Late);
+            let mut stage_seen = std::collections::HashSet::new();
             for (tier, pool) in [
                 (StageTier::Early, early),
                 (StageTier::Middle, middle),
                 (StageTier::Late, late),
             ] {
-                assert!(!pool.is_empty(), "{stage_id:?} {tier:?} needs >=1 track");
+                assert!(
+                    pool.len() >= 2,
+                    "{stage_id:?} {tier:?} needs >=2 curated tracks for skip and revisit variety"
+                );
                 let unique: std::collections::HashSet<_> = pool.iter().copied().collect();
                 assert_eq!(
                     unique.len(),
                     pool.len(),
                     "{stage_id:?} {tier:?} duplicate tracks"
                 );
+                assert!(
+                    flagships.insert(pool[0]),
+                    "{stage_id:?} {tier:?} flagship {} duplicates another stage flagship",
+                    pool[0].id
+                );
+                for track in pool {
+                    assert!(
+                        stage_seen.insert(*track),
+                        "{stage_id:?} {tier:?} repeats {} across tiers of the same stage",
+                        track.id
+                    );
+                }
             }
-            assert_ne!(early[0], middle[0], "{stage_id:?} early vs mid escalate");
-            assert_ne!(middle[0], late[0], "{stage_id:?} mid vs late escalate");
-            assert_ne!(early[0], late[0], "{stage_id:?} early vs late escalate");
         }
+        assert_eq!(flagships.len(), StageId::COUNT * StageTier::COUNT);
         for redone in REDONE_STAGE_TRACKS {
             assert!(
                 StageId::ALL.iter().any(|stage_id| {
@@ -1110,7 +1135,7 @@ mod tests {
             exalted.covers(StageId::LostElysia.tracks_for(StageTier::Early)[0].needed_window())
         );
         assert!(
-            exalted.covers(StageId::LostElysia.tracks_for(StageTier::Middle)[0].needed_window())
+            exalted.covers(StageId::LostElysia.tracks_for(StageTier::Middle)[1].needed_window())
         );
 
         let razormind = cache_window("_Fl_LJBixfg");
