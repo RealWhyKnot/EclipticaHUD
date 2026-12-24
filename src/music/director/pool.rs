@@ -135,18 +135,10 @@ impl PoolCursors {
         }
     }
 
-    pub(super) fn pick_curated(
-        &mut self,
-        stage_id: StageId,
-        tier: StageTier,
-        avoid: Option<Track>,
-    ) -> Track {
+    pub(super) fn pick_curated(&mut self, stage_id: StageId, tier: StageTier) -> Track {
         let pool = stage_id.tracks_for(tier);
         let slot = &mut self.curated[stage_id.index()][tier.index()];
-        let mut index = *slot % pool.len();
-        if pool.len() > 1 && avoid == Some(pool[index]) {
-            index = (index + 1) % pool.len();
-        }
+        let index = *slot % pool.len();
         *slot = (index + 1) % pool.len();
         pool[index]
     }

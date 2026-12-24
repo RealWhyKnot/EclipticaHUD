@@ -1003,7 +1003,7 @@ mod tests {
     #[test]
     fn every_id_is_a_youtube_id_and_safe_as_a_file_name() {
         let track_ids = all();
-        assert_eq!(track_ids.len(), 138);
+        assert_eq!(track_ids.len(), 129);
         assert!(track_ids.iter().all(|id| is_youtube_id(id)));
         let mut folded: Vec<String> = track_ids.iter().map(|id| id.to_ascii_lowercase()).collect();
         folded.sort();
@@ -1024,10 +1024,10 @@ mod tests {
         assert_eq!(ordered.len(), track_ids.len());
         assert_eq!(ordered[0], LOBBY.id);
         let hall_early = StageId::HallOfBeginnings.tracks_for(StageTier::Early);
+        assert_eq!(hall_early, &[STAGE_EARLY[4]]);
         assert_eq!(ordered[1], hall_early[0].id);
-        assert_eq!(ordered[2], hall_early[1].id);
-        assert_eq!(ordered[3], STAGE_EARLY[0].id);
-        assert_eq!(ordered[2 + STAGE_EARLY.len()], INTERMISSION[0].id);
+        assert_eq!(ordered[2], STAGE_EARLY[0].id);
+        assert_eq!(ordered[1 + STAGE_EARLY.len()], INTERMISSION[0].id);
         let mut sorted_ordered = ordered;
         sorted_ordered.sort_unstable();
         let mut sorted_all = track_ids;
@@ -1041,43 +1041,40 @@ mod tests {
         for redone in REDONE_STAGE_TRACKS {
             assert!(!base_only.contains(&redone.id));
         }
+    }
 
+    #[test]
+    fn curated_stage_playlists_have_unique_single_track_slots() {
         let mut flagships = std::collections::HashSet::new();
         for stage_id in StageId::ALL {
             let early = stage_id.tracks_for(StageTier::Early);
             let middle = stage_id.tracks_for(StageTier::Middle);
             let late = stage_id.tracks_for(StageTier::Late);
-            let mut stage_seen = std::collections::HashSet::new();
+            if stage_id == StageId::HallOfBeginnings {
+                for pool in [early, middle, late] {
+                    assert_eq!(pool, &[STAGE_EARLY[4]]);
+                }
+                assert!(flagships.insert(early[0]));
+                continue;
+            }
             for (tier, pool) in [
                 (StageTier::Early, early),
                 (StageTier::Middle, middle),
                 (StageTier::Late, late),
             ] {
-                assert!(
-                    pool.len() >= 2,
-                    "{stage_id:?} {tier:?} needs >=2 curated tracks for skip and revisit variety"
-                );
-                let unique: std::collections::HashSet<_> = pool.iter().copied().collect();
                 assert_eq!(
-                    unique.len(),
                     pool.len(),
-                    "{stage_id:?} {tier:?} duplicate tracks"
+                    1,
+                    "{stage_id:?} {tier:?} should have a single looping Slot 1 track"
                 );
                 assert!(
                     flagships.insert(pool[0]),
                     "{stage_id:?} {tier:?} flagship {} duplicates another stage flagship",
                     pool[0].id
                 );
-                for track in pool {
-                    assert!(
-                        stage_seen.insert(*track),
-                        "{stage_id:?} {tier:?} repeats {} across tiers of the same stage",
-                        track.id
-                    );
-                }
             }
         }
-        assert_eq!(flagships.len(), StageId::COUNT * StageTier::COUNT);
+        assert_eq!(flagships.len(), (StageId::COUNT - 1) * StageTier::COUNT + 1);
         for redone in REDONE_STAGE_TRACKS {
             assert!(
                 StageId::ALL.iter().any(|stage_id| {
@@ -1128,14 +1125,11 @@ mod tests {
             exalted,
             CacheWindow {
                 start_ms: 5_800 - TRIM_MARGIN_MS,
-                end_ms: 414_934 + TRIM_MARGIN_MS,
+                end_ms: 191_180 + TRIM_MARGIN_MS,
             }
         );
         assert!(
             exalted.covers(StageId::LostElysia.tracks_for(StageTier::Early)[0].needed_window())
-        );
-        assert!(
-            exalted.covers(StageId::LostElysia.tracks_for(StageTier::Middle)[1].needed_window())
         );
 
         let razormind = cache_window("_Fl_LJBixfg");

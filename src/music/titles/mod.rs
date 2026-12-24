@@ -308,7 +308,7 @@ mod tests {
             }
         }
         assert_eq!(original_count, 69);
-        assert_eq!(added_count, 69);
+        assert_eq!(added_count, 60);
         assert_eq!(track_info("nonexistent"), None);
     }
 
@@ -338,13 +338,15 @@ mod tests {
             for tier in StageTier::ALL {
                 for track in stage_id.tracks_for(tier) {
                     let info = track_info(track.id).expect("stage track metadata");
-                    let is_allowed_overlap = (info.origin == TrackOrigin::Original
-                        && info.artist == "Solaris")
-                        || (stage_id == StageId::CopiedCity && NIER_ARTISTS.contains(&info.artist));
+                    if info.origin == TrackOrigin::Original {
+                        continue;
+                    }
+                    let is_copied_city_nier =
+                        stage_id == StageId::CopiedCity && NIER_ARTISTS.contains(&info.artist);
                     assert!(
-                        (!boss_artists.contains(info.artist) || is_allowed_overlap)
+                        (!boss_artists.contains(info.artist) || is_copied_city_nier)
                             && !EXTRA_FORBIDDEN_STAGE_ARTISTS.contains(&info.artist),
-                        "{stage_id:?} {tier:?} track {} ({} - {}) collides with a boss composer",
+                        "{stage_id:?} {tier:?} added track {} ({} - {}) collides with a boss composer",
                         track.id,
                         info.title,
                         info.artist

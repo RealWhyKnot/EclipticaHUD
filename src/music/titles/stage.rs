@@ -70,40 +70,8 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         TrackInfo::original("The Legend of Elijah Shade", "Arena"),
     ),
     (
-        "DcuEVjS6urk",
-        TrackInfo::added_stage(
-            "Restoring the Light, Facing the Dark",
-            "Gareth Coker",
-            "Added early stage theme",
-        ),
-    ),
-    (
-        "iDVM9KED46Q",
-        TrackInfo::added_stage(
-            "Reach for the Summit",
-            "Lena Raine",
-            "Added for Hall of Beginnings (Mid)",
-        ),
-    ),
-    (
-        "-atmoakW2W8",
-        TrackInfo::added_stage(
-            "Decisive Battle II",
-            "Yasunori Nishiki",
-            "Added for Hall of Beginnings (Late)",
-        ),
-    ),
-    (
         "bwsRRx69mOE",
         TrackInfo::added_stage("Copied City", "Keigo Hoashi", "Added for Copied City"),
-    ),
-    (
-        "LC5HsZt4oNc",
-        TrackInfo::added_stage(
-            "City Ruins - Rays of Light",
-            "Keiichi Okabe",
-            "Added for Copied City",
-        ),
     ),
     (
         "wanAbsG1o0I",
@@ -124,10 +92,6 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
     (
         "m4lkg-vdsgY",
         TrackInfo::added_stage("Derezzed", "Daft Punk", "Added for Geometric Citadel"),
-    ),
-    (
-        "NOMa56y_Was",
-        TrackInfo::added_stage("End of Line", "Daft Punk", "Added early stage theme"),
     ),
     (
         "BR9LWCpVnzs",
@@ -224,18 +188,6 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
             "Valve Studio Orchestra",
             "Added for GM_Func_Flat (Late)",
         ),
-    ),
-    (
-        "ps6UfOBAJN0",
-        TrackInfo::added_stage(
-            "Diabolical Adrenaline Guitar",
-            "Kelly Bailey",
-            "Added for GM_Func_Flat (Late)",
-        ),
-    ),
-    (
-        "Sj638HZS5L8",
-        TrackInfo::added_stage("Hot Pursuit", "Simon Viklund", "Added late stage theme"),
     ),
     (
         "3nVbUd3E5DM",
@@ -358,7 +310,7 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         ),
     ),
     (
-        "cyWTgLf-piE",
+        "dh1qqLbuBww",
         TrackInfo::added_stage(
             "Dracula's Castle",
             "Michiru Yamane",
@@ -414,10 +366,10 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
         ),
     ),
     (
-        "cS1yK05dty0",
+        "-atmoakW2W8",
         TrackInfo::added_stage(
-            "The Opened Way",
-            "Ko Otani",
+            "Decisive Battle II",
+            "Yasunori Nishiki",
             "Added for Altar of Destruction (Mid)",
         ),
     ),
@@ -432,10 +384,6 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
     (
         "QQCZIb0fbt8",
         TrackInfo::added_stage("Magmoor Caverns", "Kenji Yamamoto", "Added for Ground Zero"),
-    ),
-    (
-        "qwaxTo2cy0w",
-        TrackInfo::added_stage("Through Asphodel", "Darren Korb", "Added stage theme"),
     ),
     (
         "QHRuTYtSbJQ",
@@ -472,10 +420,6 @@ pub(super) const STAGE_TITLES: &[(&str, TrackInfo)] = &[
             "Martin O'Donnell",
             "Added for Bringer Mothership (Late)",
         ),
-    ),
-    (
-        "wy9r2qeouiQ",
-        TrackInfo::added_stage("Turbo Killer", "Carpenter Brut", "Added late stage theme"),
     ),
     (
         "yVXwqsJHHFA",
