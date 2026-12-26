@@ -70,6 +70,6 @@ Output goes to `target/release/ecliptica-hud.exe`.
 - Bugs and ideas: open an [issue](https://github.com/RealWhyKnot/EclipticaHUD/issues/new) before sending a PR (see [CONTRIBUTING.md](CONTRIBUTING.md))
 - Security: [SECURITY.md](.github/SECURITY.md)
 
-## License
+## License and legal
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+GPL-3.0-or-later. See [LICENSE](LICENSE), [Terms of Service](docs/terms.md), and [Privacy Policy](docs/privacy.md).

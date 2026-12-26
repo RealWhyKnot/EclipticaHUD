@@ -1,5 +1,7 @@
 # Privacy
 
+The live version covering both the HUD and the website is at [ecliptica.whyknot.dev/privacy](https://ecliptica.whyknot.dev/privacy). See also the [Terms of Service](terms.md).
+
 EclipticaHUD reads your VRChat log on your PC. Nothing leaves your PC unless you turn on one of the features below. They talk to `ecliptica.whyknot.dev`, and OLD MUSIC falls back to `vrcresolver.com` if a hosted track is missing.
 
 ## Shared damage
