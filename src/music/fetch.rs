@@ -1,4 +1,5 @@
 use super::decode::opus_cache_window;
+use super::id::is_youtube_id;
 use super::resolve::{ResolveError, Resolved, host, resolve};
 use super::tracks::{VideoId, all, cache_window};
 use crate::update::system_command;
@@ -80,8 +81,8 @@ pub(crate) fn is_opus_cached(directory: &Path, id: &str) -> bool {
 }
 
 pub(crate) fn cached_ready(directory: &Path, id: VideoId) -> Option<PathBuf> {
-    if is_opus_cached(directory, id) {
-        return Some(cached_opus(directory, id));
+    if is_opus_cached(directory, id.as_str()) {
+        return Some(cached_opus(directory, id.as_str()));
     }
     let m4a = cached(directory, id);
     is_media(&m4a).then_some(m4a)
@@ -97,13 +98,6 @@ pub(crate) fn is_media(path: &Path) -> bool {
         .and_then(|mut file| file.read_exact(&mut head))
         .is_ok()
         && &head[4..8] == b"ftyp"
-}
-
-pub(super) fn is_youtube_id(stem: &str) -> bool {
-    stem.len() == 11
-        && stem
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 fn is_stale(entry: &std::fs::DirEntry) -> bool {
@@ -253,13 +247,14 @@ fn should_prune_cache_file(directory: &Path, path: &Path, name: &str, active: &[
     if !is_youtube_id(stem) {
         return false;
     }
+    let is_active = active.iter().any(|id| id == stem);
     match extension {
         "opus" => {
-            !active.contains(&stem)
+            !is_active
                 || !opus_cache_window(path).is_some_and(|window| window.covers(cache_window(stem)))
         }
         "m4a" => {
-            if !active.contains(&stem) || is_opus_cached(directory, stem) {
+            if !is_active || is_opus_cached(directory, stem) {
                 return true;
             }
             if has_video_track(path) {
@@ -278,6 +273,9 @@ pub(crate) fn prune_unused(directory: &Path) -> bool {
         return false;
     };
     let active = all();
+    if active.is_empty() {
+        return false;
+    }
     let mut removed = false;
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|file_type| file_type.is_file()) {
@@ -499,7 +497,7 @@ fn fetch_with(
         return Err(FetchError::Cancelled);
     }
     std::fs::create_dir_all(directory).map_err(FetchError::Disk)?;
-    if let Some(url) = hosted_url(id) {
+    if let Some(url) = hosted_url(id.as_str()) {
         match download_to_cache(directory, id, &path, &url, cancel, &mut downloader) {
             Ok(()) => {
                 if has_video_track(&path) {
@@ -690,7 +688,7 @@ mod tests {
         let mut requested = Vec::new();
         let result = fetch_with(
             &directory.0,
-            "VKfyq_hOL0c",
+            VideoId::new("VKfyq_hOL0c"),
             &cancel,
             |url, part, _| {
                 requested.push(url.to_string());
@@ -700,7 +698,7 @@ mod tests {
             |_, _| panic!("resolver should not run when hosted download succeeds"),
         );
         let path = result.expect("hosted download should succeed");
-        assert_eq!(path, cached(&directory.0, "VKfyq_hOL0c"));
+        assert_eq!(path, cached(&directory.0, VideoId::new("VKfyq_hOL0c")));
         assert!(is_media(&path));
         assert!(!directory.has_parts());
         assert_eq!(
@@ -715,7 +713,7 @@ mod tests {
         let cancel = Cancel::default();
         let result = fetch_with(
             &directory.0,
-            "VKfyq_hOL0c",
+            VideoId::new("VKfyq_hOL0c"),
             &cancel,
             |_, part, token| {
                 std::fs::write(part, b"partial").expect("part is writable");
@@ -725,14 +723,14 @@ mod tests {
             |_, _| panic!("resolver should not run after cancellation"),
         );
         assert!(matches!(result, Err(FetchError::Cancelled)));
-        assert!(!cached(&directory.0, "VKfyq_hOL0c").exists());
+        assert!(!cached(&directory.0, VideoId::new("VKfyq_hOL0c")).exists());
         assert!(!directory.has_parts());
 
         let pre_cancelled = Cancel::default();
         pre_cancelled.cancel();
         let result = fetch_with(
             &directory.0,
-            "VKfyq_hOL0c",
+            VideoId::new("VKfyq_hOL0c"),
             &pre_cancelled,
             |_, _, _| panic!("download should not start when already cancelled"),
             |_, _| panic!("resolver should not start when already cancelled"),
@@ -753,7 +751,7 @@ mod tests {
             let mut urls = Vec::new();
             let result = fetch_with(
                 &directory.0,
-                "Sqhi0qWnftk",
+                VideoId::new("Sqhi0qWnftk"),
                 &cancel,
                 |url, part, _| {
                     urls.push(url.to_string());
@@ -783,7 +781,7 @@ mod tests {
                 },
             );
             let path = result.expect("fallback download should succeed");
-            assert_eq!(path, cached(&directory.0, "Sqhi0qWnftk"));
+            assert_eq!(path, cached(&directory.0, VideoId::new("Sqhi0qWnftk")));
             assert!(is_media(&path));
             assert!(!directory.has_parts());
             assert_eq!(
@@ -802,7 +800,7 @@ mod tests {
         let cancel = Cancel::default();
         let result = fetch_with(
             &directory.0,
-            "Sqhi0qWnftk",
+            VideoId::new("Sqhi0qWnftk"),
             &cancel,
             |_, part, token| {
                 std::fs::write(part, b"partial").expect("part is writable");
@@ -840,11 +838,11 @@ mod tests {
         let cancel = Cancel::default();
         let miss_url = format!("http://{address}/missing.m4a");
         let hit_url = format!("http://{address}/hit.m4a");
-        let path = cached(&directory.0, "VKfyq_hOL0c");
+        let path = cached(&directory.0, VideoId::new("VKfyq_hOL0c"));
 
         let miss = download_to_cache(
             &directory.0,
-            "VKfyq_hOL0c",
+            VideoId::new("VKfyq_hOL0c"),
             &path,
             &miss_url,
             &cancel,
@@ -856,7 +854,7 @@ mod tests {
 
         let hit = download_to_cache(
             &directory.0,
-            "VKfyq_hOL0c",
+            VideoId::new("VKfyq_hOL0c"),
             &path,
             &hit_url,
             &cancel,
@@ -1052,7 +1050,7 @@ mod tests {
         let cancel = Cancel::default();
         let result = fetch_with(
             &directory.0,
-            "Sqhi0qWnftk",
+            VideoId::new("Sqhi0qWnftk"),
             &cancel,
             |_, _, _| Err(FetchError::Download(Some(22))),
             |id, token| {
@@ -1063,7 +1061,7 @@ mod tests {
             },
         );
         assert!(matches!(result, Err(FetchError::Cancelled)));
-        assert!(!cached(&directory.0, "Sqhi0qWnftk").exists());
+        assert!(!cached(&directory.0, VideoId::new("Sqhi0qWnftk")).exists());
     }
 
     #[test]
@@ -1106,7 +1104,7 @@ mod tests {
         let mut urls = Vec::new();
         let path = fetch_with(
             &directory.0,
-            "fmuyHQHXlxA",
+            VideoId::new("fmuyHQHXlxA"),
             &cancel,
             |url, part, _| {
                 urls.push(url.to_string());
@@ -1136,7 +1134,7 @@ mod tests {
         let fallback_dir = TestDir::new("hosted-video-retry-fallback");
         let fallback_path = fetch_with(
             &fallback_dir.0,
-            "fmuyHQHXlxA",
+            VideoId::new("fmuyHQHXlxA"),
             &cancel,
             |url, part, _| {
                 if url.ends_with("?audio=1") {
@@ -1161,7 +1159,7 @@ mod tests {
         let pcm = vec![1_000i16; super::super::pcm::MIN_FRAMES * super::super::pcm::CHANNELS];
         let covered_id = "C6Ir95oKIzg";
         let covered_opus = cached_opus(&directory.0, covered_id);
-        let redundant_m4a = cached(&directory.0, covered_id);
+        let redundant_m4a = cached(&directory.0, VideoId::new(covered_id));
         super::super::compress::encode_pcm_to_opus(
             &pcm,
             super::super::tracks::cache_window(covered_id),

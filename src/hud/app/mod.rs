@@ -126,7 +126,7 @@ pub(crate) struct App {
     music: crate::music::Player,
     pub sound_volume: u8,
     pub music_volume: u8,
-    last_music_track: Option<&'static str>,
+    last_music_track: Option<crate::music::VideoId>,
     last_music_cache_bytes: u64,
     could_reroll_music: bool,
     cutscene_clock: Option<(u64, u8, u64, Instant)>,

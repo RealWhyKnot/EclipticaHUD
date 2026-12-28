@@ -208,8 +208,8 @@ pub(crate) fn compress_m4a_to_opus(
     if cancel.is_cancelled() {
         return Err(CompressError::Cancelled);
     }
-    let window = cache_window(id);
-    let destination = cached_opus(directory, id);
+    let window = cache_window(id.as_str());
+    let destination = cached_opus(directory, id.as_str());
     if opus_cache_window(&destination).is_some_and(|existing| existing.covers(window)) {
         return Ok(destination);
     }
@@ -411,13 +411,19 @@ mod tests {
 
         let cancelled = Cancel::default();
         cancelled.cancel();
-        let cancel_err = compress_m4a_to_opus(&dir, "unknown0000", &wav_path, &cancelled)
-            .expect_err("cancelled compression should abort");
+        let cancel_err =
+            compress_m4a_to_opus(&dir, VideoId::new("unknown0000"), &wav_path, &cancelled)
+                .expect_err("cancelled compression should abort");
         assert!(matches!(cancel_err, CompressError::Cancelled));
         assert!(!cached_opus(&dir, "unknown0000").exists());
 
-        let opus_path = compress_m4a_to_opus(&dir, "unknown0000", &wav_path, &Cancel::default())
-            .expect("MF stream compresses to opus");
+        let opus_path = compress_m4a_to_opus(
+            &dir,
+            VideoId::new("unknown0000"),
+            &wav_path,
+            &Cancel::default(),
+        )
+        .expect("MF stream compresses to opus");
         let wav_bytes = std::fs::metadata(&wav_path).expect("wav size").len();
         let opus_bytes = std::fs::metadata(&opus_path).expect("opus size").len();
         assert!(opus_bytes > 1_000 && opus_bytes * 10 < wav_bytes);

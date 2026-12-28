@@ -13,7 +13,9 @@ pub(super) fn write_music_strip_html(out: &mut String, frame: &Frame) {
     let is_track_failing = frame.flags.has(Flag::MusicFailing);
     let is_muted = frame.flags.has(Flag::MusicMuted);
     let is_loading = frame.flags.has(Flag::MusicLoading);
-    let track_info = frame.music_track.and_then(crate::music::track_info);
+    let track_info = frame
+        .music_track
+        .and_then(|id| crate::music::track_info(id.as_str()));
     let (note_class, label, label_class, shown_origin) = if is_device_failing {
         (
             "ink-danger",
@@ -31,7 +33,7 @@ pub(super) fn write_music_strip_html(out: &mut String, frame: &Frame) {
     } else if is_muted {
         ("ink-dim", Cow::Borrowed("Muted"), "ink-dim", None)
     } else if is_loading {
-        match track_info {
+        match track_info.as_ref() {
             Some(info) => (
                 "ink-accent",
                 Cow::Owned(format!("{}\u{2026}", info.title)),
@@ -40,10 +42,10 @@ pub(super) fn write_music_strip_html(out: &mut String, frame: &Frame) {
             ),
             None => ("ink-dim", Cow::Borrowed("Loading\u{2026}"), "ink-dim", None),
         }
-    } else if let Some(info) = track_info {
+    } else if let Some(info) = track_info.as_ref() {
         (
             "ink-accent",
-            Cow::Borrowed(info.title),
+            Cow::Borrowed(info.title.as_ref()),
             "ink-text",
             Some(info.origin),
         )
@@ -135,7 +137,7 @@ mod tests {
             group_pages: 0,
             split_top: 0,
             sync: RunSync::Idle,
-            music_track: track,
+            music_track: track.map(crate::music::VideoId::new),
             music_cache_bytes: 0,
             vr_config: VrConfig::default(),
             fight_strike: 0,
@@ -170,7 +172,7 @@ mod tests {
             &mut added_boss,
             &test_frame(
                 Flags::default().with(Flag::Music, true),
-                Some("pvy9km7g6fw"),
+                Some("aCu93MKq7ec"),
             ),
         );
         assert!(added_boss.contains("class=\"music-origin music-origin-added\">ADDED</span>"));

@@ -1,4 +1,5 @@
-use super::super::tracks::{self, StageId, StageTier, Track};
+use super::super::tracks::{self, StageTier, Track};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Cue {
@@ -46,82 +47,83 @@ impl DesiredCue {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RerollZone {
     Intermission,
     StageTier(StageTier),
-    StageCurated(StageId, StageTier),
+    StageCurated(String, StageTier),
 }
 
 impl RerollZone {
-    pub(super) fn tracks(self) -> &'static [Track] {
+    pub(super) fn tracks(&self) -> Vec<Track> {
         match self {
-            RerollZone::Intermission => tracks::INTERMISSION,
-            RerollZone::StageTier(StageTier::Early) => tracks::STAGE_EARLY,
-            RerollZone::StageTier(StageTier::Middle) => tracks::STAGE_MIDDLE,
-            RerollZone::StageTier(StageTier::Late) => tracks::STAGE_LATE,
-            RerollZone::StageCurated(stage_id, tier) => stage_id.tracks_for(tier),
+            RerollZone::Intermission => tracks::intermission(),
+            RerollZone::StageTier(StageTier::Early) => tracks::stage_early(),
+            RerollZone::StageTier(StageTier::Middle) => tracks::stage_middle(),
+            RerollZone::StageTier(StageTier::Late) => tracks::stage_late(),
+            RerollZone::StageCurated(stage_key, tier) => tracks::stage_tracks(stage_key, *tier),
         }
     }
 
-    pub(super) fn len(self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.tracks().len()
     }
 }
 
+#[derive(Default)]
 pub(super) struct PoolCursors {
     intermission: usize,
     early: Option<usize>,
     middle: Option<usize>,
     late: Option<usize>,
-    curated: [[usize; StageTier::COUNT]; StageId::COUNT],
-}
-
-impl Default for PoolCursors {
-    fn default() -> PoolCursors {
-        PoolCursors {
-            intermission: 0,
-            early: None,
-            middle: None,
-            late: None,
-            curated: [[0; StageTier::COUNT]; StageId::COUNT],
-        }
-    }
+    curated: HashMap<(String, StageTier), usize>,
 }
 
 impl PoolCursors {
-    pub(super) fn cursor(&self, zone: RerollZone) -> usize {
+    pub(super) fn cursor(&self, zone: &RerollZone) -> usize {
         let len = zone.len();
+        if len == 0 {
+            return 0;
+        }
         match zone {
             RerollZone::Intermission => self.intermission % len,
             RerollZone::StageTier(StageTier::Early) => self.early.unwrap_or(0) % len,
             RerollZone::StageTier(StageTier::Middle) => self.middle.unwrap_or(0) % len,
             RerollZone::StageTier(StageTier::Late) => self.late.unwrap_or(0) % len,
-            RerollZone::StageCurated(stage_id, tier) => {
-                self.curated[stage_id.index()][tier.index()] % len
+            RerollZone::StageCurated(stage_key, tier) => {
+                self.curated
+                    .get(&(stage_key.clone(), *tier))
+                    .copied()
+                    .unwrap_or(0)
+                    % len
             }
         }
     }
 
-    pub(super) fn set_cursor(&mut self, zone: RerollZone, next_index: usize) {
-        let wrapped = next_index % zone.len();
+    pub(super) fn set_cursor(&mut self, zone: &RerollZone, next_index: usize) {
+        let len = zone.len();
+        if len == 0 {
+            return;
+        }
+        let wrapped = next_index % len;
         match zone {
             RerollZone::Intermission => self.intermission = wrapped,
             RerollZone::StageTier(StageTier::Early) => self.early = Some(wrapped),
             RerollZone::StageTier(StageTier::Middle) => self.middle = Some(wrapped),
             RerollZone::StageTier(StageTier::Late) => self.late = Some(wrapped),
-            RerollZone::StageCurated(stage_id, tier) => {
-                self.curated[stage_id.index()][tier.index()] = wrapped;
+            RerollZone::StageCurated(stage_key, tier) => {
+                self.curated.insert((stage_key.clone(), *tier), wrapped);
             }
         }
     }
 
-    pub(super) fn reset_curated(&mut self, stage_id: StageId, tier: StageTier) {
-        self.curated[stage_id.index()][tier.index()] = 0;
+    pub(super) fn reset_curated(&mut self, stage_key: &str, tier: StageTier) {
+        self.curated.insert((stage_key.to_string(), tier), 0);
     }
 
     pub(super) fn next_intermission(&mut self) -> Track {
-        let chosen = tracks::INTERMISSION[self.intermission % tracks::INTERMISSION.len()];
+        let pool = tracks::intermission();
+        let chosen = pool[self.intermission % pool.len()];
         self.intermission = self.intermission.wrapping_add(1);
         chosen
     }
@@ -129,23 +131,29 @@ impl PoolCursors {
     pub(super) fn pick_tier(&mut self, tier: StageTier, seed: u64) -> Track {
         let pool = RerollZone::StageTier(tier).tracks();
         match tier {
-            StageTier::Early => pick_from_pool(&mut self.early, pool, seed),
-            StageTier::Middle => pick_from_pool(&mut self.middle, pool, seed),
-            StageTier::Late => pick_from_pool(&mut self.late, pool, seed),
+            StageTier::Early => pick_from_pool(&mut self.early, &pool, seed),
+            StageTier::Middle => pick_from_pool(&mut self.middle, &pool, seed),
+            StageTier::Late => pick_from_pool(&mut self.late, &pool, seed),
         }
     }
 
-    pub(super) fn pick_curated(&mut self, stage_id: StageId, tier: StageTier) -> Track {
-        let pool = stage_id.tracks_for(tier);
-        let slot = &mut self.curated[stage_id.index()][tier.index()];
+    pub(super) fn pick_curated(&mut self, stage_key: &str, tier: StageTier) -> Option<Track> {
+        let pool = tracks::stage_tracks(stage_key, tier);
+        if pool.is_empty() {
+            return None;
+        }
+        let slot = self
+            .curated
+            .entry((stage_key.to_string(), tier))
+            .or_insert(0);
         let index = *slot % pool.len();
         *slot = (index + 1) % pool.len();
-        pool[index]
+        Some(pool[index])
     }
 
     pub(super) fn next_follow_up(
         &self,
-        zone: RerollZone,
+        zone: &RerollZone,
         current: Track,
         failed: &[Track],
     ) -> Option<Track> {
@@ -198,6 +206,38 @@ fn pick_from_pool(cursor: &mut Option<usize>, pool: &[Track], seed: u64) -> Trac
         .unwrap_or_else(|| crate::numeric::to_usize(seed % crate::numeric::to_u64(pool.len())));
     *cursor = Some((index + 1) % pool.len());
     pool[index]
+}
+
+pub(super) fn cutscene_cue(
+    boss_track: Option<Track>,
+    cutscene_ms: Option<u32>,
+    elapsed_ms: u32,
+    min_hold_ms: u32,
+    fade_out_ms: u32,
+    default_fade_in_ms: u32,
+) -> DesiredCue {
+    if let Some(track) = boss_track
+        && super::super::timing::should_pre_cue(
+            cutscene_ms,
+            elapsed_ms,
+            track.lead_in_ms,
+            min_hold_ms,
+        )
+    {
+        DesiredCue {
+            track: Some(track),
+            follow_up: None,
+            warm: None,
+            fade_override_ms: Some(track.effective_fade_in_ms(default_fade_in_ms)),
+        }
+    } else {
+        DesiredCue {
+            track: None,
+            follow_up: None,
+            warm: boss_track,
+            fade_override_ms: Some(fade_out_ms),
+        }
+    }
 }
 
 pub(crate) enum PoolUpdate {

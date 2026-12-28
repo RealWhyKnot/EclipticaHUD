@@ -797,7 +797,10 @@ mod tests {
         output.handle(Command::Failed(other), &library, &status);
         assert!(!status.is_loading());
         assert!(status.is_track_failing());
-        assert_eq!(status.take_failed_track_id(), Some("M3S5hhvpDDg"));
+        assert_eq!(
+            status.take_failed_track_id(),
+            Some(crate::music::VideoId::new("M3S5hhvpDDg"))
+        );
         assert_eq!(status.take_failed_track_id(), None);
     }
 
@@ -953,7 +956,7 @@ mod tests {
         let (library, jobs) = channel();
         let status = Status::default();
         let mut output = Output::new();
-        let incoming = Track::from("pvy9km7g6fw");
+        let incoming = Track::from("aCu93MKq7ec");
 
         assert!(output.wait().is_none());
         output.handle(

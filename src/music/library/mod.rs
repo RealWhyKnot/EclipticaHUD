@@ -84,6 +84,7 @@ impl Library {
             Job::Need(track) => return self.need(track, audio),
             Job::Warm(track) => return self.warm(track),
             Job::SetRedoneStageMusic(is_enabled) => self.set_redone_stage_music(is_enabled),
+            Job::ReloadCatalog => self.reload_catalog(),
             Job::Resume => self.resume(),
             Job::Pause => self.pause(),
             Job::ClearCache => self.clear_cache(status),
@@ -108,6 +109,16 @@ impl Library {
         }
     }
 
+    fn reload_catalog(&mut self) {
+        self.has_pruned = false;
+        self.failed_at.clear();
+        self.compress_failed_at.clear();
+        if !self.is_paused {
+            self.rebuild_prefetch_queue();
+            self.rebuild_compress_queue();
+        }
+    }
+
     fn rebuild_prefetch_queue(&mut self) {
         let Some(directory) = self.directory.as_deref() else {
             return;
@@ -116,7 +127,7 @@ impl Library {
         let order = tracks::prefetch_order_for(self.use_redone_stage_music);
         self.queue = order
             .into_iter()
-            .filter(|id| Some(*id) != busy && cached_ready(directory, id).is_none())
+            .filter(|&id| Some(id) != busy && cached_ready(directory, id).is_none())
             .collect();
     }
 
@@ -127,9 +138,9 @@ impl Library {
         let busy_compress = self.compressing.as_ref().map(|compress| compress.0);
         let mut to_compress: Vec<(u64, VideoId)> = tracks::all()
             .into_iter()
-            .filter(|id| {
-                Some(*id) != busy_compress
-                    && !is_opus_cached(directory, id)
+            .filter(|&id| {
+                Some(id) != busy_compress
+                    && !is_opus_cached(directory, id.as_str())
                     && is_media(&cached(directory, id))
             })
             .map(|id| {
@@ -169,14 +180,14 @@ impl Library {
     }
 
     fn needs_compression(&self, id: VideoId) -> bool {
-        self.directory
-            .as_deref()
-            .is_some_and(|folder| !is_opus_cached(folder, id) && is_media(&cached(folder, id)))
+        self.directory.as_deref().is_some_and(|folder| {
+            !is_opus_cached(folder, id.as_str()) && is_media(&cached(folder, id))
+        })
     }
 
     fn has_compress_failed_within(&self, id: VideoId, window: Duration) -> bool {
         self.compress_failed_at
-            .get(id)
+            .get(&id)
             .is_some_and(|failed_at| failed_at.elapsed() < window)
     }
 
@@ -195,7 +206,7 @@ impl Library {
 
     fn has_failed_within(&self, id: VideoId, window: Duration) -> bool {
         self.failed_at
-            .get(id)
+            .get(&id)
             .is_some_and(|failed_at| failed_at.elapsed() < window)
     }
 
@@ -349,7 +360,7 @@ impl Library {
             .retain(|(_, clip)| clip.read().fill() != Fill::Failed);
         match result {
             Ok(()) => {
-                self.failed_at.remove(track.id);
+                self.failed_at.remove(&track.id);
                 self.enqueue_compress(track.id);
                 self.refresh_cache_bytes(status);
                 if is_demanded {
@@ -370,7 +381,7 @@ impl Library {
         self.next_at = self.next_at.max(Instant::now() + PREFETCH_GAP);
         match result {
             Ok(()) => {
-                self.failed_at.remove(id);
+                self.failed_at.remove(&id);
                 debug!("{id} cached");
                 self.enqueue_compress(id);
                 self.refresh_cache_bytes(status);
@@ -392,7 +403,7 @@ impl Library {
         self.next_at = self.next_at.max(Instant::now() + COMPRESS_GAP);
         match result {
             Ok(()) => {
-                self.compress_failed_at.remove(id);
+                self.compress_failed_at.remove(&id);
                 debug!("{id} compressed to opus");
                 self.refresh_cache_bytes(status);
             }
@@ -588,8 +599,8 @@ mod tests {
             let pcm = vec![1_000i16; super::super::pcm::MIN_FRAMES * super::super::pcm::CHANNELS];
             super::super::compress::encode_pcm_to_opus(
                 &pcm,
-                tracks::cache_window(id),
-                &super::super::fetch::cached_opus(&self.0, id),
+                tracks::cache_window(id.as_str()),
+                &super::super::fetch::cached_opus(&self.0, id.as_str()),
             )
             .expect("test opus writes");
         }
@@ -698,7 +709,7 @@ mod tests {
         let expected = tracks::prefetch_order();
         let actual: Vec<VideoId> = queued_library.queue.iter().copied().collect();
         assert_eq!(actual, expected);
-        assert_eq!(actual.first().copied(), Some(tracks::LOBBY.id));
+        assert_eq!(actual.first().copied(), Some(tracks::lobby().id));
     }
 
     #[test]
@@ -1020,7 +1031,7 @@ mod tests {
         assert!(lib.compress_failed_at.is_empty());
         assert!(lib.warned.is_empty());
         assert_eq!(status.cache_bytes(), 0);
-        assert!(!super::super::fetch::cached_opus(&directory.0, OTHER.id).exists());
+        assert!(!super::super::fetch::cached_opus(&directory.0, OTHER.id.as_str()).exists());
 
         let zip_dir = TestDirectory::new("clear-cache-compress");
         zip_dir.cache(OTHER.id);
@@ -1043,7 +1054,7 @@ mod tests {
     #[test]
     fn maybe_prune_requeues_pruned_stale_opus_and_fetched_enqueues_uncompressed_m4a() {
         let directory = TestDirectory::new("prune-requeue");
-        let stale_opus = super::super::fetch::cached_opus(&directory.0, OTHER.id);
+        let stale_opus = super::super::fetch::cached_opus(&directory.0, OTHER.id.as_str());
         let pcm = vec![1_000i16; super::super::pcm::MIN_FRAMES * super::super::pcm::CHANNELS];
         super::super::compress::encode_pcm_to_opus(
             &pcm,

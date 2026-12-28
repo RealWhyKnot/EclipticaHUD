@@ -1,9 +1,11 @@
+mod catalog;
 mod check;
 mod com;
 mod compress;
 mod decode;
 mod director;
 mod fetch;
+mod id;
 mod library;
 mod mixer;
 mod output;
@@ -18,6 +20,7 @@ mod tracks;
 
 pub(crate) use check::check;
 use director::{Director, PoolUpdate};
+pub(crate) use id::VideoId;
 use library::Job;
 use output::Command;
 pub(crate) use pcm::DEFAULT_VOLUME;
@@ -70,6 +73,7 @@ impl Engine {
             .spawn(move || {
                 library::run(&library_receiver, &to_library, &to_audio, &library_status);
             })?;
+        catalog::spawn_refresh(library.clone());
         Ok((Engine { audio, library }, [output, library_thread]))
     }
 }
@@ -381,7 +385,7 @@ mod tests {
         assert!(!player.reroll());
 
         player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
-        assert_eq!(player.active_track(), Some(tracks::LOBBY));
+        assert_eq!(player.active_track(), Some(tracks::lobby()));
         assert!(!player.can_reroll());
 
         player.status.set_track_failing(true);
@@ -416,11 +420,13 @@ mod tests {
             "Boss JimBringerPhase3 dead, personal damage dealt: ",
         );
         player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
-        assert_eq!(player.active_track(), Some(tracks::JIM_ENDING));
+        assert_eq!(player.active_track(), Some(tracks::jim_ending()));
         assert!(!player.can_reroll());
 
-        player.status.set_follow_up_track(Some(tracks::END_OF_TIME));
-        assert_eq!(player.active_track(), Some(tracks::END_OF_TIME));
+        player
+            .status
+            .set_follow_up_track(Some(tracks::end_of_time()));
+        assert_eq!(player.active_track(), Some(tracks::end_of_time()));
         assert!(!player.can_reroll());
 
         feed(
@@ -459,22 +465,24 @@ mod tests {
         feed(&mut state, &mut seconds, "ECLIPTICA - now in intermission");
         let mut player = Player::default();
         player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
-        assert_eq!(player.active_track(), Some(tracks::INTERMISSION[0]));
+        assert_eq!(player.active_track(), Some(tracks::intermission()[0]));
 
-        player.status.set_follow_up_track(Some(tracks::END_OF_TIME));
-        assert_eq!(player.active_track(), Some(tracks::INTERMISSION[0]));
-
-        assert!(player.reroll());
-        assert_eq!(player.status.follow_up_track_id(), None);
-        assert_eq!(player.active_track(), Some(tracks::INTERMISSION[1]));
         player
             .status
-            .set_follow_up_track(Some(tracks::INTERMISSION[0]));
-        assert_eq!(player.active_track(), Some(tracks::INTERMISSION[1]));
+            .set_follow_up_track(Some(tracks::end_of_time()));
+        assert_eq!(player.active_track(), Some(tracks::intermission()[0]));
 
         assert!(player.reroll());
         assert_eq!(player.status.follow_up_track_id(), None);
-        assert_eq!(player.active_track(), Some(tracks::INTERMISSION[2]));
+        assert_eq!(player.active_track(), Some(tracks::intermission()[1]));
+        player
+            .status
+            .set_follow_up_track(Some(tracks::intermission()[0]));
+        assert_eq!(player.active_track(), Some(tracks::intermission()[1]));
+
+        assert!(player.reroll());
+        assert_eq!(player.status.follow_up_track_id(), None);
+        assert_eq!(player.active_track(), Some(tracks::intermission()[2]));
 
         feed(
             &mut state,
@@ -492,13 +500,15 @@ mod tests {
             "Boss JimBringerPhase3 dead, personal damage dealt: ",
         );
         player.drive(&Scene::of(&state, true), DEFAULT_VOLUME);
-        assert_eq!(player.active_track(), Some(tracks::JIM_ENDING));
+        assert_eq!(player.active_track(), Some(tracks::jim_ending()));
 
-        player.status.set_follow_up_track(Some(tracks::LOBBY));
-        assert_eq!(player.active_track(), Some(tracks::JIM_ENDING));
+        player.status.set_follow_up_track(Some(tracks::lobby()));
+        assert_eq!(player.active_track(), Some(tracks::jim_ending()));
 
-        player.status.set_follow_up_track(Some(tracks::END_OF_TIME));
-        assert_eq!(player.active_track(), Some(tracks::END_OF_TIME));
+        player
+            .status
+            .set_follow_up_track(Some(tracks::end_of_time()));
+        assert_eq!(player.active_track(), Some(tracks::end_of_time()));
 
         feed(
             &mut state,
@@ -509,7 +519,9 @@ mod tests {
         assert_eq!(player.status.follow_up_track_id(), None);
         assert_eq!(player.active_track(), None);
 
-        player.status.set_follow_up_track(Some(tracks::END_OF_TIME));
+        player
+            .status
+            .set_follow_up_track(Some(tracks::end_of_time()));
         assert_eq!(player.active_track(), None);
     }
 
@@ -630,15 +642,15 @@ mod tests {
         let _ = audio_rx.try_iter().count();
         assert_eq!(
             player.active_track(),
-            Some(tracks::StageId::HallOfBeginnings.tracks_for(tracks::StageTier::Early)[0])
+            Some(tracks::stage_tracks("hallofbeginnings", tracks::StageTier::Early)[0])
         );
         player.set_redone_stage_music(false);
         let kept = player.active_track().expect("original hall track kept");
-        assert!(tracks::STAGE_EARLY.contains(&kept));
+        assert!(tracks::stage_early().contains(&kept));
         assert!(matches!(
             audio_rx.try_recv(),
             Ok(Command::FollowUp(current, Some(next)))
-                if current == kept && tracks::STAGE_EARLY.contains(&next) && next != kept
+                if current == kept && tracks::stage_early().contains(&next) && next != kept
         ));
         assert!(matches!(
             library_rx.try_recv(),
@@ -655,11 +667,11 @@ mod tests {
         let _ = audio_rx.try_iter().count();
         assert_eq!(
             player.active_track(),
-            Some(tracks::StageId::CopiedCity.tracks_for(tracks::StageTier::Early)[0])
+            Some(tracks::stage_tracks("copiedcity", tracks::StageTier::Early)[0])
         );
         player.set_redone_stage_music(false);
         let active = player.active_track().expect("base track");
-        assert!(tracks::STAGE_EARLY.contains(&active));
+        assert!(tracks::stage_early().contains(&active));
         assert!(matches!(
             audio_rx.try_recv(),
             Ok(Command::Want(cue)) if cue.track == Some(active)

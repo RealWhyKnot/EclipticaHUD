@@ -1,82 +1,26 @@
-use crate::game::names::clean_boss_name;
+use super::catalog;
 
 const MIN_PRE_CUE_CUTSCENE_MS: u32 = 5_000;
 pub(crate) const PHASE_ONE_MIN_HOLD_MS: u32 = 1_000;
 pub(crate) const PHASE_NEXT_MIN_HOLD_MS: u32 = 1_800;
 pub(crate) const MIDFIGHT_IMMOBILE_DEBOUNCE_MS: u32 = 1_000;
 
-const INTRO_DURATIONS_MS: &[(&str, u32)] = &[
-    ("Amaziah", 9_000),
-    ("AntKing", 22_000),
-    ("AntKingPhase2", 25_000),
-    ("BlackLily", 12_000),
-    ("Bravera", 24_000),
-    ("BraveraPhase2", 13_000),
-    ("BuffNoob", 28_000),
-    ("ConeHead", 31_000),
-    ("ConeHeadPhase2", 24_000),
-    ("Corus", 18_000),
-    ("CorusPhase2", 11_000),
-    ("DarkMouth", 10_000),
-    ("DoctorBeefcake", 24_000),
-    ("ERNASlicer", 34_000),
-    ("FlyLord", 17_000),
-    ("Gilgamesh", 114_000),
-    ("GilgameshPhase2", 51_000),
-    ("GilgameshPhase3", 55_000),
-    ("GoldenGrouch", 70_000),
-    ("Gravetender", 16_000),
-    ("Hakli", 21_000),
-    ("JackedPumpkin", 30_000),
-    ("JimBringer", 220_000),
-    ("JimBringerPhase2", 170_000),
-    ("JimBringerPhase3", 125_000),
-    ("Kakarot", 22_000),
-    ("Kodama", 19_000),
-    ("M41D", 11_000),
-    ("ManalyteAncient", 20_000),
-    ("ManalyteAncientPhase2", 12_000),
-    ("Maxipuss", 22_000),
-    ("Mephiel", 21_000),
-    ("MephielPhase2", 13_000),
-    ("Middleman", 31_000),
-    ("Nan", 13_000),
-    ("NeoPilot", 19_000),
-    ("OnyxPilot", 17_000),
-    ("Oone", 37_000),
-    ("Pandora", 8_000),
-    ("Pride", 27_000),
-    ("QueenBug", 11_000),
-    ("QueenVolt", 15_000),
-    ("Steven", 19_000),
-    ("Yuki", 13_000),
-    ("YukiPhase2", 8_000),
-    ("Zaveah", 15_000),
-];
-
 pub(crate) fn intro_duration_ms(raw_name: &str) -> Option<u32> {
-    let cleaned = clean_boss_name(raw_name);
-    INTRO_DURATIONS_MS
-        .iter()
-        .find(|(boss, _)| *boss == cleaned)
-        .map(|(_, duration_ms)| *duration_ms)
+    catalog::snapshot()
+        .boss_timing(raw_name)
+        .and_then(|timing| timing.intro)
 }
 
 pub(crate) fn phase_transition_duration_ms(raw_name: &str) -> Option<u32> {
-    match clean_boss_name(raw_name) {
-        "GilgameshPhase3" => Some(18_000),
-        "Oone" => Some(24_000),
-        "M41D" => Some(6_000),
-        _ => None,
-    }
+    catalog::snapshot()
+        .boss_timing(raw_name)
+        .and_then(|timing| timing.phase_transition)
 }
 
 pub(crate) fn midfight_transition_min_hold_ms(raw_name: &str) -> Option<u32> {
-    match clean_boss_name(raw_name) {
-        "Oone" => Some(10_000),
-        "M41D" => Some(2_500),
-        _ => None,
-    }
+    catalog::snapshot()
+        .boss_timing(raw_name)
+        .and_then(|timing| timing.midfight_min_hold)
 }
 
 pub(crate) fn pre_cue_start_ms(
@@ -107,13 +51,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn intro_duration_table_is_sorted_and_strips_clone_suffix() {
-        assert_eq!(INTRO_DURATIONS_MS.len(), 46);
-        assert!(
-            INTRO_DURATIONS_MS
-                .windows(2)
-                .all(|pair| pair[0].0 < pair[1].0)
-        );
+    fn intro_duration_table_resolves_known_bosses_and_strips_clone_suffix() {
+        assert_eq!(catalog::snapshot().timings.len(), 46);
         assert_eq!(intro_duration_ms("Amaziah"), Some(9_000));
         assert_eq!(intro_duration_ms("DoctorBeefcake(Clone)"), Some(24_000));
         assert_eq!(intro_duration_ms("ERNASlicer(Clone)"), Some(34_000));
@@ -142,74 +81,21 @@ mod tests {
         );
         assert_eq!(phase_transition_duration_ms("  Oone  "), Some(24_000));
         assert_eq!(phase_transition_duration_ms("M41D(Clone)"), Some(6_000));
-        assert_eq!(phase_transition_duration_ms("Pandora"), None);
-        assert_eq!(phase_transition_duration_ms("Gilgamesh"), None);
         assert_eq!(midfight_transition_min_hold_ms("Oone(Clone)"), Some(10_000));
         assert_eq!(midfight_transition_min_hold_ms("M41D(Clone)"), Some(2_500));
-        assert_eq!(midfight_transition_min_hold_ms("GilgameshPhase3"), None);
+        assert_eq!(midfight_transition_min_hold_ms("Corus"), None);
+        assert_eq!(phase_transition_duration_ms("Corus"), None);
     }
 
     #[test]
-    fn should_pre_cue_enforces_cutscene_boundaries_and_clamps_long_buildups() {
-        assert!(!should_pre_cue(None, 20_000, 3_000, PHASE_ONE_MIN_HOLD_MS));
-        assert!(!should_pre_cue(
-            Some(20_000),
-            20_000,
-            0,
-            PHASE_ONE_MIN_HOLD_MS
-        ));
-        assert!(!should_pre_cue(
-            Some(4_999),
-            4_999,
-            1_000,
-            PHASE_ONE_MIN_HOLD_MS
-        ));
-        assert_eq!(
-            pre_cue_start_ms(Some(8_000), 12_000, PHASE_ONE_MIN_HOLD_MS),
-            Some(1_000)
-        );
-        assert!(!should_pre_cue(
-            Some(8_000),
-            999,
-            12_000,
-            PHASE_ONE_MIN_HOLD_MS
-        ));
-        assert!(should_pre_cue(
-            Some(8_000),
-            1_000,
-            12_000,
-            PHASE_ONE_MIN_HOLD_MS
-        ));
+    fn pre_cue_waits_for_cutscene_lead_in_and_clamps_to_min_hold() {
+        assert_eq!(pre_cue_start_ms(Some(114_000), 16_400, 1_000), Some(97_600));
+        assert_eq!(pre_cue_start_ms(Some(10_000), 12_000, 1_800), Some(1_800));
+        assert_eq!(pre_cue_start_ms(Some(4_999), 1_000, 1_000), None);
         assert_eq!(pre_cue_start_ms(Some(6_000), 6_000, 6_000), None);
-        assert!(!should_pre_cue(
-            Some(6_000),
-            4_999,
-            1_000,
-            PHASE_ONE_MIN_HOLD_MS
-        ));
-        assert!(should_pre_cue(
-            Some(6_000),
-            5_000,
-            1_000,
-            PHASE_ONE_MIN_HOLD_MS
-        ));
-        assert!(!should_pre_cue(
-            Some(18_000),
-            14_999,
-            3_000,
-            PHASE_NEXT_MIN_HOLD_MS
-        ));
-        assert!(should_pre_cue(
-            Some(18_000),
-            15_000,
-            3_000,
-            PHASE_NEXT_MIN_HOLD_MS
-        ));
-        assert!(should_pre_cue(
-            Some(18_000),
-            25_000,
-            3_000,
-            PHASE_NEXT_MIN_HOLD_MS
-        ));
+        assert_eq!(pre_cue_start_ms(Some(20_000), 0, 1_000), None);
+        assert_eq!(pre_cue_start_ms(None, 5_000, 1_000), None);
+        assert!(!should_pre_cue(Some(34_000), 24_599, 9_400, 1_000));
+        assert!(should_pre_cue(Some(34_000), 24_600, 9_400, 1_000));
     }
 }

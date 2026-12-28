@@ -171,9 +171,11 @@ pub(crate) fn status(request: &Handle) -> Option<u32> {
     is_ok.then_some(code)
 }
 
-fn latest_release(request: &Handle) -> Option<String> {
-    let name = wide("x-latest-release");
-    let mut text = [0u16; MAX_TAG_LEN + 1];
+const MAX_HEADER_LEN: usize = 256;
+
+pub(crate) fn header(request: &Handle, header_name: &str) -> Option<String> {
+    let name = wide(header_name);
+    let mut text = [0u16; MAX_HEADER_LEN + 1];
     let mut len = crate::numeric::to_u32(std::mem::size_of_val(&text));
     // SAFETY: the request handle is live, `name` is NUL-terminated, and `len` is the size of `text` in bytes.
     let is_ok = unsafe {
@@ -190,6 +192,10 @@ fn latest_release(request: &Handle) -> Option<String> {
     is_ok
         .then(|| String::from_utf16(text.get(..count)?).ok())
         .flatten()
+}
+
+fn latest_release(request: &Handle) -> Option<String> {
+    header(request, "x-latest-release").filter(|value| value.len() <= MAX_TAG_LEN)
 }
 
 pub(crate) fn send_http(

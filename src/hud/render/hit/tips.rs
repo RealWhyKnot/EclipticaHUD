@@ -10,7 +10,7 @@ pub(crate) struct TooltipContext<'name> {
     pub board_status: u8,
     pub board_name: Option<&'name str>,
     pub board_delete: u8,
-    pub music_track: Option<&'static str>,
+    pub music_track: Option<crate::music::VideoId>,
     pub music_cache_bytes: u64,
 }
 
@@ -134,7 +134,7 @@ impl Hit {
             Hit::Info(Info::MusicTrack) if context.flags.has(Flag::MusicMuted) => Some(
                 context
                     .music_track
-                    .and_then(crate::music::track_info)
+                    .and_then(|id| crate::music::track_info(id.as_str()))
                     .map_or(Cow::Borrowed("Old music is muted"), |info| {
                         Cow::Owned(format!(
                             "{} by {} ({}, muted)",
@@ -147,7 +147,7 @@ impl Hit {
             Hit::Info(Info::MusicTrack) if context.flags.has(Flag::MusicLoading) => Some(
                 context
                     .music_track
-                    .and_then(crate::music::track_info)
+                    .and_then(|id| crate::music::track_info(id.as_str()))
                     .map_or(Cow::Borrowed("Loading track"), |info| {
                         Cow::Owned(format!(
                             "Loading {} by {} ({})",
@@ -160,7 +160,7 @@ impl Hit {
             Hit::Info(Info::MusicTrack) => Some(
                 context
                     .music_track
-                    .and_then(crate::music::track_info)
+                    .and_then(|id| crate::music::track_info(id.as_str()))
                     .map_or(Cow::Borrowed("No old music plays in this zone"), |info| {
                         Cow::Owned(format!(
                             "{} by {} ({})",

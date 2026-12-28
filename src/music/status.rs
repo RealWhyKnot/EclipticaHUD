@@ -1,13 +1,14 @@
-use super::tracks::{self, Track};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use super::tracks::{Track, VideoId};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(crate) struct Status {
     is_track_failing: AtomicBool,
     is_device_failing: AtomicBool,
     is_loading: AtomicBool,
     has_played: AtomicBool,
-    follow_up_track_index: AtomicUsize,
-    failed_track_index: AtomicUsize,
+    follow_up_track: Mutex<Option<VideoId>>,
+    failed_track: Mutex<Option<VideoId>>,
     cache_bytes: AtomicU64,
 }
 
@@ -18,8 +19,8 @@ impl Default for Status {
             is_device_failing: AtomicBool::new(false),
             is_loading: AtomicBool::new(false),
             has_played: AtomicBool::new(false),
-            follow_up_track_index: AtomicUsize::new(usize::MAX),
-            failed_track_index: AtomicUsize::new(usize::MAX),
+            follow_up_track: Mutex::new(None),
+            failed_track: Mutex::new(None),
             cache_bytes: AtomicU64::new(0),
         }
     }
@@ -63,35 +64,26 @@ impl Status {
     }
 
     pub(crate) fn set_follow_up_track(&self, track: Option<Track>) {
-        let index = track
-            .and_then(|value| tracks::index_of(value.id))
-            .unwrap_or(usize::MAX);
-        self.follow_up_track_index.store(index, Ordering::Relaxed);
+        if let Ok(mut guard) = self.follow_up_track.lock() {
+            *guard = track.map(|value| value.id);
+        }
     }
 
-    pub(crate) fn follow_up_track_id(&self) -> Option<&'static str> {
-        let index = self.follow_up_track_index.load(Ordering::Relaxed);
-        if index == usize::MAX {
-            None
-        } else {
-            tracks::id_by_index(index)
-        }
+    pub(crate) fn follow_up_track_id(&self) -> Option<VideoId> {
+        self.follow_up_track.lock().ok().and_then(|guard| *guard)
     }
 
     pub(crate) fn set_failed_track(&self, track: Option<Track>) {
-        let index = track
-            .and_then(|value| tracks::index_of(value.id))
-            .unwrap_or(usize::MAX);
-        self.failed_track_index.store(index, Ordering::Relaxed);
+        if let Ok(mut guard) = self.failed_track.lock() {
+            *guard = track.map(|value| value.id);
+        }
     }
 
-    pub(crate) fn take_failed_track_id(&self) -> Option<&'static str> {
-        let index = self.failed_track_index.swap(usize::MAX, Ordering::Relaxed);
-        if index == usize::MAX {
-            None
-        } else {
-            tracks::id_by_index(index)
-        }
+    pub(crate) fn take_failed_track_id(&self) -> Option<VideoId> {
+        self.failed_track
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
     }
 
     pub(crate) fn set_cache_bytes(&self, bytes: u64) {

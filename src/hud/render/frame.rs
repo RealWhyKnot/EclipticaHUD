@@ -57,7 +57,7 @@ pub(crate) struct Frame {
     pub group_pages: usize,
     pub split_top: usize,
     pub sync: RunSync,
-    pub music_track: Option<&'static str>,
+    pub music_track: Option<crate::music::VideoId>,
     pub music_cache_bytes: u64,
     pub vr_config: VrConfig,
     pub fight_strike: u64,

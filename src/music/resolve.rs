@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn the_request_asks_for_audio_only_without_hls() {
-        let body = request("lhuJa0xypYc");
+        let body = request(VideoId::new("lhuJa0xypYc"));
         assert_eq!(json_str(&body, "action").as_deref(), Some("resolve"));
         assert_eq!(
             json_str(&body, "url").as_deref(),
@@ -370,7 +370,7 @@ mod tests {
             pipe(
                 &name,
                 Duration::from_millis(50),
-                "lhuJa0xypYc",
+                VideoId::new("lhuJa0xypYc"),
                 &Cancel::default()
             ),
             None
@@ -382,7 +382,7 @@ mod tests {
         let pre_cancelled = Cancel::default();
         pre_cancelled.cancel();
         assert!(matches!(
-            resolve("lhuJa0xypYc", &pre_cancelled),
+            resolve(VideoId::new("lhuJa0xypYc"), &pre_cancelled),
             Err(ResolveError::Cancelled)
         ));
 
@@ -395,7 +395,12 @@ mod tests {
         });
         let started = Instant::now();
         assert_eq!(
-            pipe(&name, Duration::from_secs(20), "lhuJa0xypYc", &cancel),
+            pipe(
+                &name,
+                Duration::from_secs(20),
+                VideoId::new("lhuJa0xypYc"),
+                &cancel
+            ),
             Some(Err(ResolveError::Cancelled))
         );
         canceller.join().expect("canceller thread exits cleanly");
@@ -444,12 +449,12 @@ mod tests {
             pipe(
                 &name,
                 Duration::from_mins(1),
-                "lhuJa0xypYc",
+                VideoId::new("lhuJa0xypYc"),
                 &Cancel::default()
             ),
             Some(Ok("https://a/b".to_string()))
         );
         let asked = answering.join().expect("the server thread doesn't panic");
-        assert_eq!(asked, format!("{}\n", request("lhuJa0xypYc")));
+        assert_eq!(asked, format!("{}\n", request(VideoId::new("lhuJa0xypYc"))));
     }
 }

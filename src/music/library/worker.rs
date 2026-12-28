@@ -18,6 +18,7 @@ pub(crate) enum Job {
     Need(Track),
     Warm(Track),
     SetRedoneStageMusic(bool),
+    ReloadCatalog,
     Resume,
     Pause,
     ClearCache,

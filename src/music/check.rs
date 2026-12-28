@@ -186,11 +186,11 @@ mod tests {
                 tracks::track_for("Corus", 2).expect("Corus P2"),
                 tracks::track_for("JimBringer", 3).expect("Jim P3"),
                 tracks::track_for("Corus", 1).expect("Corus P1"),
-                tracks::LOBBY,
-                tracks::INTERMISSION[0],
-                tracks::BRINGER_DESERT,
-                tracks::JIM_ENDING,
-                tracks::END_OF_TIME,
+                tracks::lobby(),
+                tracks::intermission()[0],
+                tracks::bringer_desert(),
+                tracks::jim_ending(),
+                tracks::end_of_time(),
             ]
         );
     }
