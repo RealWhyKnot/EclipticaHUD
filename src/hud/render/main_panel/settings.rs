@@ -46,6 +46,7 @@ pub(super) fn write_settings_html(out: &mut String, frame: &Frame) {
     write_vr_overlay_row(out, frame);
     write_sharing_settings_html(out, frame);
     write_delete_row(out, frame);
+    write_support_row(out, frame);
     out.push_str("</div></div>");
 }
 
@@ -340,6 +341,15 @@ fn write_delete_row(out: &mut String, frame: &Frame) {
     let _ = write!(
         out,
         "<div class=\"setting-row\"><span class=\"setting-label\">BOARD KILLS</span><div class=\"setting-controls\"><div id=\"hit-board-delete\" data-hit=\"board-delete\" class=\"btn btn-md {del_class}\" style=\"min-width:80px;\">{word}</div></div></div>"
+    );
+}
+
+fn write_support_row(out: &mut String, frame: &Frame) {
+    let is_usable = !frame.flags.has(Flag::PromptOpen);
+    let ctrl_class = frame.control(Hit::Support).usable(is_usable).class_name();
+    let _ = write!(
+        out,
+        "<div class=\"setting-row\"><span class=\"setting-label\">SUPPORT</span><div class=\"setting-controls\"><div id=\"hit-support\" data-hit=\"support\" class=\"btn btn-md {ctrl_class}\" style=\"min-width:80px;\">Supporters</div></div></div>"
     );
 }
 

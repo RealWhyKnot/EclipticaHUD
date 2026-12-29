@@ -20,7 +20,8 @@ pub(crate) use frame::{
     DamageMode, Environment, Frame, LogView, PartyFight, PartyPane, PartyView, RunSync,
 };
 pub(crate) use hit::{
-    DELETE_ARMED, DELETE_BUSY, Hit, Info, LogHit, PartyHit, PartyHitOptions, Pointer, is_tip_ready,
+    DELETE_ARMED, DELETE_BUSY, Hit, Info, LogHit, PartyHit, PartyHitOptions, Pointer, SUPPORT_URL,
+    is_tip_ready,
 };
 pub(crate) use layout::*;
 pub(crate) use main_panel::splits_visible_rows;

@@ -186,6 +186,9 @@ impl Hit {
             Hit::SoundVolume => "Alert sound volume; drag, click or scroll to change it",
             Hit::VrHand => "Which controller holds the SteamVR overlay; click to switch",
             Hit::VrPlace => "Where the overlay sits on your hand; click to switch",
+            Hit::Support => {
+                "After you support me on Patreon, you can choose to show your display name and tier on my sites."
+            }
             _ => return None,
         }))
     }
@@ -303,7 +306,8 @@ impl Hit {
             | Hit::MusicMute
             | Hit::MusicSkip
             | Hit::Board
-            | Hit::BoardDelete => Cow::Borrowed(""),
+            | Hit::BoardDelete
+            | Hit::Support => Cow::Borrowed(""),
         }
     }
 }

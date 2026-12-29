@@ -380,7 +380,8 @@ impl App {
             | Hit::VrHand
             | Hit::VrPlace
             | Hit::Usage
-            | Hit::Board => self.flags.has(Flag::SettingsOpen),
+            | Hit::Board
+            | Hit::Support => self.flags.has(Flag::SettingsOpen),
             Hit::RedoneStageMusic => {
                 self.flags.has(Flag::SettingsOpen) && self.flags.has(Flag::Music)
             }
@@ -543,7 +544,8 @@ impl App {
             | Hit::VrPlace
             | Hit::Usage
             | Hit::Board
-            | Hit::BoardDelete => false,
+            | Hit::BoardDelete
+            | Hit::Support => false,
         }
     }
 

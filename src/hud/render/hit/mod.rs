@@ -11,6 +11,7 @@ const TIP_DELAY_MS: u128 = 450;
 
 pub(crate) const DELETE_ARMED: u8 = 1;
 pub(crate) const DELETE_BUSY: u8 = 2;
+pub(crate) const SUPPORT_URL: &str = "https://ecliptica.whyknot.dev/supporters";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Hit {
@@ -35,6 +36,7 @@ pub(crate) enum Hit {
     Usage,
     Board,
     BoardDelete,
+    Support,
     Log,
     Close,
     Update,
@@ -197,6 +199,7 @@ impl Hit {
             Self::Usage => "usage",
             Self::Board => "board",
             Self::BoardDelete => "board-delete",
+            Self::Support => "support",
             Self::Log => "log",
             Self::Close => "close",
             Self::Update => "update",
@@ -241,6 +244,7 @@ impl Hit {
             "usage" => Some(Self::Usage),
             "board" => Some(Self::Board),
             "board-delete" => Some(Self::BoardDelete),
+            "support" => Some(Self::Support),
             "log" => Some(Self::Log),
             "close" => Some(Self::Close),
             "update" => Some(Self::Update),

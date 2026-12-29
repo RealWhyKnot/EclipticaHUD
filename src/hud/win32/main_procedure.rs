@@ -334,6 +334,9 @@ unsafe fn main_click(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
                                     let _ = crate::vr::save_config(app.vr_config());
                                 }
                             }
+                            Hit::Support => {
+                                open_support();
+                            }
                             _ => {
                                 app.activate(hit);
                             }
@@ -458,5 +461,32 @@ unsafe fn main_frame(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -
             }
             _ => DefWindowProcW(hwnd, message, wparam, lparam),
         }
+    }
+}
+
+fn open_support() {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let verb: Vec<u16> = OsStr::new("open").encode_wide().chain([0]).collect();
+    let target: Vec<u16> = OsStr::new(crate::hud::render::SUPPORT_URL)
+        .encode_wide()
+        .chain([0])
+        .collect();
+    // SAFETY: `verb` and `target` are NUL-terminated UTF-16 strings kept alive for the call.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.addr() <= 32 {
+        tracing::warn!("Could not open browser for support link");
     }
 }
