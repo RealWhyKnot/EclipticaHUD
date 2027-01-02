@@ -51,8 +51,8 @@ pub(super) fn saved_position(name: &str, width: i32, height: i32) -> Option<(i32
     let bounds = RECT {
         left,
         top,
-        right: left + width,
-        bottom: top + height,
+        right: left.saturating_add(width),
+        bottom: top.saturating_add(height),
     };
     fit_spot(monitor_work(&bounds), left, top, width, height)
 }

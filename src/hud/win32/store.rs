@@ -80,8 +80,14 @@ pub(super) fn board_from(text: &str) -> (bool, bool) {
     }
 }
 
-pub(super) fn save_board(is_on: bool) {
-    let is_deleting = crate::board::IS_DELETING.load(std::sync::atomic::Ordering::Relaxed);
+static BOARD_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn save_board_locked() {
+    let _guard = BOARD_FILE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let is_on = crate::board::IS_ENABLED.load(std::sync::atomic::Ordering::SeqCst);
+    let is_deleting = crate::board::IS_DELETING.load(std::sync::atomic::Ordering::SeqCst);
     let state = match (is_on, is_deleting) {
         (false, false) => "0",
         (true, false) => "1",
@@ -91,8 +97,13 @@ pub(super) fn save_board(is_on: bool) {
     write_data("board.txt", state);
 }
 
+pub(super) fn save_board(is_on: bool) {
+    crate::board::IS_ENABLED.store(is_on, std::sync::atomic::Ordering::SeqCst);
+    save_board_locked();
+}
+
 pub(super) fn board_forgotten() {
-    save_board(crate::board::IS_ENABLED.load(std::sync::atomic::Ordering::Relaxed));
+    save_board_locked();
 }
 
 pub(super) fn board_key() -> String {

@@ -12,7 +12,7 @@ use crate::hud::app::{WINDOW_STEPS, fit_scale};
 use crate::hud::flags::Flag;
 use crate::hud::render::{
     Hit, LOG_SIZE_BOUNDS, LogHit, MAX_ALPHA, MAX_SCALE, MIN_ALPHA, MIN_SCALE, PARTY_SIZE_BOUNDS,
-    PartyHit, Renderer, SizeBounds, main_size_bounds,
+    PartyHit, SizeBounds, main_size_bounds,
 };
 use crate::update;
 use std::path::PathBuf;
@@ -67,9 +67,9 @@ use store::{
     save_usage, save_window, scale_from, window_from, write_data,
 };
 use window::{
-    MOVING, app_mut, apply_alpha, apply_dwm, apply_min_max_info, apply_size, dpi_changed,
-    drag_window, fit_windows, keep_all_on_screen, point, repaint, repaint_log, repaint_party,
-    size_from_lparam, sync_log, sync_party, sync_topmost, track_leave,
+    MOVING, apply_alpha, apply_dwm, apply_min_max_info, apply_size, dpi_changed, drag_window,
+    fit_windows, keep_all_on_screen, point, repaint, repaint_log, repaint_party, size_from_lparam,
+    sync_log, sync_party, sync_topmost, track_leave, with_app,
 };
 
 const TIMER_ID: usize = 1;
@@ -96,6 +96,51 @@ fn register_class(
     }
 }
 
+fn build_app(dpi: u32) -> App {
+    let mut app = App::new(dpi);
+    app.flags.set(Flag::Sound, load_sound());
+    app.set_sound_volume(load_sound_volume());
+    app.flags.set(Flag::Topmost, load_topmost());
+    app.set_redone_stage_music(load_redone_stage_music());
+    app.set_music(load_music());
+    app.set_music_volume(load_music_volume());
+    app.set_scale(load_text("scale.txt").map_or(1.0, |text| scale_from(&text)));
+    if let Some((saved_width, saved_height)) = load_main_size(app.flags.has(Flag::Music)) {
+        app.set_main_size(saved_width, saved_height);
+    }
+    if let Some((saved_width, saved_height)) = load_party_size() {
+        app.set_party_size(saved_width, saved_height);
+    }
+    if let Some((saved_width, saved_height)) = load_log_size() {
+        app.set_log_size(saved_width, saved_height);
+    }
+    app.set_alpha(load_text("alpha.txt").map_or(MAX_ALPHA, |text| alpha_from(&text)));
+    app.set_window(
+        load_text("window.txt").map_or(crate::game::state::DEFAULT_WINDOW, |text| {
+            window_from(&text)
+        }),
+    );
+    app.set_history(data_file("history.db").and_then(|path| History::open(&path)));
+    app.backfill_history();
+    app.restore_usage(load_usage());
+    app.flags.set(Flag::UsageAsk, !is_usage_answered());
+    crate::usage::spawn(data_file("history.db"));
+    let (is_board_on, is_board_deleting) = board_from(&load_board());
+    if is_board_on {
+        app.set_board(true);
+    }
+    if is_board_deleting {
+        app.delete_board();
+    }
+    crate::board::spawn(board_key(), board_forgotten);
+    if load_discord() {
+        app.set_discord(true);
+    }
+    app.set_party(load_party());
+    app.set_vr_config(crate::vr::load_config());
+    app
+}
+
 pub(crate) fn run() {
     update::cleanup_old();
     update::spawn_check(load_skipped());
@@ -103,47 +148,7 @@ pub(crate) fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let dpi = GetDpiForSystem();
-        let mut app = App::new(dpi);
-        app.flags.set(Flag::Sound, load_sound());
-        app.set_sound_volume(load_sound_volume());
-        app.flags.set(Flag::Topmost, load_topmost());
-        app.set_redone_stage_music(load_redone_stage_music());
-        app.set_music(load_music());
-        app.set_music_volume(load_music_volume());
-        app.set_scale(load_text("scale.txt").map_or(1.0, |text| scale_from(&text)));
-        if let Some((saved_width, saved_height)) = load_main_size(app.flags.has(Flag::Music)) {
-            app.set_main_size(saved_width, saved_height);
-        }
-        if let Some((saved_width, saved_height)) = load_party_size() {
-            app.set_party_size(saved_width, saved_height);
-        }
-        if let Some((saved_width, saved_height)) = load_log_size() {
-            app.set_log_size(saved_width, saved_height);
-        }
-        app.set_alpha(load_text("alpha.txt").map_or(MAX_ALPHA, |text| alpha_from(&text)));
-        app.set_window(
-            load_text("window.txt").map_or(crate::game::state::DEFAULT_WINDOW, |text| {
-                window_from(&text)
-            }),
-        );
-        app.set_history(data_file("history.db").and_then(|path| History::open(&path)));
-        app.backfill_history();
-        app.restore_usage(load_usage());
-        app.flags.set(Flag::UsageAsk, !is_usage_answered());
-        crate::usage::spawn(data_file("history.db"));
-        let (is_board_on, is_board_deleting) = board_from(&load_board());
-        if is_board_on {
-            app.set_board(true);
-        }
-        if is_board_deleting {
-            app.delete_board();
-        }
-        crate::board::spawn(board_key(), board_forgotten);
-        if load_discord() {
-            app.set_discord(true);
-        }
-        app.set_party(load_party());
-        app.set_vr_config(crate::vr::load_config());
+        let app = build_app(dpi);
         let (width, height) = (app.renderer.width, app.renderer.height);
 
         let module = GetModuleHandleW(std::ptr::null());
@@ -157,6 +162,8 @@ pub(crate) fn run() {
         let (left, top) = saved_position("pos.txt", width, height)
             .unwrap_or_else(|| default_position(width, height));
         let title = wide("Ecliptica HUD");
+        let app_cell = Box::new(std::cell::RefCell::new(app));
+        let app_ptr: *const std::cell::RefCell<App> = &raw const *app_cell;
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_APPWINDOW | WS_EX_LAYERED,
             class_name.as_ptr(),
@@ -169,23 +176,27 @@ pub(crate) fn run() {
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             module,
-            (&raw mut app).cast::<core::ffi::c_void>(),
+            app_ptr.cast::<core::ffi::c_void>(),
         );
+        if hwnd.is_null() {
+            return;
+        }
         apply_dwm(hwnd);
-        apply_alpha(&app, hwnd);
-
-        app.tick();
-        app.render();
-        fit_windows(&mut app, hwnd);
+        with_app(hwnd, |app| {
+            apply_alpha(app, hwnd);
+            app.tick();
+            app.render();
+        });
+        fit_windows(hwnd);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         sync_topmost(hwnd);
         SetTimer(hwnd, TIMER_ID, 1000, None);
         if load_position("logpos.txt").is_some_and(|(_, _, is_open)| is_open) {
-            app.log_open();
+            with_app(hwnd, App::log_open);
             sync_log(hwnd);
         }
         if load_position("partypos.txt").is_some_and(|(_, _, is_open)| is_open) {
-            app.party_open();
+            with_app(hwnd, App::party_open);
             sync_party(hwnd);
         }
 
@@ -194,6 +205,7 @@ pub(crate) fn run() {
             TranslateMessage(&raw const message);
             DispatchMessageW(&raw const message);
         }
+        drop(app_cell);
     }
     crate::relay::HUB.shutdown(std::time::Duration::from_millis(2500));
     if update::is_restart_pending() {
