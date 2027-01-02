@@ -19,8 +19,9 @@ use crate::game::state::{GameState, Life, Mode};
 use crate::update::{REPOSITORY, json_str};
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tracing::info;
 
@@ -90,8 +91,14 @@ enum Message {
     Off,
 }
 
+struct PresenceSlot {
+    want: Message,
+    version: u64,
+    is_closed: bool,
+}
+
 pub(crate) struct Presence {
-    sender: Sender<Message>,
+    slot: Arc<(Mutex<PresenceSlot>, Condvar)>,
     last: Message,
     start_anchor: Option<(u64, u64)>,
 }
@@ -99,13 +106,33 @@ pub(crate) struct Presence {
 impl Presence {
     pub(crate) fn new() -> Presence {
         catalog::spawn_refresh();
-        let (sender, receiver) = channel();
-        std::thread::spawn(move || worker(&receiver));
+        let slot = Arc::new((
+            Mutex::new(PresenceSlot {
+                want: Message::Off,
+                version: 0,
+                is_closed: false,
+            }),
+            Condvar::new(),
+        ));
+        let worker_slot = Arc::clone(&slot);
+        std::thread::spawn(move || worker(&worker_slot));
         Presence {
-            sender,
+            slot,
             last: Message::Off,
             start_anchor: None,
         }
+    }
+
+    fn publish(&self, next: Message) {
+        let mut guard = self
+            .slot
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.want = next;
+        guard.version = guard.version.wrapping_add(1);
+        drop(guard);
+        self.slot.1.notify_one();
     }
 
     pub(crate) fn show(&mut self, mut activity: Option<Activity>) {
@@ -116,15 +143,28 @@ impl Presence {
         }
         let next = Message::Show(activity.map(Box::new));
         if self.last != next {
-            let _ = self.sender.send(next.clone());
+            self.publish(next.clone());
             self.last = next;
         }
     }
 
     pub(crate) fn off(&mut self) {
-        let _ = self.sender.send(Message::Off);
+        self.publish(Message::Off);
         self.last = Message::Off;
         self.start_anchor = None;
+    }
+}
+
+impl Drop for Presence {
+    fn drop(&mut self) {
+        let mut guard = self
+            .slot
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.is_closed = true;
+        drop(guard);
+        self.slot.1.notify_one();
     }
 }
 
@@ -212,22 +252,30 @@ impl WorkerState {
     }
 }
 
-fn worker(receiver: &Receiver<Message>) {
-    let mut want = Message::Off;
+fn worker(slot: &(Mutex<PresenceSlot>, Condvar)) {
+    let mut seen_version = 0u64;
     let mut state = WorkerState::new();
     let mut connection: Option<Connection> = None;
     let mut next_try = Instant::now();
     loop {
-        match receiver.recv_timeout(POLL) {
-            Ok(message) => {
-                want = message;
-                while let Ok(newer) = receiver.try_recv() {
-                    want = newer;
-                }
+        let want = {
+            let mut guard = slot
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if guard.version == seen_version && !guard.is_closed {
+                guard = slot
+                    .1
+                    .wait_timeout(guard, POLL)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0;
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
+            if guard.is_closed {
+                return;
+            }
+            seen_version = guard.version;
+            guard.want.clone()
+        };
         let Message::Show(activity) = &want else {
             if let Some(mut active) = connection.take() {
                 if matches!(state.sent, Message::Show(Some(_))) {

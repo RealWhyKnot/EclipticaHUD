@@ -50,43 +50,7 @@ pub(super) struct Pumped {
 }
 
 fn json_object<'body>(body: &'body str, key: &str) -> Option<&'body str> {
-    let needle = format!("\"{key}\"");
-    let mut offset = 0usize;
-    while let Some(found) = body[offset..].find(&needle) {
-        let after_key = offset + found + needle.len();
-        let rest = body[after_key..].trim_start();
-        if let Some(after_colon) = rest.strip_prefix(':') {
-            let trimmed = after_colon.trim_start();
-            if trimmed.starts_with('{') {
-                let mut depth = 0usize;
-                let mut is_in_string = false;
-                let mut is_escaped = false;
-                for (index, byte) in trimmed.bytes().enumerate() {
-                    if is_in_string {
-                        if is_escaped {
-                            is_escaped = false;
-                        } else if byte == b'\\' {
-                            is_escaped = true;
-                        } else if byte == b'"' {
-                            is_in_string = false;
-                        }
-                    } else if byte == b'"' {
-                        is_in_string = true;
-                    } else if byte == b'{' {
-                        depth += 1;
-                    } else if byte == b'}' {
-                        depth -= 1;
-                        if depth == 0 {
-                            return Some(&trimmed[..=index]);
-                        }
-                    }
-                }
-                return None;
-            }
-        }
-        offset = after_key;
-    }
-    None
+    crate::update::json_object_slice(body, key)
 }
 
 fn reply_assets(body: &str) -> ActivityReply {
@@ -109,9 +73,27 @@ pub(super) struct Connection {
     pipe: File,
     nonce: u64,
     last_reply: String,
+    header: [u8; 8],
+    header_len: usize,
+    body: Vec<u8>,
+    body_expected: usize,
+    frame_started: Option<Instant>,
 }
 
 impl Connection {
+    pub(super) fn from_pipe(pipe: File) -> Connection {
+        Connection {
+            pipe,
+            nonce: 0,
+            last_reply: String::new(),
+            header: [0u8; 8],
+            header_len: 0,
+            body: Vec::new(),
+            body_expected: 0,
+            frame_started: None,
+        }
+    }
+
     pub(super) fn open() -> Option<Connection> {
         for index in 0..10 {
             let Ok(pipe) = std::fs::OpenOptions::new()
@@ -121,11 +103,7 @@ impl Connection {
             else {
                 continue;
             };
-            let mut connection = Connection {
-                pipe,
-                nonce: 0,
-                last_reply: String::new(),
-            };
+            let mut connection = Connection::from_pipe(pipe);
             match connection.handshake() {
                 Ok(()) => {
                     info!("connected on discord-ipc-{index}");
@@ -171,24 +149,81 @@ impl Connection {
     }
 
     fn next_frame(&mut self) -> io::Result<Option<(u32, String)>> {
-        if self.available()? < 8 {
-            return Ok(None);
+        loop {
+            if self.header_len == 8 && self.body.len() == self.body_expected {
+                let opcode = u32::from_le_bytes([
+                    self.header[0],
+                    self.header[1],
+                    self.header[2],
+                    self.header[3],
+                ]);
+                let payload = std::mem::take(&mut self.body);
+                self.header_len = 0;
+                self.body_expected = 0;
+                self.frame_started = None;
+                return Ok(Some((
+                    opcode,
+                    String::from_utf8_lossy(&payload).into_owned(),
+                )));
+            }
+            let available = crate::numeric::to_usize(self.available()?);
+            if available == 0 {
+                if self
+                    .frame_started
+                    .is_some_and(|started| started.elapsed() >= REPLY_WAIT)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "partial frame timed out",
+                    ));
+                }
+                return Ok(None);
+            }
+            if self.header_len < 8 {
+                let want = available.min(8 - self.header_len);
+                let read = self
+                    .pipe
+                    .read(&mut self.header[self.header_len..self.header_len + want])?;
+                if read == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "pipe closed mid-header",
+                    ));
+                }
+                self.frame_started.get_or_insert_with(Instant::now);
+                self.header_len += read;
+                if self.header_len == 8 {
+                    let len = crate::numeric::to_usize(u32::from_le_bytes([
+                        self.header[4],
+                        self.header[5],
+                        self.header[6],
+                        self.header[7],
+                    ]));
+                    if len > 64 * 1024 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "frame too large",
+                        ));
+                    }
+                    self.body_expected = len;
+                    self.body.clear();
+                    self.body.reserve(len);
+                }
+            } else {
+                let remaining = self.body_expected - self.body.len();
+                let want = available.min(remaining);
+                let start = self.body.len();
+                self.body.resize(start + want, 0);
+                let read = self.pipe.read(&mut self.body[start..start + want])?;
+                self.body.truncate(start + read);
+                if read == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "pipe closed mid-frame",
+                    ));
+                }
+            }
         }
-        let mut opcode = [0u8; 4];
-        let mut len = [0u8; 4];
-        self.pipe.read_exact(&mut opcode)?;
-        self.pipe.read_exact(&mut len)?;
-        let opcode = u32::from_le_bytes(opcode);
-        let len = crate::numeric::to_usize(u32::from_le_bytes(len));
-        if len > 64 * 1024 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "frame too large",
-            ));
-        }
-        let mut body = vec![0u8; len];
-        self.pipe.read_exact(&mut body)?;
-        Ok(Some((opcode, String::from_utf8_lossy(&body).into_owned())))
     }
 
     fn handshake(&mut self) -> io::Result<()> {
@@ -300,11 +335,8 @@ mod tests {
     #[test]
     fn pumped_replies_are_logged_without_the_secret() {
         let (reader, mut writer) = std::io::pipe().unwrap();
-        let mut connection = Connection {
-            pipe: File::from(std::os::windows::io::OwnedHandle::from(reader)),
-            nonce: 0,
-            last_reply: String::new(),
-        };
+        let mut connection =
+            Connection::from_pipe(File::from(std::os::windows::io::OwnedHandle::from(reader)));
         let mut game_state = GameState::default();
         feed(
             &mut game_state,

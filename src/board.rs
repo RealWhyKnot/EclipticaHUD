@@ -251,6 +251,9 @@ impl Outbox {
     }
 
     pub(crate) fn push(&mut self, lines: impl IntoIterator<Item = (u64, String)>) {
+        if self.should_forget {
+            return;
+        }
         self.lines.extend(lines);
     }
 
@@ -261,6 +264,10 @@ impl Outbox {
         now_ms: u64,
         at: Instant,
     ) {
+        if self.should_forget {
+            self.lines.clear();
+            return;
+        }
         if self.lines.is_empty()
             || self
                 .flushed
@@ -325,7 +332,12 @@ impl Outbox {
         }
         self.fails = 0;
         match job {
-            Job::Forget => self.should_forget = false,
+            Job::Forget => {
+                self.should_forget = false;
+                self.restart();
+                let status = if reply == Reply::Done { OK } else { FAILING };
+                return (status, None);
+            }
             Job::Send(text) => {
                 if self.queue.front() == Some(text) {
                     self.queue.pop_front();
@@ -357,7 +369,7 @@ fn unix_ms() -> u64 {
 }
 
 pub(crate) fn is_fresh(utc: u64, now: u64) -> bool {
-    utc + FRESH >= now
+    utc.saturating_add(FRESH) >= now
 }
 
 fn live_stage(lines: &[(u64, String)], now: u64) -> usize {
@@ -381,7 +393,7 @@ pub(crate) fn sendable(mut lines: Vec<(u64, String)>, now: u64) -> Vec<(u64, Str
 }
 
 pub(crate) fn feed(kept: &[(u64, String)], header: impl FnOnce() -> Header) {
-    if !IS_ENABLED.load(Ordering::Relaxed) {
+    if !IS_ENABLED.load(Ordering::Acquire) || IS_DELETING.load(Ordering::Acquire) {
         return;
     }
     let now_ms = unix_ms();
@@ -400,6 +412,9 @@ pub(crate) fn feed(kept: &[(u64, String)], header: impl FnOnce() -> Header) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let outbox = guard.get_or_insert_with(Outbox::default);
+    if outbox.should_forget {
+        return;
+    }
     outbox.push(lines);
     let had = outbox.queue.len();
     outbox.flush(&key, header, now_ms, Instant::now());
@@ -411,7 +426,7 @@ pub(crate) fn feed(kept: &[(u64, String)], header: impl FnOnce() -> Header) {
 }
 
 pub(crate) fn forget() {
-    IS_DELETING.store(true, Ordering::Relaxed);
+    IS_DELETING.store(true, Ordering::SeqCst);
     with(Outbox::forget);
 }
 
@@ -463,11 +478,11 @@ pub(crate) fn spawn(key: String, forgot: impl Fn() + Send + 'static) {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let outbox = guard.get_or_insert_with(Outbox::default);
                 let (status, retry) = outbox.done(&job, outcome);
-                let was_forgotten = matches!(job, Job::Forget) && !outbox.should_forget;
+                let forget_finished = matches!(job, Job::Forget) && !outbox.should_forget;
                 STATUS.store(status, Ordering::Relaxed);
                 until = Some(Instant::now() + retry.unwrap_or(Duration::ZERO));
-                if was_forgotten {
-                    IS_DELETING.store(false, Ordering::Relaxed);
+                if forget_finished {
+                    IS_DELETING.store(false, Ordering::SeqCst);
                     drop(guard);
                     forgot();
                     guard = OUTBOX

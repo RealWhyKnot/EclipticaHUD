@@ -1,3 +1,4 @@
+pub(crate) use crate::json::{json_object_slice, json_str};
 use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -219,9 +220,21 @@ fn check() -> Result<Option<UpdateInfo>, ()> {
 }
 
 fn fetch(info: &UpdateInfo, temporary_path: &Path) -> Result<(), ()> {
+    if !info.url.starts_with("https://") {
+        return Err(());
+    }
     let mut command = system_command("curl.exe");
     command
-        .args(["-fsL", "--max-time", "600", "-o"])
+        .args([
+            "-fsL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-time",
+            "600",
+            "-o",
+        ])
         .arg(temporary_path)
         .arg(&info.url);
     let fetched = status_with_timeout(&mut command, FETCH_TIMEOUT);
@@ -233,27 +246,37 @@ fn fetch(info: &UpdateInfo, temporary_path: &Path) -> Result<(), ()> {
 }
 
 fn install(info: &UpdateInfo) -> bool {
-    let temporary_path = std::env::temp_dir().join(format!("ecliptica-hud-{}.exe", info.tag));
-    if retry(&FETCH_RETRY_SECS, std::thread::sleep, || {
-        fetch(info, &temporary_path)
-    })
-    .is_err()
-    {
+    if parse_version(&info.tag).is_none() {
         return false;
     }
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
+    let unique = format!(
+        "exe.part.{}.{}",
+        std::process::id(),
+        crate::board::random_hex(8)
+    );
+    let temporary_path = exe.with_extension(unique);
+    if retry(&FETCH_RETRY_SECS, std::thread::sleep, || {
+        fetch(info, &temporary_path)
+    })
+    .is_err()
+    {
+        let _ = std::fs::remove_file(&temporary_path);
+        return false;
+    }
     let old = exe.with_extension("exe.old");
     let _ = std::fs::remove_file(&old);
     if std::fs::rename(&exe, &old).is_err() {
+        let _ = std::fs::remove_file(&temporary_path);
         return false;
     }
-    if std::fs::copy(&temporary_path, &exe).is_err() {
+    if std::fs::rename(&temporary_path, &exe).is_err() {
         let _ = std::fs::rename(&old, &exe);
+        let _ = std::fs::remove_file(&temporary_path);
         return false;
     }
-    let _ = std::fs::remove_file(&temporary_path);
     true
 }
 
@@ -336,9 +359,24 @@ fn sha256(path: &Path) -> Option<String> {
 }
 
 fn parse_version(text: &str) -> Option<Version> {
+    if text.len() > 64 {
+        return None;
+    }
     let text = text.trim_start_matches(['v', 'V']);
-    let text = text.split('-').next()?;
-    let mut parts = text.split('.').map(|part| part.parse().ok());
+    let (core, suffix) = match text.split_once('-') {
+        Some((core, suffix)) => (core, Some(suffix)),
+        None => (text, None),
+    };
+    if let Some(suffix) = suffix
+        && (suffix.is_empty()
+            || suffix.contains("..")
+            || !suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')))
+    {
+        return None;
+    }
+    let mut parts = core.split('.').map(|part| part.parse().ok());
     let version = [
         parts.next()??,
         parts.next()??,
@@ -351,60 +389,32 @@ fn parse_version(text: &str) -> Option<Version> {
     Some(version)
 }
 
-pub(crate) fn json_str(body: &str, key: &str) -> Option<String> {
-    let pattern = format!("\"{key}\":");
-    let start = body.find(&pattern)? + pattern.len();
-    let rest = body[start..].trim_start().strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = rest.chars();
-    while let Some(character) = chars.next() {
-        match character {
-            '"' => return Some(out),
-            '\\' => match chars.next()? {
-                'n' => out.push('\n'),
-                't' => out.push('\t'),
-                'r' => out.push('\r'),
-                'b' => out.push('\u{8}'),
-                'f' => out.push('\u{c}'),
-                'u' => {
-                    let hex: String = chars.by_ref().take(4).collect();
-                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
-                }
-                other => out.push(other),
-            },
-            character => out.push(character),
-        }
-    }
-    None
-}
-
 fn pick_executable_asset(body: &str) -> Option<(String, String)> {
-    let mut digest: Option<String> = None;
-    let mut position = 0;
+    let assets = crate::json::object_value_slice(body, "assets")?;
+    let mut rest = crate::json::trim_start(assets).strip_prefix('[')?;
     loop {
-        let digest_at = body[position..].find("\"digest\":");
-        let url_at = body[position..].find("\"browser_download_url\":");
-        match (digest_at, url_at) {
-            (Some(digest_index), url_index)
-                if url_index.is_none_or(|url_index| digest_index < url_index) =>
-            {
-                digest = json_str(&body[position + digest_index..], "digest");
-                position += digest_index + 9;
-            }
-            (_, Some(url_index)) => {
-                let url = json_str(&body[position + url_index..], "browser_download_url")?;
-                if std::path::Path::new(&url)
+        rest = crate::json::trim_start(rest);
+        if rest.starts_with(']') {
+            return None;
+        }
+        let item_len = crate::json::skip_value(rest)?;
+        let item = &rest[..item_len];
+        if let Some(url_slice) = crate::json::object_value_slice(item, "browser_download_url")
+            && let Some((url, _)) = crate::json::parse_string(url_slice)
+        {
+            let clean_path = url.split(['?', '#']).next().unwrap_or(&url);
+            if url.starts_with("https://")
+                && std::path::Path::new(clean_path)
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
-                {
-                    let sha = digest.take()?.strip_prefix("sha256:")?.to_string();
-                    return Some((url, sha));
-                }
-                digest = None;
-                position += url_index + 23;
+                && let Some(digest_slice) = crate::json::object_value_slice(item, "digest")
+                && let Some((digest, _)) = crate::json::parse_string(digest_slice)
+                && let Some(sha) = digest.strip_prefix("sha256:")
+            {
+                return Some((url, sha.to_string()));
             }
-            _ => return None,
         }
+        rest = crate::json::trim_start(&rest[item_len..]).strip_prefix(',')?;
     }
 }
 

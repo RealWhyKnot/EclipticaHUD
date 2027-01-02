@@ -6,6 +6,7 @@ mod discord;
 mod game;
 mod history;
 mod hud;
+mod json;
 mod music;
 mod numeric;
 mod process;

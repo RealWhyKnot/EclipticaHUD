@@ -328,7 +328,6 @@ impl Shared {
         self.session += 1;
         self.snapshots.clear();
         self.runs.clear();
-        self.pending_end = None;
     }
 }
 

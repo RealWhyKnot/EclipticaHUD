@@ -236,13 +236,12 @@ fn session_loop(
         let now = crate::numeric::to_u64(epoch.elapsed().as_millis());
         let pending_end = state.pending_end;
         let damage = pending_end.or(state.damage);
+        let mut sent_pending_end = false;
         let outgoing = if runs.is_due(now, state.run.as_ref().map(|run| &run.summary)) {
             let payload = state.run.as_ref().map_or_default(super::OwnRun::encode);
             Some(Message::Run(payload))
         } else if let Some(message) = throttle.due(now, damage) {
-            if pending_end.is_some() {
-                state.pending_end = None;
-            }
+            sent_pending_end = pending_end.is_some();
             Some(message)
         } else {
             None
@@ -254,6 +253,12 @@ fn session_loop(
             }
             if !connection.web_socket().send(&message.encode()) {
                 break Outcome::Lost;
+            }
+            if sent_pending_end {
+                let mut state = hub.lock();
+                if state.pending_end == pending_end {
+                    state.pending_end = None;
+                }
             }
             continue;
         }
