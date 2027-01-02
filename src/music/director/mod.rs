@@ -1,3 +1,6 @@
+#[cfg(test)]
+pub(super) mod pool;
+#[cfg(not(test))]
 mod pool;
 
 use super::catalog;
@@ -7,19 +10,15 @@ use super::tracks::{self, StageTier, Track, VideoId};
 use crate::game::run::{base_name, phase_number};
 use crate::game::state::Mode;
 
-pub(crate) const FADE_IN_MS: u32 = 1000;
-pub(crate) const CROSSFADE_MS: u32 = 2000;
-pub(crate) const BOSS_PHASE_CROSSFADE_MS: u32 = 900;
-pub(crate) const POOL_CROSSFADE_MS: u32 = 2500;
-pub(crate) const CUTSCENE_FADE_OUT_MS: u32 = 1500;
-pub(crate) const PHASE_CUTSCENE_FADE_OUT_MS: u32 = 900;
-pub(crate) const DEATH_CUTSCENE_FADE_MS: u32 = 1800;
-pub(crate) const BOSS_DOWN_FADE_MS: u32 = 1500;
-pub(crate) const LEAVE_FADE_MS: u32 = 1500;
-
-pub(crate) use pool::{Cue, PoolUpdate};
+#[cfg(test)]
+use pool::BOSS_DOWN_FADE_MS;
+pub(crate) use pool::{
+    BOSS_PHASE_CROSSFADE_MS, CROSSFADE_MS, CUTSCENE_FADE_OUT_MS, Cue, DEATH_CUTSCENE_FADE_MS,
+    FADE_IN_MS, LEAVE_FADE_MS, PHASE_CUTSCENE_FADE_OUT_MS, POOL_CROSSFADE_MS, PoolUpdate,
+};
 use pool::{
     DesiredCue, PoolCursors, RerollZone, cutscene_cue, normalize_stage, phase_tier, tier_for,
+    transition_fade_ms,
 };
 
 pub(crate) struct Director {
@@ -441,7 +440,15 @@ impl Director {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn update(&mut self, scene: &Scene) -> Option<Cue> {
+        match self.update_pool(scene) {
+            PoolUpdate::Cue(cue) => Some(cue),
+            PoolUpdate::None | PoolUpdate::FollowUp(_, _) => None,
+        }
+    }
+
+    pub(crate) fn update_pool(&mut self, scene: &Scene) -> PoolUpdate {
         self.is_enabled = scene.is_wanted;
         let desired = self.resolve_scene(scene);
         let should_warm = desired.warm.is_some() && desired.warm != self.warmed;
@@ -449,28 +456,21 @@ impl Director {
             if desired.warm.is_none() {
                 self.warmed = None;
             }
-            return None;
+            if desired.follow_up != self.follow_up {
+                self.follow_up = desired.follow_up;
+                if let Some(current) = self.track {
+                    return PoolUpdate::FollowUp(current, desired.follow_up);
+                }
+            }
+            return PoolUpdate::None;
         }
-        let fade_ms =
-            desired
-                .fade_override_ms
-                .unwrap_or_else(|| match (self.track, desired.track) {
-                    (None, _) => FADE_IN_MS,
-                    (Some(_), Some(_)) => CROSSFADE_MS,
-                    (Some(_), None)
-                        if scene.is_wanted
-                            && scene.mode == Mode::Stage
-                            && !scene.is_pre_boss
-                            && scene.boss.is_none() =>
-                    {
-                        BOSS_DOWN_FADE_MS
-                    }
-                    (Some(_), None) => LEAVE_FADE_MS,
-                });
+        let fade_ms = desired
+            .fade_override_ms
+            .unwrap_or_else(|| transition_fade_ms(self.track, desired.track, scene));
         self.track = desired.track;
         self.follow_up = desired.follow_up;
         self.warmed = desired.warm;
-        Some(Cue {
+        PoolUpdate::Cue(Cue {
             track: desired.track,
             fade_ms,
             follow_up: desired.follow_up,

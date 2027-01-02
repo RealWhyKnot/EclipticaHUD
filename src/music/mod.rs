@@ -176,8 +176,17 @@ impl Player {
     }
 
     pub(crate) fn drive(&mut self, scene: &Scene, volume: u8) {
-        let mut cue = self.director.update(scene);
-        let mut follow_up_command = None;
+        let mut cue = None;
+        let mut follow_up_command: Option<(Track, Option<Track>)> = None;
+        match self.director.update_pool(scene) {
+            PoolUpdate::Cue(next_cue) => {
+                cue = Some(next_cue);
+            }
+            PoolUpdate::FollowUp(current, next) => {
+                follow_up_command = Some((current, next));
+            }
+            PoolUpdate::None => {}
+        }
         if cue.is_some() {
             self.status.set_follow_up_track(None);
             self.status.set_track_failing(false);
@@ -187,7 +196,7 @@ impl Player {
                 && let Some((current, next)) = self.director.accept_follow_up(started_id)
             {
                 self.status.set_follow_up_track(None);
-                follow_up_command = Some((current, next));
+                follow_up_command = Some((current, Some(next)));
             }
             if let Some(failed_id) = self.status.take_failed_track_id()
                 && let Some(reroll_cue) = self.director.skip_failed(failed_id)
@@ -211,7 +220,7 @@ impl Player {
         if let Some(cue) = cue {
             let _ = audio.send(Command::Want(cue));
         } else if let Some((current, next)) = follow_up_command {
-            let _ = audio.send(Command::FollowUp(current, Some(next)));
+            let _ = audio.send(Command::FollowUp(current, next));
         }
     }
 

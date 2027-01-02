@@ -91,8 +91,8 @@ pub(super) enum Command {
     Want(Cue),
     FollowUp(Track, Option<Track>),
     Gain(f32),
-    Loaded(Track, Arc<Clip>),
-    Failed(Track),
+    Loaded(Track, Arc<Clip>, Option<u64>),
+    Failed(Track, Option<u64>),
 }
 
 fn enumerator() -> Result<Ptr<EnumeratorVt>, Hresult> {
@@ -146,9 +146,9 @@ struct Device {
 }
 
 impl Device {
-    fn open(mixer: &mut Mixer) -> Result<(Device, Option<Track>), Hresult> {
-        let list = enumerator()?;
-        let (device, id) = default_device(&list)?;
+    fn open(mixer: &mut Mixer) -> Result<(Device, Option<Track>), (Hresult, Option<Track>)> {
+        let list = enumerator().map_err(|error| (error, None))?;
+        let (device, id) = default_device(&list).map_err(|error| (error, None))?;
         let mut raw = std::ptr::null_mut();
         // SAFETY: `device` is a live IMMDevice, the IID is a constant and the out pointer is a valid local.
         let client: Ptr<ClientVt> = out(
@@ -162,7 +162,8 @@ impl Device {
                 )
             },
             raw,
-        )?;
+        )
+        .map_err(|error| (error, None))?;
         let block = crate::numeric::to_u16(CHANNELS * 2);
         let format = WAVEFORMATEX {
             wFormatTag: crate::numeric::to_u16(WAVE_FORMAT_PCM),
@@ -184,10 +185,12 @@ impl Device {
                 0,
                 &raw const format,
                 std::ptr::null(),
-            ))?;
-            check((client.vtable().buffer_size)(client.raw(), &raw mut frames))?;
+            ))
+            .map_err(|error| (error, None))?;
+            check((client.vtable().buffer_size)(client.raw(), &raw mut frames))
+                .map_err(|error| (error, None))?;
         }
-        let render = service::<RenderVt>(&client, &IID_RENDER)?;
+        let render = service::<RenderVt>(&client, &IID_RENDER).map_err(|error| (error, None))?;
         let session = service::<SessionVt>(&client, &IID_SESSION).ok();
         if let Some(control) = &session {
             let name = wide(SESSION_NAME);
@@ -205,41 +208,51 @@ impl Device {
             frames,
             scratch: Vec::new(),
         };
-        let finished = opened.write(mixer, frames)?;
+        let (finished, write_result) = opened.write(mixer, frames);
+        if let Err(error) = write_result {
+            return Err((error, finished));
+        }
         // SAFETY: `client` is a live, initialised IAudioClient.
-        check(unsafe { (opened.client.vtable().start)(opened.client.raw()) })?;
+        if let Err(error) = check(unsafe { (opened.client.vtable().start)(opened.client.raw()) }) {
+            return Err((error, finished));
+        }
         Ok((opened, finished))
     }
 
-    fn write(&mut self, mixer: &mut Mixer, frames: u32) -> Result<Option<Track>, Hresult> {
+    fn write(&mut self, mixer: &mut Mixer, frames: u32) -> (Option<Track>, Result<(), Hresult>) {
         if frames == 0 {
-            return Ok(None);
+            return (None, Ok(()));
         }
         let count = crate::numeric::to_usize(frames) * CHANNELS;
-        self.scratch.resize(count, 0);
-        let finished = mixer.render(&mut self.scratch);
         let mut data = std::ptr::null_mut();
         // SAFETY: `render` is live, GetBuffer hands back room for `frames` frames, and ReleaseBuffer returns it.
         unsafe {
-            check((self.render.vtable().get_buffer)(
+            if let Err(error) = check((self.render.vtable().get_buffer)(
                 self.render.raw(),
                 frames,
                 &raw mut data,
-            ))?;
+            )) {
+                return (None, Err(error));
+            }
+            self.scratch.resize(count, 0);
+            let finished = mixer.render(&mut self.scratch);
             std::ptr::copy_nonoverlapping(self.scratch.as_ptr().cast::<u8>(), data, count * 2);
-            check((self.render.vtable().release_buffer)(
+            let release = check((self.render.vtable().release_buffer)(
                 self.render.raw(),
                 frames,
                 0,
-            ))?;
+            ));
+            (finished, release)
         }
-        Ok(finished)
     }
 
-    fn fill(&mut self, mixer: &mut Mixer) -> Result<Option<Track>, Hresult> {
+    fn fill(&mut self, mixer: &mut Mixer) -> (Option<Track>, Result<(), Hresult>) {
         let mut padding = 0u32;
         // SAFETY: `client` is live and the out pointer is a valid local.
-        check(unsafe { (self.client.vtable().padding)(self.client.raw(), &raw mut padding) })?;
+        let status = unsafe { (self.client.vtable().padding)(self.client.raw(), &raw mut padding) };
+        if let Err(error) = check(status) {
+            return (None, Err(error));
+        }
         self.write(mixer, self.frames.saturating_sub(padding))
     }
 
@@ -265,7 +278,9 @@ fn service<Vtable>(client: &Ptr<ClientVt>, iid: &GUID) -> Result<Ptr<Vtable>, Hr
 
 struct Output {
     mixer: Mixer,
-    pending: Option<(Track, u32)>,
+    pending: Option<(Track, u32, u64)>,
+    active_request: Option<(Track, u64)>,
+    next_request: u64,
     pending_follow_up: Option<(Track, Track)>,
     device: Option<Device>,
     retry_at: Option<Instant>,
@@ -280,6 +295,8 @@ impl Output {
         Output {
             mixer: Mixer::default(),
             pending: None,
+            active_request: None,
+            next_request: 1,
             pending_follow_up: None,
             device: None,
             retry_at: None,
@@ -290,7 +307,7 @@ impl Output {
         }
     }
 
-    fn set_pending(&mut self, pending: Option<(Track, u32)>, status: &Status) {
+    fn set_pending(&mut self, pending: Option<(Track, u32, u64)>, status: &Status) {
         self.pending = pending;
         status.set_loading(self.pending.is_some());
     }
@@ -316,8 +333,10 @@ impl Output {
                 },
             );
         } else {
-            self.set_pending(Some((id, fade_ms)), status);
-            let _ = library.send(Job::Need(id));
+            let request_id = self.next_request;
+            self.next_request = self.next_request.wrapping_add(1).max(1);
+            self.set_pending(Some((id, fade_ms, request_id)), status);
+            let _ = library.send(Job::Need(id, Some(request_id)));
         }
         if let Some(next_track) = follow_up {
             let _ = library.send(Job::Warm(next_track));
@@ -345,7 +364,7 @@ impl Output {
             Command::Gain(gain) => self.mixer.set_gain(gain),
             Command::FollowUp(current, next) => {
                 if self.mixer.is_active(current)
-                    || self.pending.is_some_and(|(track, _)| track == current)
+                    || self.pending.is_some_and(|(track, _, _)| track == current)
                 {
                     self.pending_follow_up = next.map(|next_track| (current, next_track));
                     if self.mixer.is_active(current) {
@@ -388,9 +407,14 @@ impl Output {
                     }
                 }
             }
-            Command::Loaded(id, clip) => {
-                if let Some((want, fade_ms)) = self.pending.filter(|pending| pending.0 == id) {
+            Command::Loaded(id, clip, request_id) => {
+                if let Some((want, fade_ms, pending_req)) =
+                    self.pending.filter(|&(track, _, req)| {
+                        track == id && request_id.is_none_or(|got| got == req)
+                    })
+                {
                     self.set_pending(None, status);
+                    self.active_request = Some((want, pending_req));
                     self.mixer.play(want, clip, fade_ms);
                     if self
                         .pending_follow_up
@@ -403,9 +427,15 @@ impl Output {
                     status.set_failed_track(None);
                 }
             }
-            Command::Failed(track) => {
-                let is_pending = self.pending.is_some_and(|pending| pending.0 == track);
-                let is_active = self.mixer.is_active(track);
+            Command::Failed(track, request_id) => {
+                let is_pending = self.pending.is_some_and(|(pending_track, _, req)| {
+                    pending_track == track && request_id.is_none_or(|got| got == req)
+                });
+                let is_active = self.mixer.is_active(track)
+                    && request_id.is_none_or(|got| self.active_request == Some((track, got)));
+                if !is_pending && !is_active {
+                    return;
+                }
                 let is_chaining = !track.is_looping
                     && self
                         .pending_follow_up
@@ -413,13 +443,11 @@ impl Output {
                 if is_pending {
                     self.set_pending(None, status);
                 }
-                if is_pending || is_active {
+                if !is_chaining {
                     status.set_track_failing(true);
-                    if !is_chaining {
-                        self.pending_follow_up = None;
-                        status.set_failed_track(Some(track));
-                        self.mixer.fade_all(super::director::LEAVE_FADE_MS);
-                    }
+                    self.pending_follow_up = None;
+                    status.set_failed_track(Some(track));
+                    self.mixer.fade_all(super::director::LEAVE_FADE_MS);
                 }
                 if is_chaining {
                     self.on_track_finished(track, library, status);
@@ -473,14 +501,14 @@ impl Output {
             }
         }
         if let Some(device) = self.device.as_mut() {
-            match device.fill(&mut self.mixer) {
-                Ok(Some(finished_track)) => self.on_track_finished(finished_track, library, status),
-                Ok(None) => {}
-                Err(hresult) => {
-                    tracing::info!("music output lost ({hresult}); reopening");
-                    self.device = None;
-                    self.retry_at = Some(now + DEVICE_CHECK);
-                }
+            let (finished_track, result) = device.fill(&mut self.mixer);
+            if let Some(track) = finished_track {
+                self.on_track_finished(track, library, status);
+            }
+            if let Err(hresult) = result {
+                tracing::info!("music output lost ({hresult}); reopening");
+                self.device = None;
+                self.retry_at = Some(now + DEVICE_CHECK);
             }
         }
     }
@@ -496,7 +524,10 @@ impl Output {
                     self.on_track_finished(track, library, status);
                 }
             }
-            Err(hresult) => {
+            Err((hresult, finished_track)) => {
+                if let Some(track) = finished_track {
+                    self.on_track_finished(track, library, status);
+                }
                 if !self.has_warned {
                     self.has_warned = true;
                     tracing::warn!("no audio output for old music ({hresult}); retrying");
@@ -533,7 +564,7 @@ pub(super) fn run(receiver: &Receiver<Command>, library: &Sender<Job>, status: &
 pub(crate) fn probe_device() -> Result<u32, String> {
     let _apartment = Apartment::enter();
     let (device, _) = Device::open(&mut Mixer::default())
-        .map_err(|hresult| format!("opening the device failed: {hresult}"))?;
+        .map_err(|(hresult, _)| format!("opening the device failed: {hresult}"))?;
     Ok(device.frames)
 }
 
@@ -568,7 +599,7 @@ mod tests {
         let mut output = offline();
         let track = Track::from("a");
         output.handle(want(Some(track), 1000, None), &library, &status);
-        output.handle(Command::Loaded(track, clip()), &library, &status);
+        output.handle(Command::Loaded(track, clip(), None), &library, &status);
         output.pump(&status, &library);
         assert!(output.device.is_none());
         let wait = output
@@ -589,14 +620,14 @@ mod tests {
         let mut output = offline();
         let track = Track::from("a");
         output.handle(want(Some(track), 0, None), &library, &status);
-        output.handle(Command::Loaded(track, clip()), &library, &status);
+        output.handle(Command::Loaded(track, clip(), None), &library, &status);
         assert!(!status.is_failing());
-        output.handle(Command::Failed(track), &library, &status);
+        output.handle(Command::Failed(track, None), &library, &status);
         assert!(status.is_failing());
 
         status.set_track_failing(false);
         output.handle(want(None, 1000, None), &library, &status);
-        output.handle(Command::Failed(track), &library, &status);
+        output.handle(Command::Failed(track, None), &library, &status);
         assert!(!status.is_failing());
     }
 
@@ -633,7 +664,7 @@ mod tests {
             &library,
             &status,
         );
-        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == intro));
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need, _)) if need == intro));
         assert!(matches!(jobs.try_recv(), Ok(Job::Warm(warm)) if warm == tail));
 
         let one_shot_clip = Arc::new(Clip::default());
@@ -641,7 +672,11 @@ mod tests {
         one_shot_clip.append(&vec![2000; 4_000 * CHANNELS]);
         assert!(one_shot_clip.finish_at(0, false, super::super::pcm::Playback::OneShot));
 
-        output.handle(Command::Loaded(intro, one_shot_clip), &library, &status);
+        output.handle(
+            Command::Loaded(intro, one_shot_clip, None),
+            &library,
+            &status,
+        );
         assert_eq!(status.follow_up_track_id(), None);
         let mut buffer = vec![0i16; 5_000 * CHANNELS];
         let finished = output.mixer.render(&mut buffer);
@@ -650,9 +685,9 @@ mod tests {
             output.on_track_finished(track, &library, &status);
         }
         assert_eq!(status.follow_up_track_id(), Some(tail.id));
-        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == tail));
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need, _)) if need == tail));
         assert!(output.pending_follow_up.is_none());
-        output.handle(Command::Loaded(tail, clip()), &library, &status);
+        output.handle(Command::Loaded(tail, clip(), None), &library, &status);
         assert_eq!(output.mixer.playing(), Some(tail));
         output.handle(
             want(None, super::super::director::LEAVE_FADE_MS, None),
@@ -708,10 +743,11 @@ mod tests {
             &status,
         );
         let _ = jobs.try_iter().count();
-        output.handle(Command::Failed(intro), &library, &status);
-        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == tail));
+        output.handle(Command::Failed(intro, None), &library, &status);
+        assert!(!status.is_failing());
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need, _)) if need == tail));
         assert!(output.pending_follow_up.is_none());
-        output.handle(Command::Loaded(tail, clip()), &library, &status);
+        output.handle(Command::Loaded(tail, clip(), None), &library, &status);
         assert_eq!(output.mixer.playing(), Some(tail));
         assert!(!status.is_failing());
 
@@ -724,7 +760,7 @@ mod tests {
         let partial_clip = Arc::new(Clip::default());
         partial_clip.append(&vec![2000; 2_000 * CHANNELS]);
         output.handle(
-            Command::Loaded(intro, Arc::clone(&partial_clip)),
+            Command::Loaded(intro, Arc::clone(&partial_clip), None),
             &library,
             &status,
         );
@@ -736,7 +772,7 @@ mod tests {
         if let Some(track) = finished {
             output.on_track_finished(track, &library, &status);
         }
-        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == tail));
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need, _)) if need == tail));
         assert!(output.pending_follow_up.is_none());
     }
 
@@ -749,16 +785,16 @@ mod tests {
         let resumed = Track::from("resumed");
 
         output.handle(want(Some(old), 0, None), &library, &status);
-        output.handle(Command::Failed(old), &library, &status);
+        output.handle(Command::Failed(old, None), &library, &status);
         assert!(status.is_failing());
         output.handle(want(None, 1000, None), &library, &status);
         assert!(!status.is_failing());
 
         output.handle(want(Some(resumed), 0, None), &library, &status);
-        output.handle(Command::Loaded(resumed, clip()), &library, &status);
+        output.handle(Command::Loaded(resumed, clip(), None), &library, &status);
         output.handle(want(Some(old), 1000, None), &library, &status);
         let _ = jobs.try_iter().count();
-        output.handle(Command::Failed(old), &library, &status);
+        output.handle(Command::Failed(old, None), &library, &status);
         assert!(status.is_failing());
         output.handle(want(Some(resumed), 1000, None), &library, &status);
         assert!(!status.is_failing());
@@ -788,13 +824,13 @@ mod tests {
 
         output.handle(want(Some(track), 1000, None), &library, &status);
         assert!(status.is_loading());
-        output.handle(Command::Loaded(track, clip()), &library, &status);
+        output.handle(Command::Loaded(track, clip(), None), &library, &status);
         assert!(!status.is_loading());
 
         let other = Track::from("M3S5hhvpDDg");
         output.handle(want(Some(other), 1000, None), &library, &status);
         assert!(status.is_loading());
-        output.handle(Command::Failed(other), &library, &status);
+        output.handle(Command::Failed(other, None), &library, &status);
         assert!(!status.is_loading());
         assert!(status.is_track_failing());
         assert_eq!(
@@ -818,7 +854,7 @@ mod tests {
             &library,
             &status,
         );
-        output.handle(Command::Loaded(first, clip()), &library, &status);
+        output.handle(Command::Loaded(first, clip(), None), &library, &status);
         let _ = jobs.try_iter().count();
         assert!(output.mixer.is_active(first));
 
@@ -829,9 +865,9 @@ mod tests {
         );
         assert!(output.mixer.is_active(first));
         assert!(status.is_loading());
-        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == second));
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need, _)) if need == second));
 
-        output.handle(Command::Loaded(second, clip()), &library, &status);
+        output.handle(Command::Loaded(second, clip(), None), &library, &status);
         assert!(!status.is_loading());
         assert!(!output.mixer.is_active(first));
         assert!(output.mixer.is_active(second));
@@ -843,7 +879,7 @@ mod tests {
             &status,
         );
         assert!(output.mixer.is_active(second));
-        output.handle(Command::Failed(third), &library, &status);
+        output.handle(Command::Failed(third, None), &library, &status);
         assert!(!output.mixer.is_active(second));
         assert!(status.is_track_failing());
     }
@@ -862,7 +898,7 @@ mod tests {
             &library,
             &status,
         );
-        output.handle(Command::Loaded(first, long_clip), &library, &status);
+        output.handle(Command::Loaded(first, long_clip, None), &library, &status);
         let _ = jobs.try_iter().count();
 
         output.handle(Command::FollowUp(first, Some(second)), &library, &status);
@@ -876,9 +912,9 @@ mod tests {
         output.on_track_finished(first, &library, &status);
         assert_eq!(status.follow_up_track_id(), Some(second.id));
         assert!(output.mixer.is_active(first));
-        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need)) if need == second));
+        assert!(matches!(jobs.try_recv(), Ok(Job::Need(need, _)) if need == second));
 
-        output.handle(Command::Loaded(second, clip()), &library, &status);
+        output.handle(Command::Loaded(second, clip(), None), &library, &status);
         assert_eq!(output.mixer.playing(), Some(second));
         assert!(!output.mixer.is_active(first));
     }
@@ -901,7 +937,7 @@ mod tests {
             &library,
             &status,
         );
-        output.handle(Command::Loaded(first, long_clip), &library, &status);
+        output.handle(Command::Loaded(first, long_clip, None), &library, &status);
         let _ = jobs.try_iter().count();
 
         output.handle(Command::FollowUp(first, None), &library, &status);
@@ -927,7 +963,7 @@ mod tests {
             &library,
             &status,
         );
-        output.handle(Command::Loaded(stale, clip()), &library, &status);
+        output.handle(Command::Loaded(stale, clip(), None), &library, &status);
         let _ = jobs.try_iter().count();
         assert!(output.mixer.is_active(stale));
 
@@ -942,7 +978,7 @@ mod tests {
         );
         let _ = jobs.try_iter().count();
 
-        output.handle(Command::Failed(failed), &library, &status);
+        output.handle(Command::Failed(failed, None), &library, &status);
         assert_eq!(status.follow_up_track_id(), None);
         assert!(output.pending_follow_up.is_none());
         assert!(status.is_track_failing());
@@ -993,5 +1029,37 @@ mod tests {
         );
         assert!(!output.is_cutscene_warm);
         assert!(output.wait().is_none());
+    }
+
+    #[test]
+    fn stale_failed_command_for_older_request_does_not_fail_replacement_load() {
+        let (library, jobs) = channel();
+        let status = Status::default();
+        let mut output = offline();
+        let track = Track::from("so2jp2gtVnk");
+
+        output.handle(want(Some(track), 500, None), &library, &status);
+        let Ok(Job::Need(_, Some(first_req))) = jobs.try_recv() else {
+            panic!("first request should carry id");
+        };
+        output.handle(want(None, 500, None), &library, &status);
+        output.handle(want(Some(track), 500, None), &library, &status);
+        let Ok(Job::Need(_, Some(second_req))) = jobs.try_recv() else {
+            panic!("second request should carry id");
+        };
+        assert_ne!(first_req, second_req);
+
+        output.handle(Command::Failed(track, Some(first_req)), &library, &status);
+        assert!(status.is_loading());
+        assert!(!status.is_track_failing());
+        assert!(output.pending.is_some());
+
+        output.handle(
+            Command::Loaded(track, clip(), Some(second_req)),
+            &library,
+            &status,
+        );
+        assert_eq!(output.mixer.playing(), Some(track));
+        assert!(!status.is_track_failing());
     }
 }

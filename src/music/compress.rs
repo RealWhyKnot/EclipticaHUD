@@ -1,5 +1,5 @@
 use super::decode::{DecodeError, TAG_END_MS, TAG_ORIGIN_MS, decode_m4a_window, opus_cache_window};
-use super::fetch::{Cancel, cached_opus};
+use super::fetch::{Cancel, cached_opus, with_cache_lock};
 use super::pcm::{CHANNELS, MIN_FRAMES, RATE_HZ};
 use super::tracks::{CacheWindow, VideoId, cache_window};
 use opus_pure::{
@@ -199,10 +199,21 @@ fn replace_file(part: &Path, destination: &Path) -> Result<(), CompressError> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn compress_m4a_to_opus(
     directory: &Path,
     id: VideoId,
     source_m4a: &Path,
+    cancel: &Cancel,
+) -> Result<PathBuf, CompressError> {
+    compress_m4a_to_opus_commit(directory, id, source_m4a, false, cancel)
+}
+
+pub(super) fn compress_m4a_to_opus_commit(
+    directory: &Path,
+    id: VideoId,
+    source_m4a: &Path,
+    remove_source: bool,
     cancel: &Cancel,
 ) -> Result<PathBuf, CompressError> {
     if cancel.is_cancelled() {
@@ -210,21 +221,39 @@ pub(crate) fn compress_m4a_to_opus(
     }
     let window = cache_window(id.as_str());
     let destination = cached_opus(directory, id.as_str());
-    if opus_cache_window(&destination).is_some_and(|existing| existing.covers(window)) {
+    let already_ready = with_cache_lock(|| {
+        if cancel.is_cancelled() {
+            return Err(CompressError::Cancelled);
+        }
+        if opus_cache_window(&destination).is_some_and(|existing| existing.covers(window)) {
+            if remove_source {
+                let _ = std::fs::remove_file(source_m4a);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    })?;
+    if already_ready {
         return Ok(destination);
     }
     let serial = NEXT_ZIP.fetch_add(1, Ordering::Relaxed);
     let part = directory.join(format!("{id}.zip.{}.{serial}.part", std::process::id()));
     let result = compress_into_part(source_m4a, window, &part, cancel).and_then(|()| {
-        if cancel.is_cancelled() {
-            return Err(CompressError::Cancelled);
-        }
         if !opus_cache_window(&part).is_some_and(|written| written.covers(window)) {
             return Err(CompressError::Encode(
                 "written opus header failed verification".into(),
             ));
         }
-        replace_file(&part, &destination)
+        with_cache_lock(|| {
+            if cancel.is_cancelled() {
+                return Err(CompressError::Cancelled);
+            }
+            replace_file(&part, &destination)?;
+            if remove_source {
+                let _ = std::fs::remove_file(source_m4a);
+            }
+            Ok(())
+        })
     });
     if part.exists() {
         let _ = std::fs::remove_file(&part);

@@ -29,7 +29,8 @@ fn check_track(directory: &Path, track: tracks::Track) {
     let clip = pcm::Clip::default();
     let mut first_audio = None;
     let filled = library::fill(
-        &path,
+        directory,
+        path,
         track,
         &clip,
         || true,

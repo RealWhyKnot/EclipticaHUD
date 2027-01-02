@@ -1,5 +1,37 @@
+use super::super::scene::Scene;
 use super::super::tracks::{self, StageTier, Track};
+use crate::game::state::Mode;
 use std::collections::HashMap;
+
+pub(crate) const FADE_IN_MS: u32 = 1000;
+pub(crate) const CROSSFADE_MS: u32 = 2000;
+pub(crate) const BOSS_PHASE_CROSSFADE_MS: u32 = 900;
+pub(crate) const POOL_CROSSFADE_MS: u32 = 2500;
+pub(crate) const CUTSCENE_FADE_OUT_MS: u32 = 1500;
+pub(crate) const PHASE_CUTSCENE_FADE_OUT_MS: u32 = 900;
+pub(crate) const DEATH_CUTSCENE_FADE_MS: u32 = 1800;
+pub(crate) const BOSS_DOWN_FADE_MS: u32 = 1500;
+pub(crate) const LEAVE_FADE_MS: u32 = 1500;
+
+pub(super) fn transition_fade_ms(
+    current: Option<Track>,
+    desired: Option<Track>,
+    scene: &Scene,
+) -> u32 {
+    match (current, desired) {
+        (None, _) => FADE_IN_MS,
+        (Some(_), Some(_)) => CROSSFADE_MS,
+        (Some(_), None)
+            if scene.is_wanted
+                && scene.mode == Mode::Stage
+                && !scene.is_pre_boss
+                && scene.boss.is_none() =>
+        {
+            BOSS_DOWN_FADE_MS
+        }
+        (Some(_), None) => LEAVE_FADE_MS,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Cue {
@@ -201,9 +233,11 @@ pub(super) fn tier_for(progress: f32, stage_number: Option<u32>) -> StageTier {
     }
 }
 
-fn pick_from_pool(cursor: &mut Option<usize>, pool: &[Track], seed: u64) -> Track {
-    let index = cursor
-        .unwrap_or_else(|| crate::numeric::to_usize(seed % crate::numeric::to_u64(pool.len())));
+pub(super) fn pick_from_pool(cursor: &mut Option<usize>, pool: &[Track], seed: u64) -> Track {
+    let index = cursor.map_or_else(
+        || crate::numeric::to_usize(seed % crate::numeric::to_u64(pool.len())),
+        |saved| saved % pool.len(),
+    );
     *cursor = Some((index + 1) % pool.len());
     pool[index]
 }

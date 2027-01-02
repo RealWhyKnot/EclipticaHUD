@@ -6,8 +6,8 @@ use crate::update::system_command;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::debug;
 
@@ -22,6 +22,14 @@ const MAX_MOOV_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_MP4_DEPTH: usize = 8;
 
 static NEXT_PART: AtomicU64 = AtomicU64::new(0);
+static CACHE_GATE: Mutex<()> = Mutex::new(());
+
+pub(super) fn with_cache_lock<Out>(action: impl FnOnce() -> Out) -> Out {
+    let _guard = CACHE_GATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    action()
+}
 
 #[derive(Debug)]
 pub(crate) enum FetchError {
@@ -326,22 +334,24 @@ pub(crate) fn cache_size_bytes(directory: &Path) -> u64 {
 }
 
 pub(crate) fn clear_cache_dir(directory: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return 0;
-    };
-    for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|file_type| file_type.is_file()) {
-            continue;
-        }
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|file_name| file_name.to_str()) else {
-            continue;
+    with_cache_lock(|| {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return 0;
         };
-        if is_cache_audio_file(name) {
-            let _ = std::fs::remove_file(&path);
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|file_type| file_type.is_file()) {
+                continue;
+            }
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|file_name| file_name.to_str()) else {
+                continue;
+            };
+            if is_cache_audio_file(name) {
+                let _ = std::fs::remove_file(&path);
+            }
         }
-    }
-    cache_size_bytes(directory)
+        cache_size_bytes(directory)
+    })
 }
 
 fn curl_config(url: &str) -> String {
@@ -410,17 +420,19 @@ fn download_to_cache(
     let serial = NEXT_PART.fetch_add(1, Ordering::Relaxed);
     let part = directory.join(format!("{id}.{}.{serial}.part", std::process::id()));
     let fetched = downloader(url, &part, cancel).and_then(|()| {
-        if cancel.is_cancelled() {
-            return Err(FetchError::Cancelled);
-        }
         if !is_media(&part) {
             return Err(FetchError::NotMedia);
         }
-        match std::fs::rename(&part, path) {
-            Ok(()) => Ok(()),
-            Err(_) if is_media(path) => Ok(()),
-            Err(error) => Err(FetchError::Disk(error)),
-        }
+        with_cache_lock(|| {
+            if cancel.is_cancelled() {
+                return Err(FetchError::Cancelled);
+            }
+            match std::fs::rename(&part, path) {
+                Ok(()) => Ok(()),
+                Err(_) if is_media(path) => Ok(()),
+                Err(error) => Err(FetchError::Disk(error)),
+            }
+        })
     });
     if part.exists() {
         let _ = std::fs::remove_file(&part);
@@ -465,13 +477,15 @@ fn refresh_hosted_audio(
     let serial = NEXT_PART.fetch_add(1, Ordering::Relaxed);
     let part = directory.join(format!("{id}.{}.{serial}.part", std::process::id()));
     let refreshed = downloader(url, &part, cancel).and_then(|()| {
-        if cancel.is_cancelled() {
-            return Err(FetchError::Cancelled);
-        }
         if !is_media(&part) || has_video_track(&part) {
             return Err(FetchError::NotMedia);
         }
-        replace_cache_file(&part, path)
+        with_cache_lock(|| {
+            if cancel.is_cancelled() {
+                return Err(FetchError::Cancelled);
+            }
+            replace_cache_file(&part, path)
+        })
     });
     if part.exists() {
         let _ = std::fs::remove_file(&part);
@@ -489,7 +503,7 @@ fn fetch_with(
     mut downloader: impl FnMut(&str, &Path, &Cancel) -> Result<(), FetchError>,
     lookup: impl FnOnce(VideoId, &Cancel) -> Result<Resolved, ResolveError>,
 ) -> Result<PathBuf, FetchError> {
-    if let Some(ready) = cached_ready(directory, id) {
+    if let Some(ready) = with_cache_lock(|| cached_ready(directory, id)) {
         return Ok(ready);
     }
     let path = cached(directory, id);

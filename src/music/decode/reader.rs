@@ -212,19 +212,21 @@ fn append(sample: &Ptr<SampleVt>, channels: u32, pcm: &mut Vec<i16>) -> Result<(
             &raw mut len,
         ))?;
     }
-    // SAFETY: Lock returned `data` valid for `len` bytes until Unlock below.
-    let bytes =
-        unsafe { std::slice::from_raw_parts(data.cast_const(), crate::numeric::to_usize(len)) };
-    let samples = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| i16::from_le_bytes(*pair));
     pcm.clear();
-    if channels == 1 {
-        pcm.extend(samples.flat_map(|sample| [sample, sample]));
-    } else {
-        pcm.extend(samples);
+    let byte_len = crate::numeric::to_usize(len);
+    if byte_len > 0 && !data.is_null() {
+        // SAFETY: Lock returned non-null `data` valid for `byte_len` bytes until Unlock below.
+        let bytes = unsafe { std::slice::from_raw_parts(data.cast_const(), byte_len) };
+        let samples = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| i16::from_le_bytes(*pair));
+        if channels == 1 {
+            pcm.extend(samples.flat_map(|sample| [sample, sample]));
+        } else {
+            pcm.extend(samples);
+        }
     }
     // SAFETY: the buffer was locked above and `bytes` is not used after this.
     unsafe { (buffer.vtable().unlock)(buffer.raw()) };

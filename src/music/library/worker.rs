@@ -1,9 +1,11 @@
 use super::super::com::Apartment;
-use super::super::compress::{CompressError, compress_m4a_to_opus, lower_thread_priority};
+use super::super::compress::{CompressError, compress_m4a_to_opus_commit, lower_thread_priority};
 use super::super::decode::{
     DecodeError, DecodeOutcome, MediaFoundation, decode_track, is_opus_file, opus_cache_window,
 };
-use super::super::fetch::{Cancel, FetchError, cached, fetch, is_media};
+use super::super::fetch::{
+    Cancel, FetchError, cached, cached_ready, fetch, is_media, with_cache_lock,
+};
 use super::super::pcm::Clip;
 use super::super::tracks::{Track, VideoId};
 use std::path::{Path, PathBuf};
@@ -15,7 +17,7 @@ use tracing::debug;
 pub(crate) struct LoadId(pub(super) u64);
 
 pub(crate) enum Job {
-    Need(Track),
+    Need(Track, Option<u64>),
     Warm(Track),
     SetRedoneStageMusic(bool),
     ReloadCatalog,
@@ -23,7 +25,7 @@ pub(crate) enum Job {
     Pause,
     ClearCache,
     Quit,
-    Started(Track),
+    Started(LoadId, Track),
     Finished(LoadId, Track, Result<(), LoadError>),
     Fetched(VideoId, Result<(), FetchError>),
     Compressed(VideoId, Result<(), CompressError>),
@@ -83,31 +85,71 @@ pub(super) enum Start {
 }
 
 pub(crate) fn fill(
+    directory: &Path,
+    mut path: PathBuf,
+    track: Track,
+    clip: &Clip,
+    mut is_wanted: impl FnMut() -> bool,
+    mut on_audio: impl FnMut(),
+) -> Result<(), LoadError> {
+    let mut attempt = 0u8;
+    loop {
+        let _media = if is_opus_file(&path) {
+            None
+        } else {
+            let apartment = Apartment::enter();
+            let media = MediaFoundation::start().map_err(LoadError::Decode)?;
+            Some((apartment, media))
+        };
+        let result = fill_once(&path, track, clip, &mut is_wanted, &mut on_audio);
+        if attempt == 0
+            && matches!(result, Err(LoadError::Decode(DecodeError::Open(_))))
+            && !is_opus_file(&path)
+            && is_wanted()
+            && let Some(replacement) = with_cache_lock(|| cached_ready(directory, track.id))
+            && replacement != path
+        {
+            path = replacement;
+            attempt = 1;
+            continue;
+        }
+        if result.is_err() {
+            clip.fail();
+        }
+        return result;
+    }
+}
+
+fn fill_once(
     path: &Path,
     track: Track,
     clip: &Clip,
-    is_wanted: impl FnMut() -> bool,
+    mut is_wanted: impl FnMut() -> bool,
     on_audio: impl FnMut(),
 ) -> Result<(), LoadError> {
-    let result = match decode_track(path, track, clip, is_wanted, on_audio) {
+    if !is_wanted() {
+        return Err(LoadError::Dropped);
+    }
+    let result = match decode_track(path, track, clip, &mut is_wanted, on_audio) {
         Err(error) => Err(LoadError::Decode(error)),
-        Ok(DecodeOutcome::Cancelled) => {
-            clip.fail();
-            return Err(LoadError::Dropped);
-        }
+        Ok(DecodeOutcome::Cancelled) => return Err(LoadError::Dropped),
         Ok(DecodeOutcome::Done) => Ok(()),
         Ok(DecodeOutcome::Silent) => Err(LoadError::Silent),
     };
-    if let Err(error) = &result {
-        clip.fail();
-        if error.should_delete_cache() {
-            let _ = std::fs::remove_file(path);
-        }
+    if let Err(error) = &result
+        && error.should_delete_cache()
+    {
+        with_cache_lock(|| {
+            if is_wanted() {
+                let _ = std::fs::remove_file(path);
+            }
+        });
     }
     result
 }
 
 fn load(
+    serial: LoadId,
     directory: Option<&Path>,
     track: Track,
     clip: &Arc<Clip>,
@@ -119,40 +161,40 @@ fn load(
     if is_opus_file(&path)
         && !opus_cache_window(&path).is_some_and(|window| window.covers(track.needed_window()))
     {
-        let _ = std::fs::remove_file(&path);
+        with_cache_lock(|| {
+            if !cancel.is_cancelled() {
+                let _ = std::fs::remove_file(&path);
+            }
+        });
         path = fetch(directory, track.id, cancel).map_err(LoadError::Fetch)?;
     }
-    let _media = if is_opus_file(&path) {
-        None
-    } else {
-        let apartment = Apartment::enter();
-        let media = MediaFoundation::start().map_err(LoadError::Decode)?;
-        Some((apartment, media))
-    };
     fill(
-        &path,
+        directory,
+        path,
         track,
         clip,
         || is_clip_wanted(cancel, clip),
         || {
-            let _ = jobs.send(Job::Started(track));
+            let _ = jobs.send(Job::Started(serial, track));
         },
     )
 }
 
-fn compress_and_cleanup(
+pub(super) fn compress_and_cleanup(
     directory: &Path,
     id: VideoId,
     cancel: &Cancel,
 ) -> Result<(), CompressError> {
+    if cancel.is_cancelled() {
+        return Err(CompressError::Cancelled);
+    }
     let m4a = cached(directory, id);
     if !is_media(&m4a) {
         return Ok(());
     }
     let _apartment = Apartment::enter();
     let _media = MediaFoundation::start().map_err(CompressError::Decode)?;
-    compress_m4a_to_opus(directory, id, &m4a, cancel)?;
-    let _ = std::fs::remove_file(&m4a);
+    compress_m4a_to_opus_commit(directory, id, &m4a, true, cancel)?;
     Ok(())
 }
 
@@ -164,7 +206,7 @@ pub(super) fn spawn(start: Start, directory: Option<PathBuf>, jobs: &Sender<Job>
             std::thread::Builder::new()
                 .name("ehud-music-load".into())
                 .spawn(move || {
-                    let result = load(directory.as_deref(), track, &clip, &cancel, &sender);
+                    let result = load(serial, directory.as_deref(), track, &clip, &cancel, &sender);
                     if result.is_err() {
                         clip.fail();
                     }
