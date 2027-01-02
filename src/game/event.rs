@@ -136,8 +136,8 @@ pub(crate) fn split_line(raw: &str) -> Option<Line<'_>> {
     if bytes.len() < 34 || bytes[4] != b'.' || bytes[7] != b'.' || bytes[10] != b' ' {
         return None;
     }
-    let timestamp = parse_timestamp(&raw[..19])?;
-    let rest = &raw[19..];
+    let timestamp = parse_timestamp(raw.get(..19)?)?;
+    let rest = raw.get(19..)?;
     let separator = rest.find("-  ")?;
     Some(Line {
         timestamp,
@@ -145,7 +145,25 @@ pub(crate) fn split_line(raw: &str) -> Option<Line<'_>> {
     })
 }
 
+fn days_in_month(year: u64, month: u64) -> u64 {
+    match month {
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 31,
+    }
+}
+
 fn parse_timestamp(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 19 || bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
     let number = |digits: &str| digits.parse::<u64>().ok();
     let year = number(text.get(0..4)?)?;
     let month = number(text.get(5..7)?)?;
@@ -153,7 +171,13 @@ fn parse_timestamp(text: &str) -> Option<u64> {
     let hour = number(text.get(11..13)?)?;
     let minute = number(text.get(14..16)?)?;
     let second = number(text.get(17..19)?)?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if year == 0
+        || !(1..=12).contains(&month)
+        || !(1..=days_in_month(year, month)).contains(&day)
+        || hour >= 24
+        || minute >= 60
+        || second >= 60
+    {
         return None;
     }
     let (year, month) = if month <= 2 {
@@ -258,10 +282,14 @@ fn parse_mode(message: &str) -> Option<Event> {
         if let Some(rest) = rest.strip_prefix("in stage: ") {
             let (name, rest) = rest.split_once(" on phase: ")?;
             let (progress, class) = rest.split_once(" as class: ")?;
+            let progress = progress
+                .parse::<f32>()
+                .ok()
+                .filter(|value| value.is_finite() && *value >= 0.0)?;
             let name = name.strip_prefix("Stage_").unwrap_or(name);
             return Some(Event::Stage {
                 name: name.to_string(),
-                progress: progress.parse().ok()?,
+                progress,
                 class: class.trim().to_string(),
             });
         }

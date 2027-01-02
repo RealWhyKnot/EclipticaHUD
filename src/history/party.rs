@@ -9,6 +9,11 @@ impl History {
     fn try_save_party(&mut self, record: &PartyRecord) -> rusqlite::Result<()> {
         let transaction = self.database.transaction()?;
         let at = record.at.cast_signed();
+        let progress = if record.progress.is_finite() && record.progress >= 0.0 {
+            f64::from(record.progress)
+        } else {
+            0.0
+        };
         transaction.execute(
             "INSERT OR REPLACE INTO party_fights \
              (at, boss, progress, secs, down, here, stage_here, stage, adds, outcome, world_ver, session_id) \
@@ -16,7 +21,7 @@ impl History {
             params![
                 at,
                 record.boss,
-                f64::from(record.progress),
+                progress,
                 record.secs.cast_signed(),
                 record.is_down,
                 crate::numeric::to_i64(record.present_count),

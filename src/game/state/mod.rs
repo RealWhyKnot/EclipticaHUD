@@ -546,7 +546,10 @@ impl GameState {
     }
 
     fn windowed(deque: &mut VecDeque<(u64, u64)>, now: u64, window: u64, since: u64) -> u64 {
-        while deque.front().is_some_and(|hit| hit.0 + window <= now) {
+        while deque
+            .front()
+            .is_some_and(|hit| (since > 0 && hit.0 < since) || hit.0 + window <= now)
+        {
             deque.pop_front();
         }
         let span = (now.saturating_sub(since) + 1).clamp(1, window);

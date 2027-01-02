@@ -17,6 +17,13 @@ pub(super) fn approach(current: &mut f32, target: f32, epsilon: f32) -> bool {
 }
 
 pub(super) fn approach_rate(current: &mut f32, target: f32, epsilon: f32, rate: f32) -> bool {
+    if !target.is_finite() {
+        return false;
+    }
+    if !current.is_finite() {
+        *current = target;
+        return false;
+    }
     let delta = target - *current;
     if delta.abs() < epsilon {
         *current = target;

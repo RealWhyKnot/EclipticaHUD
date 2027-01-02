@@ -47,7 +47,12 @@ pub(super) fn write_status_html(out: &mut String, frame: &Frame, game_state: &Ga
     }
     out.push_str("</div>");
     if is_in_world && game_state.mode == Mode::Stage {
-        let pct = frame.progress_shown.clamp(0.0, 1.0) * 100.0;
+        let shown = if frame.progress_shown.is_finite() {
+            frame.progress_shown
+        } else {
+            0.0
+        };
+        let pct = shown.clamp(0.0, 1.0) * 100.0;
         let _ = write!(
             out,
             "<div id=\"hit-info-progress\" data-hit=\"info-progress\" class=\"progress-track\"><div class=\"progress-fill\" style=\"width:{pct:.1}%;\"></div></div>"

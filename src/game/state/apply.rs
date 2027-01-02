@@ -118,6 +118,8 @@ impl GameState {
         self.fight_max_hit = 0;
         self.fight_max_dealt = 0;
         self.fight_attacks.clear();
+        self.hits.clear();
+        self.taken_hits.clear();
         self.fight_roster = self.roster.len();
         self.pending_end_totals = None;
     }
@@ -304,17 +306,19 @@ impl GameState {
         self.world_meta_timing = WorldMetaTiming::Settled;
         self.restore_ecliptica_meta();
         self.reset_music_cues();
+        let fresh =
+            self.stage_stats.start_timestamp == 0 || self.stage != name || self.boss.is_some();
         if !self.pending_tokens.is_empty() {
             self.level_tokens = std::mem::take(&mut self.pending_tokens);
             self.reset_stage_tokens();
-        } else if self.stage != name {
+        } else if fresh {
             self.level_tokens.clear();
             self.reset_stage_tokens();
         }
-        let fresh =
-            self.stage_stats.start_timestamp == 0 || self.stage != name || self.boss.is_some();
         if fresh {
             self.close_stage(timestamp);
+            self.hits.clear();
+            self.taken_hits.clear();
             self.boss = None;
             self.target = None;
             self.fight_start = 0;
@@ -336,7 +340,11 @@ impl GameState {
             };
         }
         self.stage.clone_from(&name);
-        self.progress = progress;
+        self.progress = if progress.is_finite() && progress >= 0.0 {
+            progress
+        } else {
+            0.0
+        };
         if !class.is_empty() {
             self.class = class;
         }

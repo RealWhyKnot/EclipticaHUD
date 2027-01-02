@@ -13,6 +13,7 @@ use schema::{REOPENED, SCHEMA, TO_VERSION_2, TO_VERSION_3, TO_VERSION_4_COLUMNS,
 const BUSY_WAIT: Duration = Duration::from_secs(2);
 
 const WAL_LIMIT: i64 = 1 << 20;
+const MAX_CACHED_IDS: usize = 16_384;
 
 fn align(stored: &[(u64, String)], kept: &[(u64, String)]) -> u64 {
     let mut cursor = 0;
@@ -236,8 +237,8 @@ impl History {
         first: u64,
         lines: &[(u64, String)],
         end_timestamp: u64,
-    ) {
-        let _ = self.try_archive(name, first, lines, end_timestamp);
+    ) -> bool {
+        self.try_archive(name, first, lines, end_timestamp).is_ok()
     }
 
     fn try_archive(
@@ -248,7 +249,8 @@ impl History {
         end_timestamp: u64,
     ) -> rusqlite::Result<()> {
         let id = self.log_id(name)?;
-        let ids = &mut self.ids;
+        let cached_ids = &self.ids;
+        let mut batch_ids: HashMap<String, i64> = HashMap::new();
         let transaction = self.database.transaction()?;
         let count = |transaction: &rusqlite::Transaction| {
             transaction.query_row("SELECT COUNT(*) FROM lines WHERE log = ?1", [id], |row| {
@@ -264,12 +266,14 @@ impl History {
                 transaction.prepare_cached("INSERT OR IGNORE INTO msgs (text) VALUES (?1)")?;
             let mut find = transaction.prepare_cached("SELECT id FROM msgs WHERE text = ?1")?;
             for (index, (timestamp, message)) in lines.iter().enumerate() {
-                let message_id = if let Some(&message_id) = ids.get(message) {
+                let message_id = if let Some(&message_id) =
+                    cached_ids.get(message).or_else(|| batch_ids.get(message))
+                {
                     message_id
                 } else {
                     add.execute([message])?;
                     let message_id: i64 = find.query_row([message], |row| row.get(0))?;
-                    ids.insert(message.clone(), message_id);
+                    batch_ids.insert(message.clone(), message_id);
                     message_id
                 };
                 put.execute(params![
@@ -300,19 +304,27 @@ impl History {
                 params![name, before],
             )?;
         }
-        if let Some((_, old, upto)) = self.unsure.take_if(|unsure| unsure.0 == name) {
-            for table in ["usage_cursor", "usage_floor"] {
-                transaction.execute(
-                    &format!("UPDATE {table} SET n = ?2 WHERE name = ?1 AND n = ?3"),
-                    params![name, upto.cast_signed(), old.cast_signed()],
-                )?;
-            }
+        let had_unsure =
+            if let Some((_, old, upto)) = self.unsure.as_ref().filter(|unsure| unsure.0 == name) {
+                for table in ["usage_cursor", "usage_floor"] {
+                    transaction.execute(
+                        &format!("UPDATE {table} SET n = ?2 WHERE name = ?1 AND n = ?3"),
+                        params![name, upto.cast_signed(), old.cast_signed()],
+                    )?;
+                }
+                true
+            } else {
+                false
+            };
+        transaction.commit()?;
+        if had_unsure {
+            self.unsure = None;
         }
-        let done = transaction.commit();
-        if done.is_err() {
+        if self.ids.len().saturating_add(batch_ids.len()) > MAX_CACHED_IDS {
             self.ids.clear();
         }
-        done
+        self.ids.extend(batch_ids);
+        Ok(())
     }
 
     pub(crate) fn logs(&self) -> Vec<String> {
@@ -388,10 +400,14 @@ fn migrate_v4(database: &Connection) -> rusqlite::Result<()> {
 }
 
 fn party_head(row: &rusqlite::Row) -> rusqlite::Result<PartyRecord> {
+    let progress = row
+        .get::<_, Option<f64>>(2)?
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .unwrap_or(0.0);
     Ok(PartyRecord {
         at: row.get::<_, i64>(0)?.cast_unsigned(),
         boss: row.get(1)?,
-        progress: crate::numeric::to_f32(row.get::<_, f64>(2)?),
+        progress: crate::numeric::to_f32(progress),
         secs: row.get::<_, i64>(3)?.cast_unsigned(),
         is_down: row.get(4)?,
         present_count: crate::numeric::to_usize(row.get::<_, i64>(5)?),
